@@ -24,8 +24,11 @@ jobs:
           swift --version
           xcodebuild -showsdks
 
+      - name: Build Swift packages and tests
+        run: swift build --build-tests -v
+
       - name: Run Swift package unit tests
-        run: swift test --parallel
+        run: perl -e 'alarm 120; exec @ARGV' -- swift test --skip-build -v
 
       - name: Install XcodeGen
         run: brew install xcodegen
