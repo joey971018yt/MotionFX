@@ -1,0 +1,225 @@
+import Foundation
+
+/// 速度曲線控制點（X 為輸出時間秒數，Y 為播放倍率；支援 0x 定格與負值倒放）。
+public struct SpeedControlPoint: Codable, Sendable, Equatable, Hashable {
+    public var outputTime: Double
+    public var speed: Double
+    public var outInfluence: Vec2
+    public var inInfluence: Vec2
+
+    public init(
+        outputTime: Double,
+        speed: Double,
+        outInfluence: Vec2 = Vec2(x: 0.33, y: 0.0),
+        inInfluence: Vec2 = Vec2(x: 0.33, y: 1.0)
+    ) {
+        self.outputTime = outputTime
+        self.speed = speed
+        self.outInfluence = outInfluence
+        self.inInfluence = inInfluence
+    }
+}
+
+/// 輸出給解碼器與 RIFE 光流補幀引擎的精確幀採樣請求。
+public struct FrameSampleRequest: Sendable, Equatable {
+    public let sourceTime: Double
+    public let sourceFrameIndex0: Int
+    public let sourceFrameIndex1: Int
+    /// 精確小數位置 t ∈ [0.0, 1.0)，直接提供給 RIFE 進行任意時間戳插補。
+    public let fractionT: Float
+    /// 當下瞬時播放倍率（可連動動態模糊採樣強度）。
+    public let instantSpeed: Double
+
+    public init(
+        sourceTime: Double,
+        sourceFrameIndex0: Int,
+        sourceFrameIndex1: Int,
+        fractionT: Float,
+        instantSpeed: Double
+    ) {
+        self.sourceTime = sourceTime
+        self.sourceFrameIndex0 = sourceFrameIndex0
+        self.sourceFrameIndex1 = sourceFrameIndex1
+        self.fractionT = fractionT
+        self.instantSpeed = instantSpeed
+    }
+}
+
+/// Speed Ramp 速度曲線數值積分器。
+/// 預建每段 128 點 Composite Simpson 累積積分查找表（Prefix-Sum LUT），
+/// 執行期查表僅需 O(log N)，確保 120Hz 預覽零開銷與積分誤差 ≤ 1e-4 秒。
+public struct VelocityIntegrator: Sendable, Equatable {
+    public let initialSourceTime: Double
+    public let controlPoints: [SpeedControlPoint]
+
+    private let sampleTimes: [Double]
+    private let sampleSpeeds: [Double]
+    private let cumulativeSourceTimes: [Double]
+
+    public init(
+        controlPoints: [SpeedControlPoint],
+        initialSourceTime: Double = 0.0,
+        samplesPerSegment: Int = 128
+    ) {
+        let sorted = controlPoints.sorted { $0.outputTime < $1.outputTime }
+        self.initialSourceTime = initialSourceTime
+        self.controlPoints = sorted
+
+        guard sorted.count >= 2 else {
+            let t0 = sorted.first?.outputTime ?? 0.0
+            let s0 = sorted.first?.speed ?? 1.0
+            self.sampleTimes = [t0]
+            self.sampleSpeeds = [s0]
+            self.cumulativeSourceTimes = [initialSourceTime]
+            return
+        }
+
+        // Composite Simpson 需要偶數子區間數
+        let evenSamples = max(2, samplesPerSegment % 2 == 0 ? samplesPerSegment : samplesPerSegment + 1)
+        var times: [Double] = []
+        var speeds: [Double] = []
+        var integrals: [Double] = []
+
+        times.reserveCapacity((sorted.count - 1) * evenSamples + 1)
+        speeds.reserveCapacity((sorted.count - 1) * evenSamples + 1)
+        integrals.reserveCapacity((sorted.count - 1) * evenSamples + 1)
+
+        var accumulated = initialSourceTime
+
+        for seg in 0..<(sorted.count - 1) {
+            let k0 = sorted[seg]
+            let k1 = sorted[seg + 1]
+            let dt = k1.outputTime - k0.outputTime
+            if dt <= 1e-9 {
+                continue
+            }
+            let dv = k1.speed - k0.speed
+            let curve = CubicBezierCurve.fromInfluences(
+                outInfluence: k0.outInfluence,
+                inInfluence: k1.inInfluence
+            )
+
+            let h = dt / Double(evenSamples)
+            if times.isEmpty {
+                times.append(k0.outputTime)
+                speeds.append(k0.speed)
+                integrals.append(accumulated)
+            }
+
+            // 每個子區間 [tA, tB] 以三點 Simpson 積分累加至 LUT，兼顧精度與 O(log N) 隨機查表
+            for i in 0..<evenSamples {
+                let xA = Double(i) / Double(evenSamples)
+                let xM = (Double(i) + 0.5) / Double(evenSamples)
+                let xB = Double(i + 1) / Double(evenSamples)
+
+                let rA = k0.speed + dv * curve.evaluate(atX: xA)
+                let rM = k0.speed + dv * curve.evaluate(atX: xM)
+                let rB = k0.speed + dv * curve.evaluate(atX: xB)
+
+                accumulated += (h / 6.0) * (rA + 4.0 * rM + rB)
+                times.append(k0.outputTime + xB * dt)
+                speeds.append(rB)
+                integrals.append(accumulated)
+            }
+        }
+
+        if times.isEmpty {
+            times = [sorted[0].outputTime]
+            speeds = [sorted[0].speed]
+            integrals = [initialSourceTime]
+        }
+
+        self.sampleTimes = times
+        self.sampleSpeeds = speeds
+        self.cumulativeSourceTimes = integrals
+    }
+
+    /// 計算指定輸出時間下的瞬時速度倍率。
+    public func instantSpeed(atOutputTime outputTime: Double) -> Double {
+        guard let firstTime = sampleTimes.first, let lastTime = sampleTimes.last else {
+            return 1.0
+        }
+        if outputTime <= firstTime { return sampleSpeeds[0] }
+        if outputTime >= lastTime { return sampleSpeeds[sampleSpeeds.count - 1] }
+
+        let idx = upperBoundIndex(for: outputTime)
+        let t0 = sampleTimes[idx - 1]
+        let t1 = sampleTimes[idx]
+        let frac = (outputTime - t0) / max(t1 - t0, 1e-12)
+        return sampleSpeeds[idx - 1].lerp(to: sampleSpeeds[idx], t: frac)
+    }
+
+    /// 計算指定輸出時間對應的來源影片時間（尚未夾限於素材長度）。
+    public func rawSourceTime(atOutputTime outputTime: Double) -> Double {
+        guard let firstTime = sampleTimes.first, let lastTime = sampleTimes.last else {
+            return initialSourceTime + outputTime
+        }
+        if outputTime <= firstTime {
+            return cumulativeSourceTimes[0] + (outputTime - firstTime) * sampleSpeeds[0]
+        }
+        if outputTime >= lastTime {
+            let lastSpeed = sampleSpeeds[sampleSpeeds.count - 1]
+            return cumulativeSourceTimes[cumulativeSourceTimes.count - 1] + (outputTime - lastTime) * lastSpeed
+        }
+
+        let idx = upperBoundIndex(for: outputTime)
+        let t0 = sampleTimes[idx - 1]
+        let t1 = sampleTimes[idx]
+        let dt = outputTime - t0
+        let segDT = max(t1 - t0, 1e-12)
+        let s0 = sampleSpeeds[idx - 1]
+        let s1 = sampleSpeeds[idx]
+        let sAtT = s0 + (s1 - s0) * (dt / segDT)
+        // 梯形局部細化積分，誤差低於 O(h^2)
+        return cumulativeSourceTimes[idx - 1] + 0.5 * (s0 + sAtT) * dt
+    }
+
+    /// 計算夾限於 [0, sourceDuration] 的來源時間。
+    public func sourceTime(atOutputTime outputTime: Double, clampedTo sourceDuration: Double? = nil) -> Double {
+        let raw = rawSourceTime(atOutputTime: outputTime)
+        guard let duration = sourceDuration else {
+            return raw
+        }
+        return raw.clamped(to: 0.0...max(0.0, duration))
+    }
+
+    /// 輸出給解碼器與 RIFE 的 FrameSampleRequest。
+    public func sampleRequest(
+        atOutputTime outputTime: Double,
+        sourceFPS: Double,
+        sourceDuration: Double
+    ) -> FrameSampleRequest {
+        let safeFPS = max(sourceFPS, 1e-3)
+        let safeDuration = max(sourceDuration, 0.0)
+        let totalFrames = max(1, Int(ceil(safeDuration * safeFPS)))
+        let maxIndex = totalFrames - 1
+
+        let srcTime = sourceTime(atOutputTime: outputTime, clampedTo: safeDuration)
+        let exactFrame = (srcTime * safeFPS).clamped(to: 0.0...Double(maxIndex))
+        let index0 = min(Int(floor(exactFrame)), maxIndex)
+        let index1 = min(index0 + 1, maxIndex)
+        let fraction = Float((exactFrame - Double(index0)).clamped(to: 0.0...1.0))
+
+        return FrameSampleRequest(
+            sourceTime: srcTime,
+            sourceFrameIndex0: index0,
+            sourceFrameIndex1: index1,
+            fractionT: index0 == index1 ? 0.0 : fraction,
+            instantSpeed: instantSpeed(atOutputTime: outputTime)
+        )
+    }
+
+    private func upperBoundIndex(for time: Double) -> Int {
+        var lo = 0
+        var hi = sampleTimes.count - 1
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if sampleTimes[mid] < time {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return max(1, lo)
+    }
+}

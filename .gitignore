@@ -1,0 +1,15 @@
+# Swift Package Manager & Xcode build artifacts
+.build/
+.swiftpm/
+DerivedData/
+build/
+Payload/
+*.ipa
+*.xcarchive
+MotionFX.xcodeproj/
+MotionFX.xcworkspace/
+xcuserdata/
+*.xcuserstate
+
+# macOS
+.DS_Store

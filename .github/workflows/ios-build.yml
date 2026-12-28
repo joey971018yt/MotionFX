@@ -1,0 +1,63 @@
+name: iOS Build & Test (macOS 26)
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+          xcodebuild -showsdks
+
+      - name: Run Swift package unit tests
+        run: swift test --parallel
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build MotionFX (Release, iOS generic device, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project MotionFX.xcodeproj \
+            -scheme MotionFX \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            BUILD_DIR="$PWD/build" \
+            | tee build.log
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf Payload MotionFX-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/MotionFX.app Payload/
+          zip -qr MotionFX-unsigned.ipa Payload
+          ls -lh MotionFX-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MotionFX-unsigned-ipa
+          path: MotionFX-unsigned.ipa
+          retention-days: 14

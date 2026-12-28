@@ -1,0 +1,79 @@
+name: MotionFX
+options:
+  bundleIdPrefix: com.motionfx
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  generateEmptyDirectories: true
+
+packages:
+  MotionFXCore:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+targets:
+  MotionFX:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: App/MotionFX
+        excludes:
+          - Resources/Info.plist
+          - Resources/BuiltinPresets/**
+      - path: App/MotionFX/Resources/BuiltinPresets
+        buildPhase: resources
+    dependencies:
+      - package: MotionFXCore
+        product: CurveMath
+      - package: MotionFXCore
+        product: EditorCore
+      - package: MotionFXCore
+        product: EffectRegistry
+      - package: MotionFXCore
+        product: PresetArchive
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: MetalFX.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreML.framework
+      - sdk: CoreVideo.framework
+      - sdk: CoreMedia.framework
+      - sdk: UniformTypeIdentifiers.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.motionfx.editor
+        INFOPLIST_FILE: App/MotionFX/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        MTL_ENABLE_DEBUG_INFO: INCLUDE_SOURCE
+      configs:
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: -Onone
+          MTL_ENABLE_DEBUG_INFO: INCLUDE_SOURCE
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: -O
+          MTL_ENABLE_DEBUG_INFO: NO
+
+schemes:
+  MotionFX:
+    build:
+      targets:
+        MotionFX: all
+    run:
+      config: Debug
+    archive:
+      config: Release

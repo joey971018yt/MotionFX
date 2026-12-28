@@ -1,0 +1,260 @@
+{
+  "format": "motionfx-builtin-presets",
+  "schemaVersion": 1,
+  "presets": [
+    {
+      "id": "preset.omarfx.impact_x_shake",
+      "name": "OmarFX 風格 Impact X-Shake",
+      "author": "MotionFX Studio",
+      "category": "impact",
+      "description": "卡點爆震 X 軸橫向震動預設：內建鏡像動態拼貼防止黑邊、多頻率衰減 X-Shake、瞬時曝光閃白與輕微色散畸變。",
+      "tags": ["OmarFX", "X-Shake", "Impact", "卡點", "震動"],
+      "durationMode": "stretchToClip",
+      "referenceDurationSeconds": 0.65,
+      "anchor": "clipStart",
+      "recommendedCurve": {
+        "name": "ExpoOut",
+        "p1": { "x": 0.16, "y": 1.0 },
+        "p2": { "x": 0.30, "y": 1.0 }
+      },
+      "effects": [
+        {
+          "effectID": "distort.motion_tile",
+          "displayName": "動態拼貼（防黑邊）",
+          "isEnabled": true,
+          "parameters": {
+            "outputWidth": 220.0,
+            "outputHeight": 220.0,
+            "tileWidth": 100.0,
+            "tileHeight": 100.0,
+            "mirrorEdges": true
+          }
+        },
+        {
+          "effectID": "fx.multi_octave_shake",
+          "displayName": "Impact X-Shake",
+          "isEnabled": true,
+          "parameters": {
+            "amplitude": 1.85,
+            "frequency": 14.0,
+            "xAmp": 1.6,
+            "yAmp": 0.25,
+            "tiltAmp": 0.35,
+            "zAmp": 0.2,
+            "octaves": 3.0,
+            "seed": 42.0,
+            "motionBlur": true
+          },
+          "keyframes": {
+            "amplitude": [
+              { "time": 0.0, "value": 1.85, "interpolation": "bezier", "outInfluence": { "x": 0.16, "y": 1.0 }, "inInfluence": { "x": 0.7, "y": 1.0 } },
+              { "time": 0.65, "value": 0.0, "interpolation": "bezier", "outInfluence": { "x": 0.33, "y": 0.0 }, "inInfluence": { "x": 0.3, "y": 1.0 } }
+            ]
+          }
+        },
+        {
+          "effectID": "color.exposure",
+          "displayName": "卡點閃白",
+          "isEnabled": true,
+          "parameters": {
+            "exposure": 1.25,
+            "offset": 0.0,
+            "gamma": 1.0
+          },
+          "keyframes": {
+            "exposure": [
+              { "time": 0.0, "value": 1.25, "interpolation": "bezier", "outInfluence": { "x": 0.12, "y": 1.0 }, "inInfluence": { "x": 0.65, "y": 1.0 } },
+              { "time": 0.28, "value": 0.0, "interpolation": "bezier", "outInfluence": { "x": 0.33, "y": 0.0 }, "inInfluence": { "x": 0.35, "y": 1.0 } }
+            ]
+          }
+        },
+        {
+          "effectID": "fx.chromatic_warp",
+          "displayName": "RGB 色散衝擊",
+          "isEnabled": true,
+          "parameters": {
+            "amount": 0.045,
+            "redScale": 1.03,
+            "blueScale": 0.97,
+            "steps": 8.0
+          },
+          "keyframes": {
+            "amount": [
+              { "time": 0.0, "value": 0.045, "interpolation": "bezier", "outInfluence": { "x": 0.16, "y": 1.0 }, "inInfluence": { "x": 0.7, "y": 1.0 } },
+              { "time": 0.35, "value": 0.0, "interpolation": "bezier", "outInfluence": { "x": 0.33, "y": 0.0 }, "inInfluence": { "x": 0.3, "y": 1.0 } }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "preset.blurmo.pull_in_transition",
+      "name": "BlurMoCurves Pull-In 轉場",
+      "author": "MotionFX Studio",
+      "category": "transition",
+      "description": "藍寶石風格推拉轉場：結合動態拼貼鏡像包覆、Z 距離高速推進曲線模糊與反轉光學畸變，適用 AMV / Reels 節拍切換。",
+      "tags": ["BlurMoCurves", "Pull-In", "Transition", "推拉轉場"],
+      "durationMode": "stretchToClip",
+      "referenceDurationSeconds": 0.5,
+      "anchor": "clipStart",
+      "recommendedCurve": {
+        "name": "FastOutSlowIn",
+        "p1": { "x": 0.16, "y": 0.85 },
+        "p2": { "x": 0.30, "y": 1.0 }
+      },
+      "effects": [
+        {
+          "effectID": "distort.motion_tile",
+          "displayName": "動態拼貼（轉場包覆）",
+          "isEnabled": true,
+          "parameters": {
+            "outputWidth": 250.0,
+            "outputHeight": 250.0,
+            "tileWidth": 100.0,
+            "tileHeight": 100.0,
+            "mirrorEdges": true
+          }
+        },
+        {
+          "effectID": "fx.motion_curve_blur",
+          "displayName": "Pull-In 曲線動態模糊",
+          "isEnabled": true,
+          "parameters": {
+            "shift": { "x": 0.0, "y": 0.0 },
+            "rotate": 0.0,
+            "zDist": 0.52,
+            "blurLength": 1.8,
+            "samples": 16.0,
+            "wrapMode": "reflect"
+          },
+          "keyframes": {
+            "zDist": [
+              { "time": 0.0, "value": 0.52, "interpolation": "bezier", "outInfluence": { "x": 0.16, "y": 0.85 }, "inInfluence": { "x": 0.7, "y": 1.0 } },
+              { "time": 0.5, "value": 1.0, "interpolation": "bezier", "outInfluence": { "x": 0.33, "y": 0.0 }, "inInfluence": { "x": 0.30, "y": 1.0 } }
+            ],
+            "blurLength": [
+              { "time": 0.0, "value": 2.2, "interpolation": "bezier", "outInfluence": { "x": 0.16, "y": 1.0 }, "inInfluence": { "x": 0.7, "y": 1.0 } },
+              { "time": 0.5, "value": 0.0, "interpolation": "bezier", "outInfluence": { "x": 0.33, "y": 0.0 }, "inInfluence": { "x": 0.30, "y": 1.0 } }
+            ]
+          }
+        },
+        {
+          "effectID": "distort.optics_compensation",
+          "displayName": "反轉拉鏡畸變",
+          "isEnabled": true,
+          "parameters": {
+            "fov": 68.0,
+            "reverseLens": true,
+            "viewCenter": { "x": 0.5, "y": 0.5 }
+          },
+          "keyframes": {
+            "fov": [
+              { "time": 0.0, "value": 68.0, "interpolation": "bezier", "outInfluence": { "x": 0.16, "y": 1.0 }, "inInfluence": { "x": 0.7, "y": 1.0 } },
+              { "time": 0.5, "value": 0.0, "interpolation": "bezier", "outInfluence": { "x": 0.33, "y": 0.0 }, "inInfluence": { "x": 0.30, "y": 1.0 } }
+            ]
+          }
+        },
+        {
+          "effectID": "blur.zoom_radial",
+          "displayName": "放射推進模糊",
+          "isEnabled": true,
+          "parameters": {
+            "center": { "x": 0.5, "y": 0.5 },
+            "amount": 22.0,
+            "mode": "zoom"
+          },
+          "keyframes": {
+            "amount": [
+              { "time": 0.0, "value": 22.0, "interpolation": "bezier", "outInfluence": { "x": 0.16, "y": 1.0 }, "inInfluence": { "x": 0.7, "y": 1.0 } },
+              { "time": 0.45, "value": 0.0, "interpolation": "bezier", "outInfluence": { "x": 0.33, "y": 0.0 }, "inInfluence": { "x": 0.30, "y": 1.0 } }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "preset.cc.4k_amv_grade",
+      "name": "4K CC AMV 調色",
+      "author": "MotionFX Studio",
+      "category": "color",
+      "description": "高清晰 4K 風格 AMV 調色組：微對比銳化 + 三向電影色輪 + 高反差基礎調色 + 柔和高光深度發光 + 壓角與 AMD FSR 1.0 RCAS 銳化收尾。",
+      "tags": ["4K CC", "AMV", "Color Grading", "Sharpen", "調色"],
+      "durationMode": "stretchToClip",
+      "referenceDurationSeconds": 1.0,
+      "anchor": "clipStart",
+      "recommendedCurve": {
+        "name": "EasyEase",
+        "p1": { "x": 0.33, "y": 0.0 },
+        "p2": { "x": 0.67, "y": 1.0 }
+      },
+      "effects": [
+        {
+          "effectID": "fx.micro_contrast_sharpen",
+          "displayName": "4K 微對比清晰度",
+          "isEnabled": true,
+          "parameters": {
+            "amount": 0.82,
+            "radius": 1.8,
+            "edgeThreshold": 0.04
+          }
+        },
+        {
+          "effectID": "fx.color_wheels",
+          "displayName": "三向冷暖色輪",
+          "isEnabled": true,
+          "parameters": {
+            "lift": { "x": -0.02, "y": -0.01, "z": 0.03 },
+            "gamma": { "x": 0.01, "y": 0.0, "z": -0.01 },
+            "gain": { "x": 0.05, "y": 0.02, "z": -0.02 },
+            "saturation": 1.12
+          }
+        },
+        {
+          "effectID": "color.basic",
+          "displayName": "高反差基礎調色",
+          "isEnabled": true,
+          "parameters": {
+            "brightness": 0.02,
+            "contrast": 1.24,
+            "saturation": 1.16,
+            "temperature": -0.05
+          }
+        },
+        {
+          "effectID": "fx.deep_bloom",
+          "displayName": "物理高光輝光",
+          "isEnabled": true,
+          "parameters": {
+            "radius": 0.9,
+            "exposure": 0.72,
+            "threshold": 0.78,
+            "thresholdSmooth": 0.28,
+            "aspectRatio": 1.15,
+            "chromaticSpread": 0.12,
+            "tint": { "r": 0.95, "g": 0.97, "b": 1.0, "a": 1.0 }
+          }
+        },
+        {
+          "effectID": "stylize.vignette",
+          "displayName": "電影壓角",
+          "isEnabled": true,
+          "parameters": {
+            "amount": 0.32,
+            "midpoint": 0.58,
+            "feather": 0.42
+          }
+        },
+        {
+          "effectID": "upscale.fsr1",
+          "displayName": "FSR 1.0 RCAS 強化銳化",
+          "isEnabled": true,
+          "parameters": {
+            "mode": "rcasOnly",
+            "scaleFactor": 1.0,
+            "rcasSharpness": 0.68
+          }
+        }
+      ]
+    }
+  ]
+}
