@@ -51,7 +51,21 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            tmp_dir="$(mktemp -d)"
+            if curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o "$tmp_dir/xcodegen.zip" \
+              && unzip -q "$tmp_dir/xcodegen.zip" -d "$tmp_dir" \
+              && [ -x "$tmp_dir/xcodegen/bin/xcodegen" ]; then
+              sudo mkdir -p /usr/local/bin /usr/local/share/xcodegen
+              sudo cp "$tmp_dir/xcodegen/bin/xcodegen" /usr/local/bin/xcodegen
+              if [ -d "$tmp_dir/xcodegen/share/xcodegen" ]; then
+                sudo cp -R "$tmp_dir/xcodegen/share/xcodegen/." /usr/local/share/xcodegen/
+              fi
+              echo "Installed prebuilt XcodeGen 2.49.1"
+            else
+              echo "Prebuilt download failed, falling back to Homebrew"
+              brew install xcodegen
+            fi
+            rm -rf "$tmp_dir"
           fi
           xcodegen --version
 

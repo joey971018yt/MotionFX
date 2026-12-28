@@ -71,12 +71,15 @@ public actor RenderActor {
     /// 執行完整 Render Graph 並輸出至目標紋理（預覽或匯出）。
     public func render(
         snapshot: CompositionSnapshot,
-        sourceTextures: [UUID: any MTLTexture],
-        motionVectors: (any MTLTexture)? = nil,
+        sourceTextures: [UUID: SendableTextureBox],
+        motionVectors: SendableTextureBox? = nil,
         isResetRequired: Bool = false,
-        destination: any MTLTexture,
+        destination: SendableTextureBox,
         colorSpace: ColorSpacePreset = .rec709
     ) throws {
+        let destTex = destination.texture
+        let mvTex = motionVectors?.texture
+
         guard let commandBuffer = commandQueue.makeCommandBuffer() else { return }
         commandBuffer.label = snapshot.isExporting ? "MotionFX Export Frame" : "MotionFX Preview Frame"
 
@@ -93,7 +96,7 @@ public actor RenderActor {
             evaluationTimeSeconds: snapshot.evaluationTime.seconds,
             fps: comp.fps,
             isExporting: snapshot.isExporting,
-            motionVectors: motionVectors
+            motionVectors: mvTex
         )
 
         var canvas = ctx.borrowTexture(width: renderW, height: renderH)
@@ -118,7 +121,7 @@ public actor RenderActor {
                 continue
             }
 
-            guard let rawSource = sourceTextures[layer.id] else { continue }
+            guard let rawSource = sourceTextures[layer.id]?.texture else { continue }
             let processed = try applyEffectStack(
                 layer.effects,
                 at: localTime,
@@ -150,17 +153,17 @@ public actor RenderActor {
         // 全域超分與即時分割對比
         var finalLinear = canvas
         if snapshot.upscaler.engine != .none {
-            let upscaled = ctx.borrowTexture(width: destination.width, height: destination.height)
+            let upscaled = ctx.borrowTexture(width: destTex.width, height: destTex.height)
             try encodeUpscaler(
                 commandBuffer: commandBuffer,
                 input: canvas,
                 output: upscaled,
-                motionVectors: motionVectors,
+                motionVectors: mvTex,
                 isResetRequired: isResetRequired,
                 config: snapshot.upscaler
             )
             if !snapshot.isExporting && snapshot.upscaler.splitCompareEnabled {
-                let compared = ctx.borrowTexture(width: destination.width, height: destination.height)
+                let compared = ctx.borrowTexture(width: destTex.width, height: destTex.height)
                 try encodeSplitCompare(
                     commandBuffer: commandBuffer,
                     left: canvas,
@@ -177,7 +180,7 @@ public actor RenderActor {
         try encodeOutputTransform(
             commandBuffer: commandBuffer,
             input: finalLinear,
-            output: destination,
+            output: destTex,
             colorSpace: colorSpace
         )
 

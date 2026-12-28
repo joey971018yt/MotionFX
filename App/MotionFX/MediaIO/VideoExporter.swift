@@ -312,16 +312,14 @@ public actor ExportBakeActor {
                     snapshot: snapshot,
                     sourceTextures: sourceTextures,
                     isResetRequired: frameIndex == 0,
-                    destination: destinationTexture,
+                    destination: SendableTextureBox(destinationTexture),
                     colorSpace: settings.colorSpace
                 )
 
                 // 保留 cvTexture 直到編碼器準備接收並完成附加，避免 IOSurface 提早回收。
                 try await waitUntilReady(videoInput: videoInput, writer: writer)
 
-                // 註：RenderActor.render 目前於 commandBuffer.commit() 後返回；
-                // 若後續於 RenderActor 補上 waitUntilCompleted / MTLSharedEvent 介面，
-                // 可進一步保證跨佇列零競爭寫入。
+                // RenderActor.render 已於匯出模式呼叫 commandBuffer.waitUntilCompleted()，確保跨佇列零競爭寫入。
                 let appended = withExtendedLifetime(cvTexture) {
                     adaptor.append(pixelBuffer, withPresentationTime: pts)
                 }
@@ -373,9 +371,9 @@ public actor ExportBakeActor {
         for composition: Composition,
         at compositionTime: RationalTime,
         assetURLs: [UUID: URL]
-    ) async throws -> [UUID: any MTLTexture] {
+    ) async throws -> [UUID: SendableTextureBox] {
         guard let mediaDecoder else { return [:] }
-        var textures: [UUID: any MTLTexture] = [:]
+        var textures: [UUID: SendableTextureBox] = [:]
         let hasSolo = composition.layers.contains { $0.isSolo && $0.isEnabled }
 
         for layer in composition.layers {

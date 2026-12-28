@@ -92,7 +92,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
             pendingReset = false
             let colorSpace = frameSnapshot.isExporting ? ColorSpacePreset.displayP3 : .rec709
             let boxedDrawable = SendableBox(value: drawable)
-            let boxedTexture = SendableBox(value: drawable.texture)
+            let boxedTexture = SendableTextureBox(drawable.texture)
 
             isRenderingFrame = true
             Task { [weak self] in
@@ -107,7 +107,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                         sourceTextures: [:],
                         motionVectors: nil,
                         isResetRequired: needsReset,
-                        destination: boxedTexture.value,
+                        destination: boxedTexture,
                         colorSpace: colorSpace
                     )
                     boxedDrawable.value.present()

@@ -139,7 +139,7 @@ public actor MediaDecodeActor {
         assetID: UUID,
         url: URL,
         at time: RationalTime
-    ) async throws -> any MTLTexture {
+    ) async throws -> SendableTextureBox {
         let token = generations[assetID, default: 0]
         try ensureActive(assetID: assetID, token: token)
 
@@ -149,7 +149,7 @@ public actor MediaDecodeActor {
 
         if let hit = frameCache[key] {
             touchLRU(key)
-            return hit.texture
+            return SendableTextureBox(hit.texture)
         }
 
         let entry = assetEntry(for: assetID, url: url)
@@ -196,7 +196,7 @@ public actor MediaDecodeActor {
 
         let cachedFrame = try makeZeroCopyTexture(from: pixelBuffer, key: key)
         storeInCache(cachedFrame)
-        return cachedFrame.texture
+        return SendableTextureBox(cachedFrame.texture)
     }
 
     /// 取消指定素材所有尚未完成的解碼請求（例如使用者快速拖曳時間軸）。

@@ -6,6 +6,15 @@ import Metal
 import os
 #endif
 
+/// 供跨 actor（MediaDecodeActor / ExportBakeActor / RenderActor）安全傳遞唯讀或獨佔寫入 MTLTexture 之封裝。
+public struct SendableTextureBox: @unchecked Sendable {
+    public let texture: any MTLTexture
+
+    public init(_ texture: any MTLTexture) {
+        self.texture = texture
+    }
+}
+
 /// 分桶快取鍵值（避免每幀重複配置與釋放 MTLTexture 造成記憶體碎片與掉幀）。
 public struct TextureKey: Hashable, Sendable {
     public let width: Int
