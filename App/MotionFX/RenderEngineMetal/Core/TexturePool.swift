@@ -24,6 +24,7 @@ public struct TextureKey: Hashable, Sendable {
 /// 統一 FP16 紋理複用池，搭配 Jetsam 可用記憶體監控自動釋放閒置資源。
 public final class TexturePool: @unchecked Sendable {
     private let device: any MTLDevice
+    private let lock = NSLock()
     private var buckets: [TextureKey: [any MTLTexture]] = [:]
     private let maxCachedPerBucket: Int
     private var estimatedCachedBytes: Int64 = 0
@@ -49,11 +50,14 @@ public final class TexturePool: @unchecked Sendable {
         let safeH = max(1, height)
         let key = TextureKey(width: safeW, height: safeH, pixelFormat: pixelFormat, usage: usage)
 
+        lock.lock()
         if var list = buckets[key], let reused = list.popLast() {
             buckets[key] = list
             estimatedCachedBytes -= Self.estimateBytes(width: safeW, height: safeH, format: pixelFormat)
+            lock.unlock()
             return reused
         }
+        lock.unlock()
 
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: pixelFormat,
@@ -70,8 +74,11 @@ public final class TexturePool: @unchecked Sendable {
     }
 
     public func recycle(_ texture: any MTLTexture) {
+        lock.lock()
+        defer { lock.unlock() }
         if isUnderMemoryPressure() {
-            purgeUnused()
+            buckets.removeAll()
+            estimatedCachedBytes = 0
             return
         }
         let key = TextureKey(
@@ -93,6 +100,8 @@ public final class TexturePool: @unchecked Sendable {
     }
 
     public func purgeUnused() {
+        lock.lock()
+        defer { lock.unlock() }
         buckets.removeAll()
         estimatedCachedBytes = 0
     }

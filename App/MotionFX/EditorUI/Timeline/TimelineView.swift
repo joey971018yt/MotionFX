@@ -268,7 +268,7 @@ public struct TimelineView: View {
             Text(layer.name)
                 .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
                 .lineLimit(1)
-                .foregroundStyle(layer.isEnabled ? .white : .secondary)
+                .foregroundStyle(layer.isEnabled ? Color.white : Color.secondary)
 
             Spacer(minLength: 2)
 

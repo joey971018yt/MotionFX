@@ -1,4 +1,4 @@
-name: iOS Build & Test (macOS 26)
+name: iOS Build & Test (Xcode 26 & 27)
 
 on:
   push:
@@ -11,16 +11,31 @@ permissions:
 
 jobs:
   build-and-test:
-    runs-on: macos-26-intel
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: xcode26
+            runner: macos-26-intel
+            xcode_path: ""
+          - label: xcode27
+            runner: xcode-27
+            xcode_path: /Applications/Xcode_27.2.app
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Show toolchain versions
+      - name: Select Xcode (if specified)
         run: |
+          if [ -n "${{ matrix.xcode_path }}" ] && [ -d "${{ matrix.xcode_path }}" ]; then
+            sudo xcode-select -s "${{ matrix.xcode_path }}"
+          fi
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
           swift --version
           xcodebuild -showsdks
 
@@ -59,15 +74,15 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
-          rm -rf Payload MotionFX-unsigned.ipa
+          rm -rf Payload "MotionFX-unsigned-${{ matrix.label }}.ipa"
           mkdir -p Payload
           cp -R build/Release-iphoneos/MotionFX.app Payload/
-          zip -qr MotionFX-unsigned.ipa Payload
-          ls -lh MotionFX-unsigned.ipa
+          zip -qr "MotionFX-unsigned-${{ matrix.label }}.ipa" Payload
+          ls -lh "MotionFX-unsigned-${{ matrix.label }}.ipa"
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MotionFX-unsigned-ipa
-          path: MotionFX-unsigned.ipa
+          name: MotionFX-unsigned-ipa-${{ matrix.label }}
+          path: MotionFX-unsigned-${{ matrix.label }}.ipa
           retention-days: 14

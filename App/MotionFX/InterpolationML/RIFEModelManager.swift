@@ -451,9 +451,7 @@ public actor RIFEModelManager {
             let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
             let task = session.downloadTask(with: url)
 
-            Task {
-                await self.registerActiveDownload(variant: variant, session: session, task: task)
-            }
+            self.registerActiveDownload(variant: variant, session: session, task: task)
 
             eventCont.onTermination = { termination in
                 if case .cancelled = termination {

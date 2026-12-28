@@ -180,7 +180,7 @@ public struct EditorWorkspaceView: View {
                     } label: {
                         Text("MB")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(store.selectedLayer?.isMotionBlurEnabled == true ? .cyan : .secondary)
+                            .foregroundStyle(store.selectedLayer?.isMotionBlurEnabled == true ? Color.cyan : Color.secondary)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
@@ -613,7 +613,7 @@ public struct EditorWorkspaceView: View {
                              ? "正在以 Metal 渲染 \(Int((store.exportProgress * 100).rounded()))%"
                              : "匯出完成！")
                         .font(.caption)
-                        .foregroundStyle(store.isExporting ? .secondary : .green)
+                        .foregroundStyle(store.isExporting ? Color.secondary : Color.green)
                     }
                 }
 

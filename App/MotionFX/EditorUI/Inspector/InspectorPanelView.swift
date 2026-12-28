@@ -363,7 +363,7 @@ public struct InspectorPanelView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(descriptor?.displayName ?? effect.displayName ?? effect.effectID)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(effect.isEnabled ? .white : .secondary)
+                        .foregroundStyle(effect.isEnabled ? Color.white : Color.secondary)
                     if descriptor == nil {
                         Text("未知特效（已保留原參數）")
                             .font(.system(size: 9))
@@ -477,22 +477,28 @@ public struct InspectorPanelView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    compactAxisField(axis: "X", value: vec.x) { nextX in
-                        store.updateEffectParameter(
-                            layerID: layer.id,
-                            effectID: effect.id,
-                            key: descriptor.key,
-                            value: .vec2(Vec2(x: nextX, y: vec.y))
-                        )
-                    }
-                    compactAxisField(axis: "Y", value: vec.y) { nextY in
-                        store.updateEffectParameter(
-                            layerID: layer.id,
-                            effectID: effect.id,
-                            key: descriptor.key,
-                            value: .vec2(Vec2(x: vec.x, y: nextY))
-                        )
-                    }
+                    compactAxisField(axis: "X", value: Binding(
+                        get: { vec.x },
+                        set: { nextX in
+                            store.updateEffectParameter(
+                                layerID: layer.id,
+                                effectID: effect.id,
+                                key: descriptor.key,
+                                value: .vec2(Vec2(x: nextX, y: vec.y))
+                            )
+                        }
+                    ))
+                    compactAxisField(axis: "Y", value: Binding(
+                        get: { vec.y },
+                        set: { nextY in
+                            store.updateEffectParameter(
+                                layerID: layer.id,
+                                effectID: effect.id,
+                                key: descriptor.key,
+                                value: .vec2(Vec2(x: vec.x, y: nextY))
+                            )
+                        }
+                    ))
                 }
             }
 
@@ -507,30 +513,39 @@ public struct InspectorPanelView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 6) {
-                    compactAxisField(axis: "R", value: vec3.x) { nextX in
-                        store.updateEffectParameter(
-                            layerID: layer.id,
-                            effectID: effect.id,
-                            key: descriptor.key,
-                            value: .vec3(Vec3(x: nextX, y: vec3.y, z: vec3.z))
-                        )
-                    }
-                    compactAxisField(axis: "G", value: vec3.y) { nextY in
-                        store.updateEffectParameter(
-                            layerID: layer.id,
-                            effectID: effect.id,
-                            key: descriptor.key,
-                            value: .vec3(Vec3(x: vec3.x, y: nextY, z: vec3.z))
-                        )
-                    }
-                    compactAxisField(axis: "B", value: vec3.z) { nextZ in
-                        store.updateEffectParameter(
-                            layerID: layer.id,
-                            effectID: effect.id,
-                            key: descriptor.key,
-                            value: .vec3(Vec3(x: vec3.x, y: vec3.y, z: nextZ))
-                        )
-                    }
+                    compactAxisField(axis: "R", value: Binding(
+                        get: { vec3.x },
+                        set: { nextX in
+                            store.updateEffectParameter(
+                                layerID: layer.id,
+                                effectID: effect.id,
+                                key: descriptor.key,
+                                value: .vec3(Vec3(x: nextX, y: vec3.y, z: vec3.z))
+                            )
+                        }
+                    ))
+                    compactAxisField(axis: "G", value: Binding(
+                        get: { vec3.y },
+                        set: { nextY in
+                            store.updateEffectParameter(
+                                layerID: layer.id,
+                                effectID: effect.id,
+                                key: descriptor.key,
+                                value: .vec3(Vec3(x: vec3.x, y: nextY, z: vec3.z))
+                            )
+                        }
+                    ))
+                    compactAxisField(axis: "B", value: Binding(
+                        get: { vec3.z },
+                        set: { nextZ in
+                            store.updateEffectParameter(
+                                layerID: layer.id,
+                                effectID: effect.id,
+                                key: descriptor.key,
+                                value: .vec3(Vec3(x: vec3.x, y: vec3.y, z: nextZ))
+                            )
+                        }
+                    ))
                 }
             }
 
@@ -862,12 +877,12 @@ public struct InspectorPanelView: View {
         }
     }
 
-    private func compactAxisField(axis: String, value: Double, onCommit: @escaping (Double) -> Void) -> some View {
+    private func compactAxisField(axis: String, value: Binding<Double>) -> some View {
         HStack(spacing: 4) {
             Text(axis)
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.secondary)
-            TextField(axis, value: Binding(get: { value }, set: onCommit), format: .number.precision(.fractionLength(2)))
+            TextField(axis, value: value, format: .number.precision(.fractionLength(2)))
                 .font(.system(size: 11, design: .monospaced))
                 .textFieldStyle(.roundedBorder)
         }

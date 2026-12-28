@@ -4,7 +4,7 @@ import EffectRegistry
 import CurveMath
 
 #if canImport(Metal)
-import Metal
+@preconcurrency import Metal
 
 /// Metal 4 FP16 合成渲染執行者（隔離 GPU 指令提交與紋理複用池）。
 public actor RenderActor {
@@ -189,6 +189,9 @@ public actor RenderActor {
             }
         }
         commandBuffer.commit()
+        if snapshot.isExporting {
+            commandBuffer.waitUntilCompleted()
+        }
     }
 
     public func purgeCaches() {
