@@ -48,6 +48,9 @@ targets:
       - sdk: CoreML.framework
       - sdk: CoreVideo.framework
       - sdk: CoreMedia.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreText.framework
+      - sdk: ImageIO.framework
       - sdk: UniformTypeIdentifiers.framework
     settings:
       base:

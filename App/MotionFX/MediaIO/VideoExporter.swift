@@ -1,4 +1,5 @@
 import Foundation
+import CurveMath
 import EditorCore
 
 /// 影片匯出與預烘焙的即時進度快照。
@@ -65,57 +66,99 @@ public enum ExportError: Error, Sendable, LocalizedError {
 @preconcurrency import CoreMedia
 #endif
 
-/// 驅動 RenderActor 進行恆定全解析度離線渲染，並透過 AVAssetWriter 硬體編碼輸出影片。
+/// 驅動 RenderActor、LayerTextureGenerator、TimeRemapTrack 與 FrameInterpolatorEngine 進行離線渲染匯出與預烘焙。
 public actor ExportBakeActor {
     private let renderActor: RenderActor
-    private let mediaDecoder: MediaDecodeActor?
+    private let mediaDecoder: MediaDecodeActor
+    private let interpolator: FrameInterpolatorEngine
+    private let bakeCache: BakeCacheManager
+    private let textureGenerator: LayerTextureGenerator?
     private let device: any MTLDevice
     private let textureCache: CVMetalTextureCache
 
     private var activeTask: Task<Void, Never>?
+    private var activeExportRunID: UUID?
     private var activeOutputURL: URL?
+    private var activeBakeTasks: [UUID: Task<Void, Never>] = [:]
+    private var activeBakeRunIDs: [UUID: UUID] = [:]
+    private var activeBakeURLs: [UUID: URL] = [:]
+    private var bakedCacheKeys: [UUID: String] = [:]
     private var lastError: ExportError?
 
     public init?(
         renderActor: RenderActor,
         mediaDecoder: MediaDecodeActor? = nil,
+        interpolator: FrameInterpolatorEngine = .shared,
+        bakeCache: BakeCacheManager = .shared,
+        textureGenerator: LayerTextureGenerator? = nil,
         device: (any MTLDevice)? = MTLCreateSystemDefaultDevice()
     ) {
         guard let device else { return nil }
+        let resolvedDecoder = mediaDecoder ?? MediaDecodeActor(device: device)
+        guard let resolvedDecoder else { return nil }
         var cache: CVMetalTextureCache?
         let status = CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache)
         guard status == kCVReturnSuccess, let cache else { return nil }
+
         self.renderActor = renderActor
-        self.mediaDecoder = mediaDecoder ?? MediaDecodeActor(device: device)
+        self.mediaDecoder = resolvedDecoder
+        self.interpolator = interpolator
+        self.bakeCache = bakeCache
+        self.textureGenerator = textureGenerator ?? LayerTextureGenerator(device: device)
         self.device = device
         self.textureCache = cache
     }
 
-    /// 取得最近一次匯出作業的錯誤（若成功完成則為 nil）。
+    /// 取得最近一次匯出或預烘焙作業的錯誤（若成功完成則為 nil）。
     public var recentError: ExportError? {
         lastError
     }
 
-    /// 主動取消目前執行中的匯出或預烘焙任務，並清除未完成的暫存檔案。
+    /// 取得指定圖層最近一次成功寫入 `BakeCacheManager` 的快取金鑰。
+    public func lastBakedCacheKey(for layerID: UUID) -> String? {
+        bakedCacheKeys[layerID]
+    }
+
+    /// 主動取消目前執行中的匯出與所有預烘焙任務，並清除未完成的暫存檔案。
     public func cancel() {
-        activeTask?.cancel()
-        activeTask = nil
-        if let url = activeOutputURL {
+        cancelExportOnly()
+
+        for task in activeBakeTasks.values {
+            task.cancel()
+        }
+        activeBakeTasks.removeAll()
+        activeBakeRunIDs.removeAll()
+        for url in activeBakeURLs.values {
             Self.removeFileIfExists(at: url)
-            activeOutputURL = nil
+        }
+        activeBakeURLs.removeAll()
+    }
+
+    /// 取消單一圖層進行中的預烘焙作業並清除未完成暫存檔。
+    public func cancelPrebake(for layerID: UUID) {
+        activeBakeTasks[layerID]?.cancel()
+        activeBakeTasks.removeValue(forKey: layerID)
+        activeBakeRunIDs.removeValue(forKey: layerID)
+        if let url = activeBakeURLs.removeValue(forKey: layerID) {
+            Self.removeFileIfExists(at: url)
         }
     }
 
-    /// 逐幀離線渲染合成並輸出影片，回傳進度串流。
+    /// 逐幀離線渲染合成並輸出影片（支援 TimeRemapTrack、FrameInterpolatorEngine、BakeCache 與非影片圖層紋理）。
     public func export(
         composition: Composition,
         assetsByID: [UUID: AssetReference],
         assetURLs: [UUID: URL],
         settings: ExportSettings,
-        outputURL: URL
+        outputURL: URL,
+        allCompositions: [Composition] = [],
+        lutTextures: [String: SendableTextureBox] = [:],
+        lutDomains: [String: LUTDomain] = [:]
     ) -> AsyncStream<ExportProgress> {
-        cancel()
+        cancelExportOnly()
+        let runID = UUID()
         lastError = nil
+        activeExportRunID = runID
         activeOutputURL = outputURL
 
         return AsyncStream { continuation in
@@ -125,11 +168,15 @@ public actor ExportBakeActor {
                     return
                 }
                 await self.executeExport(
+                    runID: runID,
                     composition: composition,
                     assetsByID: assetsByID,
                     assetURLs: assetURLs,
                     settings: settings,
                     outputURL: outputURL,
+                    allCompositions: allCompositions,
+                    lutTextures: lutTextures,
+                    lutDomains: lutDomains,
                     continuation: continuation
                 )
             }
@@ -141,14 +188,65 @@ public actor ExportBakeActor {
         }
     }
 
+    /// 針對單一影片圖層真實執行 `VelocityIntegrator` + `FrameInterpolatorEngine`，
+    /// 輸出並原子註冊至 `BakeCacheManager`（`Caches/BakedClips/<hash>.mov`）。
+    public func prebakeClip(
+        layer: Layer,
+        assetURL: URL,
+        outputFPS: Double,
+        outputSize: (width: Int, height: Int)
+    ) -> AsyncStream<ExportProgress> {
+        cancelPrebake(for: layer.id)
+        let runID = UUID()
+        bakedCacheKeys.removeValue(forKey: layer.id)
+        activeBakeRunIDs[layer.id] = runID
+        lastError = nil
+
+        return AsyncStream { continuation in
+            let task = Task { [weak self] in
+                guard let self else {
+                    continuation.finish()
+                    return
+                }
+                await self.executePrebake(
+                    runID: runID,
+                    layer: layer,
+                    assetURL: assetURL,
+                    outputFPS: outputFPS,
+                    outputSize: outputSize,
+                    continuation: continuation
+                )
+            }
+
+            self.activeBakeTasks[layer.id] = task
+            continuation.onTermination = { @Sendable _ in
+                task.cancel()
+            }
+        }
+    }
+
     // MARK: - 核心匯出流程
 
+    private func cancelExportOnly() {
+        activeTask?.cancel()
+        activeTask = nil
+        activeExportRunID = nil
+        if let url = activeOutputURL {
+            Self.removeFileIfExists(at: url)
+            activeOutputURL = nil
+        }
+    }
+
     private func executeExport(
+        runID: UUID,
         composition: Composition,
         assetsByID: [UUID: AssetReference],
         assetURLs: [UUID: URL],
         settings: ExportSettings,
         outputURL: URL,
+        allCompositions: [Composition],
+        lutTextures: [String: SendableTextureBox],
+        lutDomains: [String: LUTDomain],
         continuation: AsyncStream<ExportProgress>.Continuation
     ) async {
         do {
@@ -158,16 +256,22 @@ public actor ExportBakeActor {
                 assetURLs: assetURLs,
                 settings: settings,
                 outputURL: outputURL,
+                allCompositions: allCompositions,
+                lutTextures: lutTextures,
+                lutDomains: lutDomains,
                 continuation: continuation
             )
+            if activeExportRunID == runID && activeOutputURL == outputURL {
+                activeOutputURL = nil
+            }
         } catch is CancellationError {
-            recordFailure(.cancelled, cleanupURL: outputURL)
+            recordFailure(.cancelled, runID: runID, cleanupURL: outputURL)
         } catch let error as ExportError {
-            recordFailure(error, cleanupURL: outputURL)
+            recordFailure(error, runID: runID, cleanupURL: outputURL)
         } catch {
-            recordFailure(.finishWritingFailed(error.localizedDescription), cleanupURL: outputURL)
+            recordFailure(.finishWritingFailed(error.localizedDescription), runID: runID, cleanupURL: outputURL)
         }
-        clearActiveTask()
+        clearActiveTask(runID: runID)
         continuation.finish()
     }
 
@@ -177,10 +281,13 @@ public actor ExportBakeActor {
         assetURLs: [UUID: URL],
         settings: ExportSettings,
         outputURL: URL,
+        allCompositions: [Composition],
+        lutTextures: [String: SendableTextureBox],
+        lutDomains: [String: LUTDomain],
         continuation: AsyncStream<ExportProgress>.Continuation
     ) async throws {
-        let width = max(2, settings.width)
-        let height = max(2, settings.height)
+        let width = max(2, (settings.width / 2) * 2)
+        let height = max(2, (settings.height / 2) * 2)
         let fps = settings.fps.isFinite && settings.fps > 0 ? settings.fps : 60.0
         let durationSeconds = max(0.0, composition.duration.seconds)
         let totalFrames = max(1, Int((durationSeconds * fps).rounded()))
@@ -200,13 +307,7 @@ public actor ExportBakeActor {
             return outputURL.pathExtension.lowercased() == "mp4" ? .mp4 : .mov
         }()
 
-        let writer: AVAssetWriter
-        do {
-            writer = try AVAssetWriter(outputURL: outputURL, fileType: fileType)
-        } catch {
-            throw ExportError.writerCreationFailed(error.localizedDescription)
-        }
-
+        let writer = try Self.makeWriter(outputURL: outputURL, fileType: fileType)
         let videoSettings = Self.makeVideoSettings(
             width: width,
             height: height,
@@ -216,32 +317,26 @@ public actor ExportBakeActor {
             colorSpace: settings.colorSpace
         )
 
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
-        videoInput.expectsMediaDataInRealTime = false
-
-        let pixelBufferAttributes: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height,
-            kCVPixelBufferMetalCompatibilityKey as String: true,
-            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
-        ]
-
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-            assetWriterInput: videoInput,
-            sourcePixelBufferAttributes: pixelBufferAttributes
+        let (videoInput, adaptor) = try Self.attachVideoInput(
+            to: writer,
+            videoSettings: videoSettings,
+            width: width,
+            height: height
         )
-
-        guard writer.canAdd(videoInput) else {
-            throw ExportError.invalidConfiguration("AVAssetWriter 不接受指定的視訊編碼設定。")
-        }
-        writer.add(videoInput)
 
         guard writer.startWriting() else {
             let reason = writer.error?.localizedDescription ?? "startWriting() 失敗"
             throw ExportError.writerCreationFailed(reason)
         }
         writer.startSession(atSourceTime: .zero)
+
+        let resolvedLUTs = await resolveLUTEntries(
+            composition: composition,
+            allCompositions: allCompositions,
+            assetURLs: assetURLs,
+            existingTextures: lutTextures,
+            existingDomains: lutDomains
+        )
 
         let startWallTime = CFAbsoluteTimeGetCurrent()
         var frameIndex = 0
@@ -265,10 +360,20 @@ public actor ExportBakeActor {
                 let rationalTime = RationalTime.fromSeconds(frameSeconds, timescale: RationalTime.defaultTimescale)
                 let pts = CMTime(value: Int64(frameIndex) * 1000, timescale: fpsTimescale)
 
-                let sourceTextures = try await decodeActiveTextures(
+                var sourceTextures: [UUID: SendableTextureBox] = [:]
+                var retainedInputTextures: [CVMetalTexture] = []
+                var visitedComps = Set<UUID>()
+
+                try await collectActiveTextures(
                     for: composition,
+                    allCompositions: allCompositions,
                     at: rationalTime,
-                    assetURLs: assetURLs
+                    assetsByID: assetsByID,
+                    assetURLs: assetURLs,
+                    depth: 0,
+                    visited: &visitedComps,
+                    textures: &sourceTextures,
+                    retainedCVTextures: &retainedInputTextures
                 )
 
                 // 匯出模式恆定全解析度（previewScale = 1.0, isExporting = true）。
@@ -281,46 +386,30 @@ public actor ExportBakeActor {
                     upscaler: settings.upscaler
                 )
 
-                guard let pool = adaptor.pixelBufferPool else {
-                    throw ExportError.pixelBufferPoolUnavailable
-                }
-                var pixelBufferRef: CVPixelBuffer?
-                let poolStatus = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBufferRef)
-                guard poolStatus == kCVReturnSuccess, let pixelBuffer = pixelBufferRef else {
-                    throw ExportError.appendFrameFailed("配置輸出 CVPixelBuffer 失敗（status: \(poolStatus)）。")
-                }
-
-                var cvTextureRef: CVMetalTexture?
-                let texStatus = CVMetalTextureCacheCreateTextureFromImage(
-                    kCFAllocatorDefault,
-                    textureCache,
-                    pixelBuffer,
-                    nil,
-                    .bgra8Unorm,
-                    width,
-                    height,
-                    0,
-                    &cvTextureRef
+                let pixelBuffer = try Self.dequeuePixelBuffer(from: adaptor)
+                let (outputCVTexture, destinationTexture) = try makeOutputMetalTexture(
+                    from: pixelBuffer,
+                    width: width,
+                    height: height
                 )
-                guard texStatus == kCVReturnSuccess,
-                      let cvTexture = cvTextureRef,
-                      let destinationTexture = CVMetalTextureGetTexture(cvTexture) else {
-                    throw ExportError.textureConversionFailed
-                }
 
+                // 保留所有輸入與輸出 CVMetalTexture 強參考至 GPU 完成渲染並寫入編碼器為止。
                 try await renderActor.render(
                     snapshot: snapshot,
                     sourceTextures: sourceTextures,
                     isResetRequired: frameIndex == 0,
                     destination: SendableTextureBox(destinationTexture),
-                    colorSpace: settings.colorSpace
+                    colorSpace: settings.colorSpace,
+                    allCompositions: allCompositions,
+                    lutTextures: resolvedLUTs.textures,
+                    lutDomains: resolvedLUTs.domains
                 )
+                withExtendedLifetime(retainedInputTextures) {}
 
-                // 保留 cvTexture 直到編碼器準備接收並完成附加，避免 IOSurface 提早回收。
                 try await waitUntilReady(videoInput: videoInput, writer: writer)
 
                 // RenderActor.render 已於匯出模式呼叫 commandBuffer.waitUntilCompleted()，確保跨佇列零競爭寫入。
-                let appended = withExtendedLifetime(cvTexture) {
+                let appended = withExtendedLifetime(outputCVTexture) {
                     adaptor.append(pixelBuffer, withPresentationTime: pts)
                 }
                 guard appended else {
@@ -357,7 +446,6 @@ public actor ExportBakeActor {
             }
 
             CVMetalTextureCacheFlush(textureCache, 0)
-            activeOutputURL = nil
         } catch {
             if writer.status == .writing {
                 writer.cancelWriting()
@@ -367,37 +455,502 @@ public actor ExportBakeActor {
         }
     }
 
-    private func decodeActiveTextures(
+    // MARK: - 核心預烘焙流程
+
+    private func executePrebake(
+        runID: UUID,
+        layer: Layer,
+        assetURL: URL,
+        outputFPS: Double,
+        outputSize: (width: Int, height: Int),
+        continuation: AsyncStream<ExportProgress>.Continuation
+    ) async {
+        guard case let .video(assetID, sourceDuration) = layer.payload else {
+            if activeBakeRunIDs[layer.id] == runID {
+                lastError = .invalidConfiguration("僅影片圖層支援預烘焙。")
+            }
+            clearActiveBake(for: layer.id, runID: runID)
+            continuation.finish()
+            return
+        }
+
+        let cacheKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("motionfx-bake-\(cacheKey.prefix(16))-\(UUID().uuidString).mov")
+        if activeBakeRunIDs[layer.id] == runID {
+            activeBakeURLs[layer.id] = tempURL
+        }
+
+        do {
+            try await runPrebakePipeline(
+                layer: layer,
+                assetID: assetID,
+                sourceDuration: sourceDuration,
+                assetURL: assetURL,
+                outputFPS: outputFPS,
+                outputSize: outputSize,
+                cacheKey: cacheKey,
+                tempURL: tempURL,
+                continuation: continuation
+            )
+            if activeBakeRunIDs[layer.id] == runID {
+                bakedCacheKeys[layer.id] = cacheKey
+            }
+        } catch is CancellationError {
+            recordBakeFailure(.cancelled, layerID: layer.id, runID: runID, cleanupURL: tempURL)
+        } catch let error as ExportError {
+            recordBakeFailure(error, layerID: layer.id, runID: runID, cleanupURL: tempURL)
+        } catch {
+            recordBakeFailure(
+                .finishWritingFailed(error.localizedDescription),
+                layerID: layer.id,
+                runID: runID,
+                cleanupURL: tempURL
+            )
+        }
+
+        Self.removeFileIfExists(at: tempURL)
+        clearActiveBake(for: layer.id, runID: runID)
+        continuation.finish()
+    }
+
+    private func runPrebakePipeline(
+        layer: Layer,
+        assetID: UUID,
+        sourceDuration: RationalTime,
+        assetURL: URL,
+        outputFPS: Double,
+        outputSize: (width: Int, height: Int),
+        cacheKey: String,
+        tempURL: URL,
+        continuation: AsyncStream<ExportProgress>.Continuation
+    ) async throws {
+        let meta = try await mediaDecoder.videoMetadata(assetID: assetID, url: assetURL)
+        let resolvedWidth = outputSize.width > 0 ? outputSize.width : meta.width
+        let resolvedHeight = outputSize.height > 0 ? outputSize.height : meta.height
+        let width = max(2, (resolvedWidth / 2) * 2)
+        let height = max(2, (resolvedHeight / 2) * 2)
+        let fps = outputFPS.isFinite && outputFPS > 0 ? outputFPS : meta.fps
+        let resolvedSourceDuration = sourceDuration.seconds > 0 ? sourceDuration.seconds : meta.durationSeconds
+        let clipDurationSeconds: Double = {
+            if layer.outPoint > layer.inPoint {
+                return max(1.0 / fps, (layer.outPoint - layer.inPoint).seconds)
+            }
+            return max(1.0 / fps, resolvedSourceDuration)
+        }()
+
+        let totalFrames = max(1, Int((clipDurationSeconds * fps).rounded()))
+        let fpsTimescale = max(1, Int32((fps * 1000.0).rounded()))
+
+        Self.removeFileIfExists(at: tempURL)
+        let writer = try Self.makeWriter(outputURL: tempURL, fileType: .mov)
+        let pixelRatio = Double(width * height) / (1920.0 * 1080.0)
+        let bitrateMbps = max(8.0, min(60.0, pixelRatio * 20.0))
+        let videoSettings = Self.makeVideoSettings(
+            width: width,
+            height: height,
+            fps: fps,
+            codec: .hevc,
+            bitrateMbps: bitrateMbps,
+            colorSpace: .rec709
+        )
+
+        let (videoInput, adaptor) = try Self.attachVideoInput(
+            to: writer,
+            videoSettings: videoSettings,
+            width: width,
+            height: height
+        )
+
+        guard writer.startWriting() else {
+            let reason = writer.error?.localizedDescription ?? "startWriting() 失敗"
+            throw ExportError.writerCreationFailed(reason)
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        let startWallTime = CFAbsoluteTimeGetCurrent()
+        var frameIndex = 0
+
+        do {
+            while frameIndex < totalFrames {
+                if Task.isCancelled {
+                    throw ExportError.cancelled
+                }
+
+                let throttleInfo = Self.thermalThrottleParameters()
+                if throttleInfo.delayNanoseconds > 0 {
+                    try await Task.sleep(nanoseconds: throttleInfo.delayNanoseconds)
+                    if Task.isCancelled {
+                        throw ExportError.cancelled
+                    }
+                }
+
+                let bakedSeconds = Double(frameIndex) / fps
+                let compTime = layer.inPoint + RationalTime.fromSeconds(
+                    bakedSeconds,
+                    timescale: RationalTime.defaultTimescale
+                )
+                let pts = CMTime(value: Int64(frameIndex) * 1000, timescale: fpsTimescale)
+
+                let sample = TimeRemapResolver.sampleRequest(
+                    for: layer,
+                    at: compTime,
+                    sourceFPS: meta.fps,
+                    sourceDuration: resolvedSourceDuration
+                )
+
+                let frameBox = try await resolveInterpolatedPixelBuffer(
+                    layer: layer,
+                    assetID: assetID,
+                    url: assetURL,
+                    sample: sample,
+                    sourceFPS: meta.fps
+                )
+
+                let destBuffer = try Self.dequeuePixelBuffer(from: adaptor)
+                try Self.copyOrResizePixelBuffer(from: frameBox.pixelBuffer, to: destBuffer)
+
+                try await waitUntilReady(videoInput: videoInput, writer: writer)
+                guard adaptor.append(destBuffer, withPresentationTime: pts) else {
+                    let message = writer.error?.localizedDescription ?? "append() 回傳 false"
+                    throw ExportError.appendFrameFailed(message)
+                }
+
+                frameIndex += 1
+                let elapsed = max(0.001, CFAbsoluteTimeGetCurrent() - startWallTime)
+                let avgPerFrame = elapsed / Double(frameIndex)
+                let remainingFrames = max(0, totalFrames - frameIndex)
+                let eta = remainingFrames > 0 ? avgPerFrame * Double(remainingFrames) : 0.0
+
+                continuation.yield(
+                    ExportProgress(
+                        currentFrame: frameIndex,
+                        totalFrames: totalFrames,
+                        fraction: Double(frameIndex) / Double(totalFrames),
+                        estimatedRemainingSeconds: eta,
+                        isThermalThrottled: throttleInfo.isThrottled
+                    )
+                )
+            }
+
+            videoInput.markAsFinished()
+            await writer.finishWriting()
+
+            if writer.status == .cancelled {
+                throw ExportError.cancelled
+            }
+            if writer.status != .completed {
+                let message = writer.error?.localizedDescription ?? "未知預烘焙封裝錯誤"
+                throw ExportError.finishWritingFailed(message)
+            }
+
+            _ = try await bakeCache.registerCache(key: cacheKey, fileURL: tempURL)
+        } catch {
+            if writer.status == .writing {
+                writer.cancelWriting()
+            }
+            throw error
+        }
+    }
+
+    // MARK: - 圖層紋理收集與時間重映射／插補
+
+    private func collectActiveTextures(
         for composition: Composition,
+        allCompositions: [Composition],
         at compositionTime: RationalTime,
-        assetURLs: [UUID: URL]
-    ) async throws -> [UUID: SendableTextureBox] {
-        guard let mediaDecoder else { return [:] }
-        var textures: [UUID: SendableTextureBox] = [:]
+        assetsByID: [UUID: AssetReference],
+        assetURLs: [UUID: URL],
+        depth: Int,
+        visited: inout Set<UUID>,
+        textures: inout [UUID: SendableTextureBox],
+        retainedCVTextures: inout [CVMetalTexture]
+    ) async throws {
+        guard depth <= 4, visited.insert(composition.id).inserted else {
+            return
+        }
+        defer { visited.remove(composition.id) }
+
         let hasSolo = composition.layers.contains { $0.isSolo && $0.isEnabled }
 
         for layer in composition.layers {
+            if Task.isCancelled {
+                throw ExportError.cancelled
+            }
             guard layer.isActive(at: compositionTime) else { continue }
             if hasSolo && !layer.isSolo { continue }
+            guard textures[layer.id] == nil else { continue }
 
-            guard case let .video(assetID, sourceDuration) = layer.payload,
-                  let url = assetURLs[assetID] else {
+            switch layer.payload {
+            case let .video(assetID, sourceDuration):
+                guard let url = assetURLs[assetID] else { continue }
+                let (box, cvRetention) = try await decodeVideoLayerTexture(
+                    layer: layer,
+                    assetID: assetID,
+                    url: url,
+                    compositionTime: compositionTime,
+                    sourceDuration: sourceDuration,
+                    assetFPS: assetsByID[assetID]?.fps,
+                    compositionFPS: composition.fps
+                )
+                textures[layer.id] = box
+                if let cvRetention {
+                    retainedCVTextures.append(cvRetention)
+                }
+
+            case .solid, .shape, .text, .image:
+                if let generator = textureGenerator,
+                   let generated = try await generator.texture(
+                       for: layer,
+                       compositionWidth: composition.width,
+                       compositionHeight: composition.height,
+                       assetURLs: assetURLs,
+                       at: compositionTime
+                   ) {
+                    textures[layer.id] = generated
+                }
+
+            case let .precomp(compositionID):
+                if let subComp = allCompositions.first(where: { $0.id == compositionID }) {
+                    let localSeconds = max(0.0, (compositionTime - layer.startTime).seconds)
+                    let stretchFactor = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
+                    let subTime = RationalTime.fromSeconds(localSeconds / stretchFactor)
+                    try await collectActiveTextures(
+                        for: subComp,
+                        allCompositions: allCompositions,
+                        at: subTime,
+                        assetsByID: assetsByID,
+                        assetURLs: assetURLs,
+                        depth: depth + 1,
+                        visited: &visited,
+                        textures: &textures,
+                        retainedCVTextures: &retainedCVTextures
+                    )
+                }
+
+            case .audio, .null, .adjustment:
                 continue
             }
+        }
+    }
 
-            let localSeconds = max(0.0, (compositionTime - layer.startTime).seconds)
-            let stretchFactor = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
-            let stretchedSeconds = localSeconds / stretchFactor
-            let sourceSeconds = sourceDuration.seconds > 0
-                ? min(stretchedSeconds, max(0.0, sourceDuration.seconds - 0.001))
-                : stretchedSeconds
-            let sourceTime = RationalTime.fromSeconds(sourceSeconds, timescale: RationalTime.defaultTimescale)
-
-            let texture = try await mediaDecoder.decodeTexture(assetID: assetID, url: url, at: sourceTime)
-            textures[layer.id] = texture
+    private func decodeVideoLayerTexture(
+        layer: Layer,
+        assetID: UUID,
+        url: URL,
+        compositionTime: RationalTime,
+        sourceDuration: RationalTime,
+        assetFPS: Double?,
+        compositionFPS: Double
+    ) async throws -> (SendableTextureBox, CVMetalTexture?) {
+        // 優先查詢預烘焙快取（先檢查顯式金鑰，再檢查確定性內容雜湊）。
+        let explicitKey = layer.frameInterpolation.prebakeCacheKey
+        let derivedKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
+        var hasCachedBake = false
+        if let explicitKey, !explicitKey.isEmpty,
+           await bakeCache.cachedURL(for: explicitKey) != nil {
+            hasCachedBake = true
+        } else if await bakeCache.cachedURL(for: derivedKey) != nil {
+            hasCachedBake = true
         }
 
-        return textures
+        if hasCachedBake {
+            let bakedTex = try await mediaDecoder.decodeTexture(
+                for: layer,
+                assetID: assetID,
+                url: url,
+                at: compositionTime,
+                sourceDuration: sourceDuration,
+                bakeCache: bakeCache
+            )
+            return (bakedTex, nil)
+        }
+
+        let meta = try? await mediaDecoder.videoMetadata(assetID: assetID, url: url)
+        let sourceFPS: Double = {
+            if let fps = assetFPS, fps.isFinite && fps > 0 { return fps }
+            if let fps = meta?.fps, fps.isFinite && fps > 0 { return fps }
+            return compositionFPS.isFinite && compositionFPS > 0 ? compositionFPS : 30.0
+        }()
+        let resolvedDuration = sourceDuration.seconds > 0
+            ? sourceDuration.seconds
+            : (meta?.durationSeconds ?? 0.0)
+
+        let sample = TimeRemapResolver.sampleRequest(
+            for: layer,
+            at: compositionTime,
+            sourceFPS: sourceFPS,
+            sourceDuration: resolvedDuration
+        )
+
+        let needsInterpolation =
+            layer.frameInterpolation.mode != .nearest
+            && sample.sourceFrameIndex0 != sample.sourceFrameIndex1
+            && sample.fractionT > 1e-4
+            && sample.fractionT < (1.0 - 1e-4)
+
+        if !needsInterpolation {
+            let chosenSeconds: Double
+            if sample.sourceFrameIndex0 != sample.sourceFrameIndex1 && sample.fractionT >= 0.5 {
+                chosenSeconds = Double(sample.sourceFrameIndex1) / sourceFPS
+            } else {
+                chosenSeconds = sample.sourceTime
+            }
+            let targetTime = RationalTime.fromSeconds(chosenSeconds, timescale: RationalTime.defaultTimescale)
+            let tex = try await mediaDecoder.decodeTexture(assetID: assetID, url: url, at: targetTime)
+            return (tex, nil)
+        }
+
+        let interpolatedBox = try await resolveInterpolatedPixelBuffer(
+            layer: layer,
+            assetID: assetID,
+            url: url,
+            sample: sample,
+            sourceFPS: sourceFPS
+        )
+        let (cvTexture, metalTexture) = try makeInputMetalTexture(from: interpolatedBox.pixelBuffer)
+        return (SendableTextureBox(metalTexture), cvTexture)
+    }
+
+    private func resolveInterpolatedPixelBuffer(
+        layer: Layer,
+        assetID: UUID,
+        url: URL,
+        sample: FrameSampleRequest,
+        sourceFPS: Double
+    ) async throws -> SendablePixelBufferBox {
+        let safeFPS = max(1e-3, sourceFPS)
+        let t0 = RationalTime.fromSeconds(Double(sample.sourceFrameIndex0) / safeFPS, timescale: RationalTime.defaultTimescale)
+        let t1 = RationalTime.fromSeconds(Double(sample.sourceFrameIndex1) / safeFPS, timescale: RationalTime.defaultTimescale)
+
+        let needsInterpolation =
+            layer.frameInterpolation.mode != .nearest
+            && sample.sourceFrameIndex0 != sample.sourceFrameIndex1
+            && sample.fractionT > 1e-4
+            && sample.fractionT < (1.0 - 1e-4)
+
+        if !needsInterpolation {
+            let pickSecond = sample.sourceFrameIndex0 != sample.sourceFrameIndex1 && sample.fractionT >= 0.5
+            return try await mediaDecoder.decodePixelBuffer(
+                assetID: assetID,
+                url: url,
+                at: pickSecond ? t1 : t0
+            )
+        }
+
+        let box0 = try await mediaDecoder.decodePixelBuffer(assetID: assetID, url: url, at: t0)
+        let box1 = try await mediaDecoder.decodePixelBuffer(assetID: assetID, url: url, at: t1)
+        let result = try await interpolator.interpolate(
+            frame0: box0.pixelBuffer,
+            frame1: box1.pixelBuffer,
+            fractionT: Double(sample.fractionT),
+            config: layer.frameInterpolation
+        )
+        return SendablePixelBufferBox(result.pixelBuffer)
+    }
+
+    private func resolveLUTEntries(
+        composition: Composition,
+        allCompositions: [Composition],
+        assetURLs: [UUID: URL],
+        existingTextures: [String: SendableTextureBox],
+        existingDomains: [String: LUTDomain]
+    ) async -> (textures: [String: SendableTextureBox], domains: [String: LUTDomain]) {
+        guard let generator = textureGenerator else {
+            return (textures: existingTextures, domains: existingDomains)
+        }
+        var resolvedTextures = existingTextures
+        var resolvedDomains = existingDomains
+        var candidates: [String] = []
+        let all = [composition] + allCompositions
+
+        for comp in all {
+            for layer in comp.layers {
+                for fx in layer.effects where fx.isEnabled && fx.effectID == "color.lut" {
+                    guard let prop = fx.parameters["lutAssetID"] else { continue }
+                    if case let .resourceRef(rawID) = prop.staticValue, !rawID.isEmpty {
+                        candidates.append(rawID)
+                    }
+                    for kf in prop.keyframes {
+                        if case let .resourceRef(rawID) = kf.value, !rawID.isEmpty {
+                            candidates.append(rawID)
+                        }
+                    }
+                }
+            }
+        }
+
+        for rawID in candidates {
+            guard resolvedTextures[rawID] == nil else { continue }
+            guard let uuid = UUID(uuidString: rawID),
+                  resolvedTextures[uuid.uuidString] == nil,
+                  let url = assetURLs[uuid] else {
+                continue
+            }
+            if let entry = try? await generator.lut3DEntry(assetID: uuid, url: url) {
+                resolvedTextures[uuid.uuidString] = entry.texture
+                resolvedDomains[uuid.uuidString] = entry.domain
+            }
+        }
+        return (textures: resolvedTextures, domains: resolvedDomains)
+    }
+
+    // MARK: - AVAssetWriter 與 CVPixelBuffer 輔助方法
+
+    private func makeOutputMetalTexture(
+        from pixelBuffer: CVPixelBuffer,
+        width: Int,
+        height: Int
+    ) throws -> (CVMetalTexture, any MTLTexture) {
+        var cvTextureRef: CVMetalTexture?
+        let status = CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault,
+            textureCache,
+            pixelBuffer,
+            nil,
+            .bgra8Unorm,
+            width,
+            height,
+            0,
+            &cvTextureRef
+        )
+        guard status == kCVReturnSuccess,
+              let cvTexture = cvTextureRef,
+              let metalTexture = CVMetalTextureGetTexture(cvTexture) else {
+            throw ExportError.textureConversionFailed
+        }
+        return (cvTexture, metalTexture)
+    }
+
+    private func makeInputMetalTexture(
+        from pixelBuffer: CVPixelBuffer
+    ) throws -> (CVMetalTexture, any MTLTexture) {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width > 0, height > 0 else {
+            throw ExportError.textureConversionFailed
+        }
+        let format: MTLPixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_64RGBAHalf
+            ? .rgba16Float
+            : .bgra8Unorm
+        var cvTextureRef: CVMetalTexture?
+        let status = CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault,
+            textureCache,
+            pixelBuffer,
+            nil,
+            format,
+            width,
+            height,
+            0,
+            &cvTextureRef
+        )
+        guard status == kCVReturnSuccess,
+              let cvTexture = cvTextureRef,
+              let metalTexture = CVMetalTextureGetTexture(cvTexture) else {
+            throw ExportError.textureConversionFailed
+        }
+        return (cvTexture, metalTexture)
     }
 
     private func waitUntilReady(videoInput: AVAssetWriterInput, writer: AVAssetWriter) async throws {
@@ -416,16 +969,182 @@ public actor ExportBakeActor {
         }
     }
 
-    private func recordFailure(_ error: ExportError, cleanupURL: URL) {
-        lastError = error
+    private func recordFailure(_ error: ExportError, runID: UUID, cleanupURL: URL) {
         Self.removeFileIfExists(at: cleanupURL)
+        guard activeExportRunID == runID else { return }
+        lastError = error
         if activeOutputURL == cleanupURL {
             activeOutputURL = nil
         }
     }
 
-    private func clearActiveTask() {
+    private func recordBakeFailure(_ error: ExportError, layerID: UUID, runID: UUID, cleanupURL: URL) {
+        Self.removeFileIfExists(at: cleanupURL)
+        guard activeBakeRunIDs[layerID] == runID else { return }
+        lastError = error
+        bakedCacheKeys.removeValue(forKey: layerID)
+        if activeBakeURLs[layerID] == cleanupURL {
+            activeBakeURLs.removeValue(forKey: layerID)
+        }
+    }
+
+    private func clearActiveTask(runID: UUID) {
+        guard activeExportRunID == runID else { return }
         activeTask = nil
+        activeExportRunID = nil
+    }
+
+    private func clearActiveBake(for layerID: UUID, runID: UUID) {
+        guard activeBakeRunIDs[layerID] == runID else { return }
+        activeBakeTasks.removeValue(forKey: layerID)
+        activeBakeRunIDs.removeValue(forKey: layerID)
+        activeBakeURLs.removeValue(forKey: layerID)
+    }
+
+    private static func makeWriter(outputURL: URL, fileType: AVFileType) throws -> AVAssetWriter {
+        do {
+            return try AVAssetWriter(outputURL: outputURL, fileType: fileType)
+        } catch {
+            throw ExportError.writerCreationFailed(error.localizedDescription)
+        }
+    }
+
+    private static func attachVideoInput(
+        to writer: AVAssetWriter,
+        videoSettings: [String: Any],
+        width: Int,
+        height: Int
+    ) throws -> (AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor) {
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        videoInput.expectsMediaDataInRealTime = false
+
+        let pixelBufferAttributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
+        ]
+
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: videoInput,
+            sourcePixelBufferAttributes: pixelBufferAttributes
+        )
+
+        guard writer.canAdd(videoInput) else {
+            throw ExportError.invalidConfiguration("AVAssetWriter 不接受指定的視訊編碼設定。")
+        }
+        writer.add(videoInput)
+        return (videoInput, adaptor)
+    }
+
+    private static func dequeuePixelBuffer(
+        from adaptor: AVAssetWriterInputPixelBufferAdaptor
+    ) throws -> CVPixelBuffer {
+        guard let pool = adaptor.pixelBufferPool else {
+            throw ExportError.pixelBufferPoolUnavailable
+        }
+        var pixelBufferRef: CVPixelBuffer?
+        let poolStatus = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBufferRef)
+        guard poolStatus == kCVReturnSuccess, let pixelBuffer = pixelBufferRef else {
+            throw ExportError.appendFrameFailed("配置輸出 CVPixelBuffer 失敗（status: \(poolStatus)）。")
+        }
+        return pixelBuffer
+    }
+
+    private static func copyOrResizePixelBuffer(from source: CVPixelBuffer, to destination: CVPixelBuffer) throws {
+        let srcFormat = CVPixelBufferGetPixelFormatType(source)
+        let dstFormat = CVPixelBufferGetPixelFormatType(destination)
+        guard dstFormat == kCVPixelFormatType_32BGRA else {
+            throw ExportError.appendFrameFailed("預烘焙目標緩衝區格式必須為 32BGRA。")
+        }
+        guard srcFormat == kCVPixelFormatType_32BGRA
+            || srcFormat == kCVPixelFormatType_32RGBA
+            || srcFormat == kCVPixelFormatType_32ARGB else {
+            throw ExportError.appendFrameFailed("不支援的來源像素格式：\(srcFormat)")
+        }
+
+        let srcW = CVPixelBufferGetWidth(source)
+        let srcH = CVPixelBufferGetHeight(source)
+        let dstW = CVPixelBufferGetWidth(destination)
+        let dstH = CVPixelBufferGetHeight(destination)
+        guard srcW > 0, srcH > 0, dstW > 0, dstH > 0 else {
+            throw ExportError.appendFrameFailed("無效的影格尺寸。")
+        }
+
+        CVPixelBufferLockBaseAddress(source, .readOnly)
+        CVPixelBufferLockBaseAddress(destination, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(destination, [])
+            CVPixelBufferUnlockBaseAddress(source, .readOnly)
+        }
+
+        guard let srcBase = CVPixelBufferGetBaseAddress(source),
+              let dstBase = CVPixelBufferGetBaseAddress(destination) else {
+            throw ExportError.appendFrameFailed("無法鎖定 CVPixelBuffer 記憶體位址。")
+        }
+
+        let srcStride = CVPixelBufferGetBytesPerRow(source)
+        let dstStride = CVPixelBufferGetBytesPerRow(destination)
+
+        // 相同格式與尺寸時採快速逐列 memcpy。
+        if srcFormat == dstFormat && srcW == dstW && srcH == dstH {
+            let rowBytes = min(dstW * 4, min(srcStride, dstStride))
+            for y in 0..<dstH {
+                let srcRow = srcBase.advanced(by: y * srcStride)
+                let dstRow = dstBase.advanced(by: y * dstStride)
+                dstRow.copyMemory(from: srcRow, byteCount: rowBytes)
+            }
+            return
+        }
+
+        // 不同尺寸或通道排列時執行雙線性縮放並轉換為 32BGRA。
+        let scaleX = Double(max(1, srcW - 1)) / Double(max(1, dstW - 1))
+        let scaleY = Double(max(1, srcH - 1)) / Double(max(1, dstH - 1))
+
+        for ty in 0..<dstH {
+            let fy = Double(ty) * scaleY
+            let y0 = Int(fy.rounded(.down))
+            let y1 = min(srcH - 1, y0 + 1)
+            let wy = Float(fy - Double(y0))
+            let row0 = srcBase.advanced(by: y0 * srcStride).assumingMemoryBound(to: UInt8.self)
+            let row1 = srcBase.advanced(by: y1 * srcStride).assumingMemoryBound(to: UInt8.self)
+            let dstRow = dstBase.advanced(by: ty * dstStride).assumingMemoryBound(to: UInt8.self)
+
+            for tx in 0..<dstW {
+                let fx = Double(tx) * scaleX
+                let x0 = Int(fx.rounded(.down))
+                let x1 = min(srcW - 1, x0 + 1)
+                let wx = Float(fx - Double(x0))
+
+                let p00 = readBGRA(row: row0, x: x0, format: srcFormat)
+                let p10 = readBGRA(row: row0, x: x1, format: srcFormat)
+                let p01 = readBGRA(row: row1, x: x0, format: srcFormat)
+                let p11 = readBGRA(row: row1, x: x1, format: srcFormat)
+
+                let top = p00 + (p10 - p00) * wx
+                let bottom = p01 + (p11 - p01) * wx
+                let blended = top + (bottom - top) * wy
+
+                let dstIdx = tx * 4
+                dstRow[dstIdx + 0] = UInt8(min(max(blended.x.rounded(), 0.0), 255.0))
+                dstRow[dstIdx + 1] = UInt8(min(max(blended.y.rounded(), 0.0), 255.0))
+                dstRow[dstIdx + 2] = UInt8(min(max(blended.z.rounded(), 0.0), 255.0))
+                dstRow[dstIdx + 3] = UInt8(min(max(blended.w.rounded(), 0.0), 255.0))
+            }
+        }
+    }
+
+    private static func readBGRA(row: UnsafeMutablePointer<UInt8>, x: Int, format: OSType) -> SIMD4<Float> {
+        let idx = x * 4
+        switch format {
+        case kCVPixelFormatType_32RGBA:
+            return SIMD4(Float(row[idx + 2]), Float(row[idx + 1]), Float(row[idx + 0]), Float(row[idx + 3]))
+        case kCVPixelFormatType_32ARGB:
+            return SIMD4(Float(row[idx + 3]), Float(row[idx + 2]), Float(row[idx + 1]), Float(row[idx + 0]))
+        default:
+            return SIMD4(Float(row[idx + 0]), Float(row[idx + 1]), Float(row[idx + 2]), Float(row[idx + 3]))
+        }
     }
 
     private static func makeVideoSettings(

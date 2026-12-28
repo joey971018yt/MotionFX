@@ -1,13 +1,15 @@
 import Foundation
+import CurveMath
 import EditorCore
 import EffectRegistry
-import CurveMath
 
 #if canImport(Metal)
 @preconcurrency import Metal
 
 /// Metal 4 FP16 合成渲染執行者（隔離 GPU 指令提交與紋理複用池）。
 public actor RenderActor {
+    private static let maxPrecompDepth = 4
+
     private let device: any MTLDevice
     private let commandQueue: any MTLCommandQueue
     private let library: any MTLLibrary
@@ -27,6 +29,10 @@ public actor RenderActor {
         var blendMode: Int32
         var layerWidth: Int32
         var layerHeight: Int32
+    }
+
+    private struct AccumulateParams {
+        var weight: Float
     }
 
     private struct OutputTransformParams {
@@ -68,14 +74,17 @@ public actor RenderActor {
         }
     }
 
-    /// 執行完整 Render Graph 並輸出至目標紋理（預覽或匯出）。
+    /// 執行完整 Render Graph（含遮罩、Pre-comp 遞迴與真實 Transform Motion Blur）並輸出至目標紋理。
     public func render(
         snapshot: CompositionSnapshot,
         sourceTextures: [UUID: SendableTextureBox],
         motionVectors: SendableTextureBox? = nil,
         isResetRequired: Bool = false,
         destination: SendableTextureBox,
-        colorSpace: ColorSpacePreset = .rec709
+        colorSpace: ColorSpacePreset = .rec709,
+        allCompositions: [Composition] = [],
+        lutTextures: [String: SendableTextureBox] = [:],
+        lutDomains: [String: LUTDomain] = [:]
     ) throws {
         let destTex = destination.texture
         let mvTex = motionVectors?.texture
@@ -85,8 +94,13 @@ public actor RenderActor {
 
         let comp = snapshot.composition
         let scale = snapshot.isExporting ? 1.0 : effectivePreviewScale(requested: snapshot.previewScale)
-        let renderW = max(1, Int((Double(comp.width) * scale).rounded()))
-        let renderH = max(1, Int((Double(comp.height) * scale).rounded()))
+
+        var compositionsByID: [UUID: Composition] = [:]
+        compositionsByID.reserveCapacity(allCompositions.count + 1)
+        for item in allCompositions {
+            compositionsByID[item.id] = item
+        }
+        compositionsByID[comp.id] = comp
 
         var ctx = RenderContext(
             device: device,
@@ -96,59 +110,23 @@ public actor RenderActor {
             evaluationTimeSeconds: snapshot.evaluationTime.seconds,
             fps: comp.fps,
             isExporting: snapshot.isExporting,
-            motionVectors: mvTex
+            motionVectors: mvTex,
+            lutTextures: lutTextures,
+            lutDomains: lutDomains
         )
+        var transientMaskTextures: [SendableTextureBox] = []
 
-        var canvas = ctx.borrowTexture(width: renderW, height: renderH)
-        clearTexture(canvas, color: comp.backgroundColor, commandBuffer: commandBuffer)
-
-        let hasSolo = comp.layers.contains { $0.isSolo && $0.isEnabled }
-
-        for layer in comp.layers {
-            guard layer.isActive(at: snapshot.evaluationTime) else { continue }
-            if hasSolo && !layer.isSolo { continue }
-            if layer.type == .audio || layer.type == .null { continue }
-
-            let localTime = snapshot.evaluationTime - layer.startTime
-
-            if layer.type == .adjustment {
-                canvas = try applyEffectStack(
-                    layer.effects,
-                    at: localTime,
-                    input: canvas,
-                    context: &ctx
-                )
-                continue
-            }
-
-            guard let rawSource = sourceTextures[layer.id]?.texture else { continue }
-            let processed = try applyEffectStack(
-                layer.effects,
-                at: localTime,
-                input: rawSource,
-                context: &ctx
-            )
-
-            let samples = resolveMotionBlurSamples(for: layer, in: comp, isExporting: snapshot.isExporting)
-            let worldMatrix = LayerTransformResolver.worldMatrix(
-                for: layer.id,
-                in: comp.layers,
-                at: snapshot.evaluationTime
-            )
-            let nextCanvas = ctx.borrowTexture(width: renderW, height: renderH)
-            try compositeLayer(
-                base: canvas,
-                layerTexture: processed,
-                output: nextCanvas,
-                worldMatrix: worldMatrix,
-                opacity: Float(layer.transform.opacity.evaluate(at: localTime) / 100.0),
-                blendMode: layer.blendMode,
-                scale: scale,
-                motionBlurSamples: samples,
-                commandBuffer: commandBuffer
-            )
-            canvas = nextCanvas
-        }
+        let canvas = try renderComposition(
+            comp,
+            at: snapshot.evaluationTime,
+            scale: scale,
+            sourceTextures: sourceTextures,
+            compositionsByID: compositionsByID,
+            context: &ctx,
+            transientMaskTextures: &transientMaskTextures,
+            depth: 0,
+            visited: [comp.id]
+        )
 
         // 全域超分與即時分割對比
         var finalLinear = canvas
@@ -163,10 +141,18 @@ public actor RenderActor {
                 config: snapshot.upscaler
             )
             if !snapshot.isExporting && snapshot.upscaler.splitCompareEnabled {
+                let leftSource: any MTLTexture
+                if canvas.width == destTex.width && canvas.height == destTex.height {
+                    leftSource = canvas
+                } else {
+                    let resized = ctx.borrowTexture(width: destTex.width, height: destTex.height)
+                    try kernelRegistry.encodeIdentityResample(context: ctx, input: canvas, output: resized)
+                    leftSource = resized
+                }
                 let compared = ctx.borrowTexture(width: destTex.width, height: destTex.height)
                 try encodeSplitCompare(
                     commandBuffer: commandBuffer,
-                    left: canvas,
+                    left: leftSource,
                     right: upscaled,
                     output: compared,
                     position: Float(snapshot.upscaler.splitComparePosition)
@@ -184,11 +170,13 @@ public actor RenderActor {
             colorSpace: colorSpace
         )
 
-        let borrowed = ctx.borrowedTextures
+        let boxedBorrowed = ctx.borrowedTextures.map { SendableTextureBox($0) }
+        let retainedMasks = transientMaskTextures
         let pool = self.texturePool
         commandBuffer.addCompletedHandler { _ in
-            for tex in borrowed {
-                pool.recycle(tex)
+            _ = retainedMasks
+            for item in boxedBorrowed {
+                pool.recycle(item.texture)
             }
         }
         commandBuffer.commit()
@@ -201,6 +189,127 @@ public actor RenderActor {
         texturePool.purgeUnused()
     }
 
+    // MARK: - 遞迴合成渲染
+
+    private func renderComposition(
+        _ comp: Composition,
+        at evaluationTime: RationalTime,
+        scale: Double,
+        sourceTextures: [UUID: SendableTextureBox],
+        compositionsByID: [UUID: Composition],
+        context: inout RenderContext,
+        transientMaskTextures: inout [SendableTextureBox],
+        depth: Int,
+        visited: Set<UUID>
+    ) throws -> any MTLTexture {
+        let renderW = max(1, Int((Double(comp.width) * scale).rounded()))
+        let renderH = max(1, Int((Double(comp.height) * scale).rounded()))
+
+        var canvas = context.borrowTexture(width: renderW, height: renderH)
+        clearTexture(canvas, color: comp.backgroundColor, commandBuffer: context.commandBuffer)
+
+        let hasSolo = comp.layers.contains { $0.isSolo && $0.isEnabled }
+
+        for layer in comp.layers {
+            guard layer.isActive(at: evaluationTime) else { continue }
+            if hasSolo && !layer.isSolo { continue }
+            if layer.type == .audio || layer.type == .null { continue }
+
+            let localTime = evaluationTime - layer.startTime
+
+            if layer.type == .adjustment {
+                canvas = try applyEffectStack(
+                    layer.effects,
+                    at: localTime,
+                    input: canvas,
+                    context: &context
+                )
+                continue
+            }
+
+            let rawSource: any MTLTexture
+            let logicalWidth: Int
+            let logicalHeight: Int
+
+            if case .precomp(let childCompID) = layer.payload {
+                guard depth < Self.maxPrecompDepth,
+                      !visited.contains(childCompID),
+                      let childComp = compositionsByID[childCompID] else {
+                    continue
+                }
+                let safeStretch = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
+                let childTime = RationalTime.fromSeconds(max(0.0, localTime.seconds) / safeStretch)
+                var nextVisited = visited
+                nextVisited.insert(childCompID)
+                rawSource = try renderComposition(
+                    childComp,
+                    at: childTime,
+                    scale: scale,
+                    sourceTextures: sourceTextures,
+                    compositionsByID: compositionsByID,
+                    context: &context,
+                    transientMaskTextures: &transientMaskTextures,
+                    depth: depth + 1,
+                    visited: nextVisited
+                )
+                logicalWidth = max(1, childComp.width)
+                logicalHeight = max(1, childComp.height)
+            } else {
+                guard let provided = sourceTextures[layer.id]?.texture else { continue }
+                rawSource = provided
+                logicalWidth = max(1, provided.width)
+                logicalHeight = max(1, provided.height)
+            }
+
+            var processed = try applyEffectStack(
+                layer.effects,
+                at: localTime,
+                input: rawSource,
+                context: &context
+            )
+
+            // 套用圖層貝茲遮罩（add / subtract / intersect、反轉、羽化、擴張、不透明度）
+            if !layer.masks.isEmpty,
+               let maskTex = try LayerTextureGenerator.rasterizeMasksTexture(
+                   device: device,
+                   masks: layer.masks,
+                   width: processed.width,
+                   height: processed.height,
+                   at: localTime
+               ) {
+                transientMaskTextures.append(SendableTextureBox(maskTex))
+                let masked = context.borrowTexture(width: processed.width, height: processed.height)
+                try kernelRegistry.encodeMaskApply(
+                    context: context,
+                    layer: processed,
+                    mask: maskTex,
+                    output: masked
+                )
+                processed = masked
+            }
+
+            let samples = resolveMotionBlurSamples(
+                for: layer,
+                in: comp,
+                isExporting: context.isExporting
+            )
+            let nextCanvas = try compositeLayerWithMotionBlur(
+                base: canvas,
+                layerTexture: processed,
+                logicalLayerSize: (width: logicalWidth, height: logicalHeight),
+                layer: layer,
+                in: comp,
+                at: evaluationTime,
+                scale: scale,
+                requestedSamples: samples,
+                context: &context
+            )
+            canvas = nextCanvas
+        }
+
+        return canvas
+    }
+
     private func applyEffectStack(
         _ effects: [EffectInstance],
         at localTime: RationalTime,
@@ -208,13 +317,18 @@ public actor RenderActor {
         context: inout RenderContext
     ) throws -> any MTLTexture {
         var current = input
+        let frameStep = RationalTime.fromSeconds(1.0 / max(context.fps, 1.0))
+        let prevTime = localTime - frameStep
+
         for fx in effects where fx.isEnabled {
             let evaluated = EffectRegistry.shared.evaluate(instance: fx, at: localTime)
+            let prevEvaluated = EffectRegistry.shared.evaluate(instance: fx, at: prevTime)
             let next = context.borrowTexture(width: current.width, height: current.height)
             let handled = try kernelRegistry.applyEffect(
                 context: &context,
                 effectID: fx.effectID,
                 params: evaluated,
+                previousParams: prevEvaluated,
                 input: current,
                 output: next
             )
@@ -227,21 +341,104 @@ public actor RenderActor {
 
     private func resolveMotionBlurSamples(for layer: Layer, in comp: Composition, isExporting: Bool) -> Int {
         guard comp.isMotionBlurEnabled && layer.isMotionBlurEnabled else { return 1 }
-        return isExporting ? comp.exportSamplesPerFrame : comp.previewSamplesPerFrame
+        return max(1, isExporting ? comp.exportSamplesPerFrame : comp.previewSamplesPerFrame)
     }
 
-    private func compositeLayer(
+    private func compositeLayerWithMotionBlur(
+        base: any MTLTexture,
+        layerTexture: any MTLTexture,
+        logicalLayerSize: (width: Int, height: Int),
+        layer: Layer,
+        in comp: Composition,
+        at evaluationTime: RationalTime,
+        scale: Double,
+        requestedSamples: Int,
+        context: inout RenderContext
+    ) throws -> any MTLTexture {
+        let shutterAngle = layer.transform.shutterAngleOverride ?? comp.shutterAngle
+        let shutterDurationSec = max(0.0, shutterAngle / 360.0) / max(comp.fps, 1.0)
+
+        let mCenter = LayerTransformResolver.worldMatrix(for: layer.id, in: comp.layers, at: evaluationTime)
+        var effectiveSamples = 1
+        if requestedSamples > 1 && shutterDurationSec > 1e-6 {
+            let halfShutter = RationalTime.fromSeconds(shutterDurationSec * 0.5)
+            let mStart = LayerTransformResolver.worldMatrix(for: layer.id, in: comp.layers, at: evaluationTime - halfShutter)
+            let mEnd = LayerTransformResolver.worldMatrix(for: layer.id, in: comp.layers, at: evaluationTime + halfShutter)
+            let disp = maxCornerDisplacement(
+                from: mStart,
+                mid: mCenter,
+                to: mEnd,
+                layerSize: logicalLayerSize,
+                scale: scale
+            )
+            // 移動量極小時自動退化為單採樣，保留銳利度並節省 GPU 頻寬
+            if disp >= 0.5 {
+                effectiveSamples = min(requestedSamples, 32)
+            }
+        }
+
+        if effectiveSamples <= 1 {
+            let output = context.borrowTexture(width: base.width, height: base.height)
+            let localTime = evaluationTime - layer.startTime
+            let opacity = Float(layer.transform.opacity.evaluate(at: localTime) / 100.0)
+            try encodeCompositePass(
+                base: base,
+                layerTexture: layerTexture,
+                output: output,
+                worldMatrix: mCenter,
+                logicalLayerSize: logicalLayerSize,
+                opacity: opacity,
+                blendMode: layer.blendMode,
+                scale: scale,
+                commandBuffer: context.commandBuffer
+            )
+            return output
+        }
+
+        let accumTex = context.borrowTexture(width: base.width, height: base.height)
+        clearTexture(accumTex, color: RGBA(r: 0, g: 0, b: 0, a: 0), commandBuffer: context.commandBuffer)
+        let subCanvas = context.borrowTexture(width: base.width, height: base.height)
+        let weight = Float(1.0 / Double(effectiveSamples))
+
+        for i in 0..<effectiveSamples {
+            let frac = Double(i) / Double(effectiveSamples - 1) - 0.5
+            let subTime = evaluationTime + RationalTime.fromSeconds(frac * shutterDurationSec)
+            let subLocalTime = subTime - layer.startTime
+            let subMatrix = LayerTransformResolver.worldMatrix(for: layer.id, in: comp.layers, at: subTime)
+            let subOpacity = Float(layer.transform.opacity.evaluate(at: subLocalTime) / 100.0)
+
+            try encodeCompositePass(
+                base: base,
+                layerTexture: layerTexture,
+                output: subCanvas,
+                worldMatrix: subMatrix,
+                logicalLayerSize: logicalLayerSize,
+                opacity: subOpacity,
+                blendMode: layer.blendMode,
+                scale: scale,
+                commandBuffer: context.commandBuffer
+            )
+            try encodeMotionBlurAccumulate(
+                sampleTex: subCanvas,
+                accumTex: accumTex,
+                weight: weight,
+                commandBuffer: context.commandBuffer
+            )
+        }
+        return accumTex
+    }
+
+    private func encodeCompositePass(
         base: any MTLTexture,
         layerTexture: any MTLTexture,
         output: any MTLTexture,
         worldMatrix: Matrix3x3,
+        logicalLayerSize: (width: Int, height: Int),
         opacity: Float,
         blendMode: BlendMode,
         scale: Double,
-        motionBlurSamples: Int,
         commandBuffer: any MTLCommandBuffer
     ) throws {
-        // 將畫布預覽縮放整合後求反矩陣
         let scaled = Matrix3x3.scale(x: scale, y: scale) * worldMatrix
         let inv = invertAffine(scaled)
         let blendIndex = Int32(BlendMode.allCases.firstIndex(of: blendMode) ?? 0)
@@ -251,10 +448,9 @@ public actor RenderActor {
             invRow2: SIMD4(Float(inv.m20), Float(inv.m21), Float(inv.m22), 0),
             opacity: max(0, min(1, opacity)),
             blendMode: blendIndex,
-            layerWidth: Int32(layerTexture.width),
-            layerHeight: Int32(layerTexture.height)
+            layerWidth: Int32(max(1, logicalLayerSize.width)),
+            layerHeight: Int32(max(1, logicalLayerSize.height))
         )
-        _ = motionBlurSamples // 進階多採樣將透過 transform_motion_blur_accumulate_kernel 迭代累加
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return }
         encoder.label = "Layer Composite"
         encoder.setComputePipelineState(try kernelRegistry.pipeline(named: "layer_composite_kernel"))
@@ -266,6 +462,53 @@ public actor RenderActor {
         let grid = MTLSize(width: output.width, height: output.height, depth: 1)
         encoder.dispatchThreads(grid, threadsPerThreadgroup: group)
         encoder.endEncoding()
+    }
+
+    private func encodeMotionBlurAccumulate(
+        sampleTex: any MTLTexture,
+        accumTex: any MTLTexture,
+        weight: Float,
+        commandBuffer: any MTLCommandBuffer
+    ) throws {
+        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return }
+        encoder.label = "Motion Blur Accumulate"
+        encoder.setComputePipelineState(try kernelRegistry.pipeline(named: "transform_motion_blur_accumulate_kernel"))
+        encoder.setTexture(sampleTex, index: 0)
+        encoder.setTexture(accumTex, index: 1)
+        var params = AccumulateParams(weight: weight)
+        encoder.setBytes(&params, length: MemoryLayout<AccumulateParams>.stride, index: 0)
+        let group = MTLSize(width: 16, height: 16, depth: 1)
+        let grid = MTLSize(width: accumTex.width, height: accumTex.height, depth: 1)
+        encoder.dispatchThreads(grid, threadsPerThreadgroup: group)
+        encoder.endEncoding()
+    }
+
+    private func maxCornerDisplacement(
+        from mStart: Matrix3x3,
+        mid mMid: Matrix3x3,
+        to mEnd: Matrix3x3,
+        layerSize: (width: Int, height: Int),
+        scale: Double
+    ) -> Double {
+        let w = Double(layerSize.width)
+        let h = Double(layerSize.height)
+        let corners = [
+            Vec2(x: 0, y: 0),
+            Vec2(x: w, y: 0),
+            Vec2(x: 0, y: h),
+            Vec2(x: w, y: h)
+        ]
+        var maxDist = 0.0
+        for pt in corners {
+            let p0 = mStart.transformPoint(pt)
+            let p1 = mMid.transformPoint(pt)
+            let p2 = mEnd.transformPoint(pt)
+            let d02 = hypot(p2.x - p0.x, p2.y - p0.y) * scale
+            let d01 = hypot(p1.x - p0.x, p1.y - p0.y) * scale
+            let d12 = hypot(p2.x - p1.x, p2.y - p1.y) * scale
+            maxDist = max(maxDist, max(d02, max(d01, d12)))
+        }
+        return maxDist
     }
 
     private func encodeUpscaler(
@@ -301,14 +544,25 @@ public actor RenderActor {
             #endif
         case .metalFXTemporal:
             #if canImport(MetalFX)
-            try metalFXTemporal.encode(
-                commandBuffer: commandBuffer,
-                inputColor: input,
-                outputColor: output,
-                motionVectors: motionVectors,
-                isResetRequired: isResetRequired,
-                config: config
-            )
+            if motionVectors != nil {
+                try metalFXTemporal.encode(
+                    commandBuffer: commandBuffer,
+                    inputColor: input,
+                    outputColor: output,
+                    motionVectors: motionVectors,
+                    isResetRequired: isResetRequired,
+                    config: config
+                )
+            } else {
+                try metalFXSpatial.encode(
+                    commandBuffer: commandBuffer,
+                    inputColor: input,
+                    outputColor: output,
+                    motionVectors: nil,
+                    isResetRequired: isResetRequired,
+                    config: config
+                )
+            }
             #endif
         }
     }

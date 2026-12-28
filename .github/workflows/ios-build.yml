@@ -29,6 +29,40 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Static effect & MSL coverage check
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          catalog = pathlib.Path("Packages/EffectRegistry/Sources/EffectRegistry/BuiltinEffectCatalog.swift").read_text()
+          catalog_ids = sorted(set(re.findall(r'id:\s*"([a-z]+\.[a-z0-9_]+)"', catalog)))
+          if len(catalog_ids) != 29:
+              sys.exit(f"Expected 29 catalog effect IDs, found {len(catalog_ids)}: {catalog_ids}")
+
+          ekp = pathlib.Path("App/MotionFX/RenderEngineMetal/Core/EffectKernelProtocol.swift").read_text()
+          expected_ids = [i for i in catalog_ids if i != "time.optical_flow_retime"]
+          missing_ids = [i for i in expected_ids if f'"{i}"' not in ekp]
+          if missing_ids:
+              sys.exit(f"Missing effect kernel branches in EffectKernelProtocol.swift: {missing_ids}")
+
+          metal_src = "\n".join(
+              p.read_text() for p in sorted(pathlib.Path("App/MotionFX/RenderEngineMetal/Shaders").glob("*.metal"))
+          )
+          metal_kernels = set(re.findall(r'\bkernel\s+void\s+([a-zA-Z0-9_]+)\s*\(', metal_src))
+          ra = pathlib.Path("App/MotionFX/RenderEngineMetal/Core/RenderActor.swift").read_text()
+          referenced_kernels = set(re.findall(r'"([a-z0-9_]+_kernel)"', ekp + "\n" + ra))
+          missing_kernels = sorted(referenced_kernels - metal_kernels)
+          if missing_kernels:
+              sys.exit(f"Referenced kernels missing in .metal files: {missing_kernels}")
+
+          no_comments = re.sub(r'//.*?$|/\*.*?\*/', '', metal_src, flags=re.M | re.S)
+          forbidden = re.findall(r'\b(?:rcp|lerp|frac)\s*\(|\b(?:vec[234]|mat[234])\b', no_comments)
+          if forbidden:
+              sys.exit(f"Forbidden HLSL syntax found in .metal files: {forbidden}")
+
+          print(f"OK: {len(expected_ids)}/{len(catalog_ids)} effects covered, {len(metal_kernels)} Metal kernels aligned, 0 HLSL hits.")
+          PY
+
       - name: Select Xcode (if specified)
         run: |
           if [ -n "${{ matrix.xcode_path }}" ] && [ -d "${{ matrix.xcode_path }}" ]; then

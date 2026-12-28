@@ -8,6 +8,10 @@ import PresetArchive
 import Observation
 #endif
 
+#if canImport(Metal)
+@preconcurrency import Metal
+#endif
+
 public enum InspectorTab: String, CaseIterable, Sendable {
     case properties = "屬性"
     case effects = "特效"
@@ -54,11 +58,13 @@ public struct RIFEModelItem: Identifiable, Sendable, Equatable {
     public let id: String
     public let displayName: String
     public let description: String
-    public let sizeLabel: String
+    public var sizeLabel: String
     public let sha256Short: String
     public var isDownloaded: Bool
     public var downloadProgress: Double
     public var isDownloading: Bool
+    public var installedSizeBytes: Int64
+    public var errorMessage: String?
 
     public init(
         id: String,
@@ -68,7 +74,9 @@ public struct RIFEModelItem: Identifiable, Sendable, Equatable {
         sha256Short: String,
         isDownloaded: Bool = false,
         downloadProgress: Double = 0,
-        isDownloading: Bool = false
+        isDownloading: Bool = false,
+        installedSizeBytes: Int64 = 0,
+        errorMessage: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -78,6 +86,8 @@ public struct RIFEModelItem: Identifiable, Sendable, Equatable {
         self.isDownloaded = isDownloaded
         self.downloadProgress = downloadProgress
         self.isDownloading = isDownloading
+        self.installedSizeBytes = installedSizeBytes
+        self.errorMessage = errorMessage
     }
 }
 
@@ -88,7 +98,13 @@ public final class EditorStore {
     // MARK: - Core Shared Contract Properties
 
     public var document: EditorDocument {
-        didSet { documentRevision &+= 1 }
+        didSet {
+            documentRevision &+= 1
+            if !isSuppressingAutoSave {
+                syncCurrentProjectInLobby()
+                scheduleAutoSave()
+            }
+        }
     }
 
     public var project: Project {
@@ -116,7 +132,13 @@ public final class EditorStore {
     public var selectedEffectID: UUID?
     /// 預覽解析度倍率：預設 `0.5`，支援 `1.0` / `0.5` / `0.25`。
     public var previewScale: Double
-    public var upscalerConfig: UpscalerConfig
+    public var upscalerConfig: UpscalerConfig {
+        didSet {
+            if !isSuppressingAutoSave && upscalerConfig != oldValue {
+                scheduleAutoSave()
+            }
+        }
+    }
     public var inspectorTab: InspectorTab
     public var activeSheet: ActiveEditorSheet?
     public var pendingImportReport: ArchiveValidationReport?
@@ -128,24 +150,55 @@ public final class EditorStore {
     public var bakeProgressByLayer: [UUID: Double]
     public var copiedCurve: CubicBezierCurve?
 
-    // MARK: - Navigation & Lobby State
+    // MARK: - Navigation, Lobby & Backend Pipeline State
 
     public var projects: [Project]
     public var isEditorPresented: Bool = false
     public var expandedPropertyFilter: String?
     public var rifeModels: [RIFEModelItem]
-    public var prebakeCacheSizeGB: Double = 1.24
+    public var prebakeCacheSizeGB: Double = 0.0
+    public var prebakeCacheSizeBytes: Int64 = 0
+    public var builtinPresets: [(manifest: ArchiveManifest, payload: PresetPayload)] = []
+    public var lastExportedVideoURL: URL?
+    public var lastExportError: String?
+    public var exportETA: Double?
+    public var isExportThermalThrottled: Bool = false
+    public var bakeErrorByLayer: [UUID: String] = [:]
+    public var lastMediaImportError: String?
+    public var isAnalyzingAudio: Bool = false
+    public var isStorageLoaded: Bool = false
+
+    // MARK: - Shared Backend Actors
+
+    public let storage: ProjectStorage
+    public let rifeModelManager: RIFEModelManager
+    public let bakeCacheManager: BakeCacheManager
+
+    #if canImport(Metal)
+    public let renderActor: RenderActor?
+    public let layerTextureGenerator: LayerTextureGenerator?
+    #endif
+
+    #if canImport(AVFoundation) && canImport(CoreVideo) && canImport(Metal)
+    public let mediaDecoder: MediaDecodeActor?
+    public let exportBakeActor: ExportBakeActor?
+    #endif
 
     // MARK: - Internal Tracking
 
     /// 供 @Observable 追蹤參考型別 EditorDocument 內的 project 變動。
     private var documentRevision: Int = 0
+    private var isSuppressingAutoSave: Bool = false
+    private var hasExplicitInitialProject: Bool = false
+    private var hasBootstrapped: Bool = false
+    private var autoSaveWorkItem: DispatchWorkItem?
     private var pendingPresetPayload: PresetPayload?
     private var pendingImportedProject: Project?
     private var playbackTask: Task<Void, Never>?
     private var bakeTasks: [UUID: Task<Void, Never>] = [:]
     private var exportTask: Task<Void, Never>?
     private var modelDownloadTasks: [String: Task<Void, Never>] = [:]
+    private var audioAnalysisTask: Task<Void, Never>?
 
     // MARK: - Convenience Computed Properties
 
@@ -167,6 +220,10 @@ public final class EditorStore {
         Self.formatTimecode(activeComposition.duration)
     }
 
+    public var prebakeCacheSizeFormatted: String {
+        Self.formatByteCount(prebakeCacheSizeBytes)
+    }
+
     public var pendingImportIsPreset: Bool {
         pendingImportReport?.manifest.packageType == .preset
     }
@@ -185,11 +242,44 @@ public final class EditorStore {
 
     // MARK: - Init
 
-    public init(project: Project? = nil) {
-        let initialProjects = Self.makeInitialProjects()
-        let activeProject = project ?? initialProjects[0]
+    public init(
+        project: Project? = nil,
+        storage: ProjectStorage = .shared,
+        rifeModelManager: RIFEModelManager = .shared,
+        bakeCacheManager: BakeCacheManager = .shared
+    ) {
+        self.storage = storage
+        self.rifeModelManager = rifeModelManager
+        self.bakeCacheManager = bakeCacheManager
 
-        self.projects = project.map { [$0] + initialProjects } ?? initialProjects
+        #if canImport(Metal)
+        let device = MTLCreateSystemDefaultDevice()
+        let initializedRenderActor = RenderActor(device: device)
+        let initializedTexGen = LayerTextureGenerator(device: device)
+        self.renderActor = initializedRenderActor
+        self.layerTextureGenerator = initializedTexGen
+        #if canImport(AVFoundation) && canImport(CoreVideo)
+        let initializedDecoder = MediaDecodeActor(device: device)
+        self.mediaDecoder = initializedDecoder
+        if let initializedRenderActor {
+            self.exportBakeActor = ExportBakeActor(
+                renderActor: initializedRenderActor,
+                mediaDecoder: initializedDecoder,
+                interpolator: FrameInterpolatorEngine.shared,
+                bakeCache: bakeCacheManager,
+                textureGenerator: initializedTexGen,
+                device: device
+            )
+        } else {
+            self.exportBakeActor = nil
+        }
+        #endif
+        #endif
+
+        self.hasExplicitInitialProject = (project != nil)
+        let activeProject = project ?? Self.makeStarterProject()
+        self.isSuppressingAutoSave = true
+        self.projects = project.map { [$0] } ?? [activeProject]
         self.document = EditorDocument(project: activeProject)
         self.playheadTime = .zero
         self.isPlaying = false
@@ -202,31 +292,79 @@ public final class EditorStore {
         self.pendingImportReport = nil
         self.pendingImportURL = nil
         self.pendingImportError = nil
-        self.waveformPeaks = Self.generateSampleWaveform(count: 160)
+        self.waveformPeaks = []
         self.isExporting = false
         self.exportProgress = 0.0
         self.bakeProgressByLayer = [:]
         self.copiedCurve = nil
-        self.rifeModels = [
-            RIFEModelItem(
-                id: "rife-v4.15-lite-fp16",
-                displayName: "RIFE v4.15 Lite (FP16)",
-                description: "輕量快速補幀模型，適合 iPhone 與即時預覽預烘焙。",
-                sizeLabel: "68 MB",
-                sha256Short: "a8f3…91c2",
-                isDownloaded: true,
-                downloadProgress: 1.0
-            ),
-            RIFEModelItem(
-                id: "rife-v4.22-standard-fp16",
-                displayName: "RIFE v4.22 Standard (FP16)",
-                description: "高精準度光流補幀模型，適合 A17 Pro / M 系列裝置與 4K 輸出。",
-                sizeLabel: "184 MB",
-                sha256Short: "4d7e…b05f",
-                isDownloaded: false,
-                downloadProgress: 0.0
-            )
-        ]
+        self.rifeModels = Self.makeRIFEModelItems()
+        self.builtinPresets = storage.loadBundledPresets()
+        self.isSuppressingAutoSave = false
+
+        Task { @MainActor [weak self] in
+            await self?.bootstrap()
+        }
+    }
+
+    // MARK: - Startup & Backend Sync
+
+    /// 啟動時載入持久化專案、Bundled 預設、RIFE 模型狀態與真實預烘焙快取容量。
+    public func bootstrap() async {
+        if hasBootstrapped {
+            await refreshRIFEModelStatuses()
+            await refreshPrebakeCacheSize()
+            return
+        }
+        hasBootstrapped = true
+
+        if builtinPresets.isEmpty {
+            builtinPresets = storage.loadBundledPresets()
+        }
+
+        let persisted = await storage.loadAllProjects()
+        if !persisted.isEmpty {
+            if hasExplicitInitialProject {
+                let currentID = document.project.id
+                let others = persisted.filter { $0.id != currentID }
+                projects = [document.project] + others
+            } else {
+                projects = persisted
+                if !isEditorPresented {
+                    loadDocumentSilently(persisted[0])
+                }
+            }
+        } else if !projects.isEmpty {
+            // 首次啟動磁碟尚無專案時，寫入預設起始專案以利後續編輯與重開
+            for proj in projects {
+                try? await storage.saveProject(proj)
+            }
+        }
+
+        isStorageLoaded = true
+        await refreshRIFEModelStatuses()
+        await refreshPrebakeCacheSize()
+        refreshAudioWaveformForCurrentProjectIfAvailable()
+    }
+
+    public func refreshPrebakeCacheSize() async {
+        let bytes = await bakeCacheManager.totalCacheBytes()
+        prebakeCacheSizeBytes = bytes
+        prebakeCacheSizeGB = Double(bytes) / 1_000_000_000.0
+    }
+
+    public func resolvedAssetURLs(for targetProject: Project? = nil) -> [UUID: URL] {
+        let proj = targetProject ?? project
+        var map: [UUID: URL] = [:]
+        for asset in proj.assets {
+            map[asset.id] = storage.resolveAssetURL(for: asset, projectID: proj.id)
+        }
+        return map
+    }
+
+    public func resolvedAssetURL(for assetID: UUID) -> URL? {
+        let proj = project
+        guard let asset = proj.assets.first(where: { $0.id == assetID }) else { return nil }
+        return storage.resolveAssetURL(for: asset, projectID: proj.id)
     }
 
     // MARK: - Playback & Timeline Control
@@ -298,6 +436,7 @@ public final class EditorStore {
         if document.undo() {
             documentRevision &+= 1
             syncSelectionAfterMutation()
+            scheduleAutoSave()
         }
     }
 
@@ -305,6 +444,7 @@ public final class EditorStore {
         if document.redo() {
             documentRevision &+= 1
             syncSelectionAfterMutation()
+            scheduleAutoSave()
         }
     }
 
@@ -316,6 +456,7 @@ public final class EditorStore {
         selectedLayerID = layer.id
         selectedEffectID = layer.effects.first?.id
         syncCurrentProjectInLobby()
+        scheduleAutoSave()
     }
 
     public func splitSelectedLayer() {
@@ -324,6 +465,7 @@ public final class EditorStore {
             documentRevision &+= 1
             selectedLayerID = createdID
             syncCurrentProjectInLobby()
+            scheduleAutoSave()
         }
     }
 
@@ -336,6 +478,173 @@ public final class EditorStore {
         }
         documentRevision &+= 1
         syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    // MARK: - Media & LUT Import
+
+    /// 匯入真實媒體檔案（影片/圖片/音訊/LUT/字體）至本地專案儲存並自動建立對應圖層；音訊檔自動執行波形與節拍分析。
+    public func importMedia(from url: URL, kind: AssetKind) {
+        if kind == .lut {
+            importLUT(from: url)
+            return
+        }
+
+        lastMediaImportError = nil
+        let targetProjectID = project.id
+        let compDuration = activeComposition.duration
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let (asset, localURL) = try await self.storage.importAssetFile(
+                    from: url,
+                    kind: kind,
+                    projectID: targetProjectID
+                )
+
+                guard self.project.id == targetProjectID else { return }
+
+                let displayName = (asset.originalFilename as NSString).deletingPathExtension
+                let clipDuration: RationalTime = {
+                    if let d = asset.duration, d.seconds > 0.05 {
+                        return d
+                    }
+                    return min(max(compDuration, .fromSeconds(5.0)), .fromSeconds(10.0))
+                }()
+
+                var createdLayer: Layer?
+                self.document.mutate(label: "匯入素材") { proj in
+                    proj.assets.append(asset)
+                    guard let cIdx = Self.activeCompositionIndex(in: proj) else { return }
+
+                    switch kind {
+                    case .video:
+                        let layer = Layer(
+                            name: displayName.isEmpty ? "影片圖層" : displayName,
+                            type: .video,
+                            inPoint: .zero,
+                            outPoint: clipDuration,
+                            isMotionBlurEnabled: true,
+                            payload: .video(assetID: asset.id, sourceDuration: clipDuration)
+                        )
+                        proj.compositions[cIdx].layers.append(layer)
+                        if clipDuration > proj.compositions[cIdx].duration {
+                            proj.compositions[cIdx].duration = clipDuration
+                        }
+                        createdLayer = layer
+
+                    case .image:
+                        let dur = min(max(proj.compositions[cIdx].duration, .fromSeconds(1.0)), .fromSeconds(5.0))
+                        let layer = Layer(
+                            name: displayName.isEmpty ? "圖片圖層" : displayName,
+                            type: .image,
+                            inPoint: .zero,
+                            outPoint: dur,
+                            payload: .image(assetID: asset.id)
+                        )
+                        proj.compositions[cIdx].layers.append(layer)
+                        createdLayer = layer
+
+                    case .audio:
+                        let layer = Layer(
+                            name: displayName.isEmpty ? "音訊軌" : displayName,
+                            type: .audio,
+                            inPoint: .zero,
+                            outPoint: clipDuration,
+                            payload: .audio(assetID: asset.id, volumeDB: 0.0)
+                        )
+                        proj.compositions[cIdx].layers.append(layer)
+                        if clipDuration > proj.compositions[cIdx].duration {
+                            proj.compositions[cIdx].duration = clipDuration
+                        }
+                        createdLayer = layer
+
+                    case .lut, .font:
+                        break
+                    }
+                }
+                self.documentRevision &+= 1
+                if let createdLayer {
+                    self.selectedLayerID = createdLayer.id
+                    self.selectedEffectID = createdLayer.effects.first?.id
+                }
+                self.syncCurrentProjectInLobby()
+                self.scheduleAutoSave()
+
+                if kind == .audio {
+                    await self.analyzeAudioAsset(
+                        assetID: asset.id,
+                        layerID: createdLayer?.id,
+                        url: localURL,
+                        replaceAutoBeats: true
+                    )
+                }
+            } catch {
+                self.lastMediaImportError = error.localizedDescription
+            }
+        }
+    }
+
+    /// 匯入 `.cube` 3D LUT，驗證格式後存入專案素材並自動掛載 `color.lut` 特效。
+    public func importLUT(from url: URL) {
+        lastMediaImportError = nil
+        let targetProjectID = project.id
+        let targetLayerID = selectedLayerID
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let (asset, localURL) = try await self.storage.importAssetFile(
+                    from: url,
+                    kind: .lut,
+                    projectID: targetProjectID
+                )
+
+                #if canImport(Metal)
+                _ = try LayerTextureGenerator.parseCubeLUT(at: localURL)
+                #endif
+
+                guard self.project.id == targetProjectID else { return }
+
+                let lutName = (asset.originalFilename as NSString).deletingPathExtension
+                var fxInstance = EffectRegistry.shared.makeDefaultInstance(effectID: "color.lut")
+                    ?? EffectInstance(effectID: "color.lut", displayName: lutName)
+                fxInstance.displayName = lutName.isEmpty ? "LUT 色彩查找表" : lutName
+                fxInstance.parameters["lutAssetID"] = AnimatableProperty(staticValue: .resourceRef(asset.id.uuidString))
+
+                var resultingLayerID = targetLayerID
+                self.document.mutate(label: "匯入 LUT") { proj in
+                    proj.assets.append(asset)
+                    guard let cIdx = Self.activeCompositionIndex(in: proj) else { return }
+                    if let targetLayerID,
+                       let lIdx = proj.compositions[cIdx].layers.firstIndex(where: {
+                           $0.id == targetLayerID && $0.type != .audio && $0.type != .null
+                       }) {
+                        proj.compositions[cIdx].layers[lIdx].effects.append(fxInstance)
+                    } else {
+                        let adj = Layer(
+                            name: "LUT: \(lutName.isEmpty ? "調色" : lutName)",
+                            type: .adjustment,
+                            inPoint: .zero,
+                            outPoint: proj.compositions[cIdx].duration,
+                            effects: [fxInstance],
+                            payload: .adjustment
+                        )
+                        proj.compositions[cIdx].layers.append(adj)
+                        resultingLayerID = adj.id
+                    }
+                }
+                self.documentRevision &+= 1
+                self.selectedLayerID = resultingLayerID
+                self.selectedEffectID = fxInstance.id
+                self.inspectorTab = .effects
+                self.syncCurrentProjectInLobby()
+                self.scheduleAutoSave()
+            } catch {
+                self.lastMediaImportError = "匯入 LUT 失敗：\(error.localizedDescription)"
+            }
+        }
     }
 
     // MARK: - Effects & Parameters
@@ -367,6 +676,7 @@ public final class EditorStore {
         documentRevision &+= 1
         selectedEffectID = instance.id
         syncCurrentProjectInLobby()
+        scheduleAutoSave()
     }
 
     public func toggleEffectEnabled(layerID: UUID, effectID: UUID) {
@@ -380,6 +690,7 @@ public final class EditorStore {
         }
         documentRevision &+= 1
         syncCurrentProjectInLobby()
+        scheduleAutoSave()
     }
 
     public func updateEffectParameter(layerID: UUID, effectID: UUID, key: String, value: PropertyValue) {
@@ -406,6 +717,54 @@ public final class EditorStore {
         }
         documentRevision &+= 1
         syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    /// 套用內建 `sample-presets.json` 範本預設至目前選取圖層（若無選取圖層則自動新增調整圖層）。
+    public func applyBuiltinPreset(payload: PresetPayload, name: String? = nil) {
+        if !isEditorPresented {
+            if let existing = projects.first {
+                openProject(existing)
+            } else {
+                createProject(
+                    name: name ?? "MotionFX 專案",
+                    width: 1080,
+                    height: 1920,
+                    fps: 60.0
+                )
+            }
+        }
+
+        let time = playheadTime
+        if let layerID = selectedLayerID {
+            document.mutate(label: "套用內建預設") { proj in
+                guard let cIdx = Self.activeCompositionIndex(in: proj),
+                      let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                    return
+                }
+                PresetApplier.apply(
+                    preset: payload,
+                    to: &proj.compositions[cIdx].layers[lIdx],
+                    playheadTime: time
+                )
+            }
+            documentRevision &+= 1
+            selectedEffectID = selectedLayer?.effects.last?.id
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        } else {
+            var adjLayer = Layer(
+                name: name ?? "內建預設調整層",
+                type: .adjustment,
+                inPoint: .zero,
+                outPoint: activeComposition.duration,
+                payload: .adjustment
+            )
+            PresetApplier.apply(preset: payload, to: &adjLayer, playheadTime: time)
+            addLayer(adjLayer)
+        }
+        inspectorTab = .effects
+        isEditorPresented = true
     }
 
     // MARK: - Transform, Motion Blur, Interpolation & Time Remap
@@ -420,6 +779,7 @@ public final class EditorStore {
         }
         documentRevision &+= 1
         syncCurrentProjectInLobby()
+        scheduleAutoSave()
     }
 
     public func updateMotionBlur(layerID: UUID, enabled: Bool) {
@@ -432,61 +792,144 @@ public final class EditorStore {
         }
         documentRevision &+= 1
         syncCurrentProjectInLobby()
+        scheduleAutoSave()
     }
 
     public func updateInterpolation(layerID: UUID, config: FrameInterpolationConfig) {
+        var didInvalidateCache = false
         document.mutate(label: "更新插值設定") { proj in
             guard let cIdx = Self.activeCompositionIndex(in: proj),
                   let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
                 return
             }
-            proj.compositions[cIdx].layers[lIdx].frameInterpolation = config
+            let old = proj.compositions[cIdx].layers[lIdx].frameInterpolation
+            var next = config
+            let paramsChanged = (old.mode != next.mode)
+                || (abs(old.sceneCutThreshold - next.sceneCutThreshold) > 1e-6)
+                || (old.rifeModelVariant != next.rifeModelVariant)
+            let cacheKeyUnchanged = (old.prebakeCacheKey == next.prebakeCacheKey)
+            if paramsChanged && cacheKeyUnchanged && next.prebakeCacheKey != nil {
+                next.prebakeCacheKey = nil
+                didInvalidateCache = true
+            }
+            proj.compositions[cIdx].layers[lIdx].frameInterpolation = next
+        }
+        if didInvalidateCache {
+            invalidatePrebakeUIState(for: layerID)
         }
         documentRevision &+= 1
         syncCurrentProjectInLobby()
+        scheduleAutoSave()
     }
 
     public func updateTimeRemap(layerID: UUID, track: TimeRemapTrack) {
+        var didInvalidateCache = false
         document.mutate(label: "更新曲線變速") { proj in
             guard let cIdx = Self.activeCompositionIndex(in: proj),
                   let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
                 return
             }
+            let oldTrack = proj.compositions[cIdx].layers[lIdx].timeRemap
             proj.compositions[cIdx].layers[lIdx].timeRemap = track
+            if oldTrack != track && proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
+                proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
+                didInvalidateCache = true
+            }
+        }
+        if didInvalidateCache {
+            invalidatePrebakeUIState(for: layerID)
         }
         documentRevision &+= 1
         syncCurrentProjectInLobby()
+        scheduleAutoSave()
     }
 
-    // MARK: - RIFE Prebake
+    private func invalidatePrebakeUIState(for layerID: UUID) {
+        bakeTasks[layerID]?.cancel()
+        bakeTasks.removeValue(forKey: layerID)
+        bakeProgressByLayer.removeValue(forKey: layerID)
+        bakeErrorByLayer.removeValue(forKey: layerID)
+        #if canImport(AVFoundation) && canImport(CoreVideo) && canImport(Metal)
+        if let actor = exportBakeActor {
+            Task {
+                await actor.cancelPrebake(for: layerID)
+            }
+        }
+        #endif
+    }
+
+    // MARK: - Real RIFE Prebake Pipeline
 
     public func triggerPrebake(layerID: UUID) {
         bakeTasks[layerID]?.cancel()
-        bakeProgressByLayer[layerID] = 0.02
+        bakeErrorByLayer[layerID] = nil
+
+        guard let layer = activeComposition.layers.first(where: { $0.id == layerID }) else {
+            bakeErrorByLayer[layerID] = "找不到指定的圖層。"
+            return
+        }
+
+        guard case let .video(assetID, _) = layer.payload,
+              let assetURL = resolvedAssetURL(for: assetID),
+              FileManager.default.fileExists(atPath: assetURL.path) else {
+            bakeProgressByLayer.removeValue(forKey: layerID)
+            bakeErrorByLayer[layerID] = "僅支援對已匯入真實檔案的影片圖層進行光流預烘焙。"
+            return
+        }
+
+        #if canImport(AVFoundation) && canImport(CoreVideo) && canImport(Metal)
+        guard let actor = exportBakeActor else {
+            bakeProgressByLayer.removeValue(forKey: layerID)
+            bakeErrorByLayer[layerID] = "目前環境無法初始化 Metal 預烘焙引擎。"
+            return
+        }
+
+        let targetProjectID = project.id
+        let comp = activeComposition
+        let outputSize = (width: max(2, comp.width), height: max(2, comp.height))
+        let outputFPS = max(1.0, comp.fps)
+        bakeProgressByLayer[layerID] = 0.01
 
         bakeTasks[layerID] = Task { @MainActor [weak self] in
-            for step in 1...20 {
-                try? await Task.sleep(for: .milliseconds(90))
-                guard !Task.isCancelled, let self else { return }
-                self.bakeProgressByLayer[layerID] = Double(step) / 20.0
-            }
-            guard !Task.isCancelled, let self else { return }
-            let cacheKey = "rife-\(layerID.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
-            self.document.mutate(label: "預烘焙 RIFE 快取") { proj in
-                guard let cIdx = Self.activeCompositionIndex(in: proj),
-                      let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+            let stream = await actor.prebakeClip(
+                layer: layer,
+                assetURL: assetURL,
+                outputFPS: outputFPS,
+                outputSize: outputSize
+            )
+            for await progress in stream {
+                guard !Task.isCancelled, let self, self.project.id == targetProjectID else {
+                    await actor.cancelPrebake(for: layerID)
                     return
                 }
-                var config = proj.compositions[cIdx].layers[lIdx].frameInterpolation
-                config.mode = .rife
-                config.prebakeCacheKey = cacheKey
-                proj.compositions[cIdx].layers[lIdx].frameInterpolation = config
+                self.bakeProgressByLayer[layerID] = progress.fraction
             }
-            self.documentRevision &+= 1
-            self.bakeProgressByLayer[layerID] = 1.0
-            self.prebakeCacheSizeGB += 0.18
-            self.syncCurrentProjectInLobby()
+            guard !Task.isCancelled, let self, self.project.id == targetProjectID else { return }
+
+            if let cacheKey = await actor.lastBakedCacheKey(for: layerID) {
+                self.document.mutate(label: "預烘焙補幀快取") { proj in
+                    guard let cIdx = Self.activeCompositionIndex(in: proj),
+                          let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                        return
+                    }
+                    proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = cacheKey
+                }
+                self.documentRevision &+= 1
+                self.bakeProgressByLayer[layerID] = 1.0
+                self.bakeErrorByLayer[layerID] = nil
+                self.syncCurrentProjectInLobby()
+                self.scheduleAutoSave()
+                await self.refreshPrebakeCacheSize()
+            } else {
+                let err = await actor.recentError
+                self.bakeProgressByLayer.removeValue(forKey: layerID)
+                self.bakeErrorByLayer[layerID] = err?.localizedDescription ?? "預烘焙未產生快取檔案，請確認影片與模型狀態。"
+            }
         }
+        #else
+        bakeProgressByLayer.removeValue(forKey: layerID)
+        bakeErrorByLayer[layerID] = "目前平台不支援 AVFoundation / Metal 預烘焙。"
+        #endif
     }
 
     // MARK: - Render Snapshot
@@ -537,7 +980,6 @@ public final class EditorStore {
                 pendingImportedProject = importedProject
                 pendingImportReport = report
             } else if lowercaseName.hasSuffix(".zip") {
-                // 通用 .zip：先嘗試 preset，失敗再嘗試 project
                 do {
                     let (payload, _, report) = try SafeZipExtractor.extractAndValidatePreset(
                         zipData: data,
@@ -593,6 +1035,7 @@ public final class EditorStore {
                 addLayer(newLayer)
             }
             syncCurrentProjectInLobby()
+            scheduleAutoSave()
             clearPendingImport()
             return
         }
@@ -604,6 +1047,9 @@ public final class EditorStore {
                 projects.insert(importedProject, at: 0)
             }
             openProject(importedProject)
+            Task { [storage] in
+                try? await storage.saveProject(importedProject)
+            }
             clearPendingImport()
             return
         }
@@ -656,7 +1102,7 @@ public final class EditorStore {
             backgroundColor: RGBA(r: 0.05, g: 0.06, b: 0.08, a: 1.0),
             layers: [
                 Layer(
-                    name: "主影片片段",
+                    name: "主背景圖層",
                     type: .solid,
                     inPoint: .zero,
                     outPoint: .fromSeconds(6.0),
@@ -673,21 +1119,30 @@ public final class EditorStore {
         )
         projects.insert(newProject, at: 0)
         openProject(newProject)
+        Task { [storage] in
+            try? await storage.saveProject(newProject)
+        }
     }
 
     public func openProject(_ target: Project) {
         pause()
-        document = EditorDocument(project: target)
-        documentRevision &+= 1
-        playheadTime = .zero
-        upscalerConfig = target.globalExportSettings.upscaler
-        selectedLayerID = target.compositions.first?.layers.first?.id
-        selectedEffectID = target.compositions.first?.layers.first?.effects.first?.id
+        autoSaveWorkItem?.cancel()
+        audioAnalysisTask?.cancel()
+        loadDocumentSilently(target)
+        lastExportedVideoURL = nil
+        lastExportError = nil
+        exportETA = nil
+        isExportThermalThrottled = false
+        bakeErrorByLayer.removeAll()
+        waveformPeaks = []
         isEditorPresented = true
+        refreshAudioWaveformForCurrentProjectIfAvailable()
     }
 
     public func duplicateProject(_ target: Project) {
+        let copyID = UUID()
         let copy = Project(
+            id: copyID,
             name: "\(target.name) 副本",
             assets: target.assets,
             beatMarkers: target.beatMarkers,
@@ -696,30 +1151,122 @@ public final class EditorStore {
             compositions: target.compositions,
             activeCompositionID: target.activeCompositionID
         )
-        projects.insert(copy, at: 0)
+
+        let sourceAssetsDir = storage.assetsDirectoryURL(for: target.id)
+        let destAssetsDir = storage.assetsDirectoryURL(for: copyID)
+        Task { @MainActor [weak self, storage] in
+            let fm = FileManager.default
+            if fm.fileExists(atPath: sourceAssetsDir.path) {
+                try? fm.createDirectory(at: destAssetsDir.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? fm.copyItem(at: sourceAssetsDir, to: destAssetsDir)
+            }
+            try? await storage.saveProject(copy)
+            guard let self else { return }
+            if !self.projects.contains(where: { $0.id == copy.id }) {
+                self.projects.insert(copy, at: 0)
+            }
+        }
     }
 
     public func deleteProject(id: UUID) {
+        let deletingActive = (document.project.id == id)
+        if deletingActive {
+            autoSaveWorkItem?.cancel()
+            audioAnalysisTask?.cancel()
+        }
         projects.removeAll { $0.id == id }
+        if deletingActive {
+            if let fallback = projects.first {
+                loadDocumentSilently(fallback)
+            } else {
+                loadDocumentSilently(Self.makeStarterProject())
+            }
+            isEditorPresented = false
+        }
+        Task { [storage] in
+            try? await storage.deleteProject(id: id)
+        }
     }
 
-    // MARK: - Export Simulation
+    // MARK: - Real Video Export Pipeline
 
     public func startExport() {
         guard !isExporting else { return }
-        isExporting = true
-        exportProgress = 0.0
         exportTask?.cancel()
-        exportTask = Task { @MainActor [weak self] in
-            for step in 1...25 {
-                try? await Task.sleep(for: .milliseconds(80))
-                guard !Task.isCancelled, let self else { return }
-                self.exportProgress = Double(step) / 25.0
-            }
-            guard !Task.isCancelled, let self else { return }
-            self.isExporting = false
-            self.exportProgress = 1.0
+        lastExportError = nil
+        lastExportedVideoURL = nil
+        exportETA = nil
+        isExportThermalThrottled = false
+        exportProgress = 0.0
+
+        #if canImport(AVFoundation) && canImport(CoreVideo) && canImport(Metal)
+        guard let actor = exportBakeActor else {
+            lastExportError = "目前環境無法初始化 Metal / AVAssetWriter 匯出引擎。"
+            isExporting = false
+            return
         }
+
+        let currentProject = project
+        let comp = activeComposition
+        let assetsByID = Dictionary(uniqueKeysWithValues: currentProject.assets.map { ($0.id, $0) })
+        let assetURLs = resolvedAssetURLs(for: currentProject)
+        var settings = currentProject.globalExportSettings
+        settings.width = max(2, comp.width)
+        settings.height = max(2, comp.height)
+        settings.fps = max(1.0, comp.fps)
+        settings.upscaler = upscalerConfig
+
+        let fileExtension = settings.codec == .proRes422 ? "mov" : "mp4"
+        let safeName = Self.sanitizeFilename(currentProject.name)
+        let timestamp = Int(Date().timeIntervalSince1970)
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(safeName)-\(timestamp).\(fileExtension)")
+
+        isExporting = true
+        exportTask = Task { @MainActor [weak self] in
+            let stream = await actor.export(
+                composition: comp,
+                assetsByID: assetsByID,
+                assetURLs: assetURLs,
+                settings: settings,
+                outputURL: outputURL,
+                allCompositions: currentProject.compositions
+            )
+
+            for await progress in stream {
+                guard !Task.isCancelled, let self else {
+                    await actor.cancel()
+                    return
+                }
+                self.exportProgress = progress.fraction
+                self.exportETA = progress.estimatedRemainingSeconds
+                self.isExportThermalThrottled = progress.isThermalThrottled
+            }
+
+            guard !Task.isCancelled, let self else { return }
+            let error = await actor.recentError
+            let attrs = try? FileManager.default.attributesOfItem(atPath: outputURL.path)
+            let fileSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+
+            self.isExporting = false
+            self.exportETA = nil
+            self.isExportThermalThrottled = false
+
+            if error == nil && FileManager.default.fileExists(atPath: outputURL.path) && fileSize > 0 {
+                self.lastExportedVideoURL = outputURL
+                self.lastExportError = nil
+                self.exportProgress = 1.0
+            } else {
+                self.lastExportedVideoURL = nil
+                self.lastExportError = error?.localizedDescription ?? "匯出失敗：未產生有效的影片檔案。"
+                self.exportProgress = 0.0
+            }
+        }
+        #else
+        lastExportError = "目前平台不支援 AVFoundation / Metal 影片匯出。"
+        isExporting = false
+        exportProgress = 0.0
+        #endif
     }
 
     public func cancelExport() {
@@ -727,36 +1274,131 @@ public final class EditorStore {
         exportTask = nil
         isExporting = false
         exportProgress = 0.0
+        exportETA = nil
+        isExportThermalThrottled = false
+        #if canImport(AVFoundation) && canImport(CoreVideo) && canImport(Metal)
+        if let actor = exportBakeActor {
+            Task {
+                await actor.cancel()
+            }
+        }
+        #endif
     }
 
-    // MARK: - RIFE Model Management
+    // MARK: - Real RIFE Model Management
+
+    public func refreshRIFEModelStatuses() async {
+        for variant in RIFEModelVariant.allCases {
+            let installed = await rifeModelManager.isInstalled(variant)
+            let bytes = await rifeModelManager.installedSizeBytes(for: variant)
+            let err = await rifeModelManager.lastError(for: variant)
+            guard let idx = rifeModels.firstIndex(where: { $0.id == variant.rawValue }) else { continue }
+            rifeModels[idx].isDownloaded = installed
+            rifeModels[idx].installedSizeBytes = bytes
+            if installed {
+                rifeModels[idx].downloadProgress = 1.0
+                rifeModels[idx].isDownloading = false
+                rifeModels[idx].sizeLabel = Self.formatByteCount(bytes > 0 ? bytes : variant.approximateSizeBytes)
+                rifeModels[idx].errorMessage = nil
+            } else {
+                if !rifeModels[idx].isDownloading {
+                    rifeModels[idx].downloadProgress = 0.0
+                }
+                rifeModels[idx].sizeLabel = Self.formatByteCount(variant.approximateSizeBytes)
+                if let err {
+                    rifeModels[idx].errorMessage = err.localizedDescription
+                }
+            }
+        }
+    }
 
     public func downloadRIFEModel(id: String) {
         guard let idx = rifeModels.firstIndex(where: { $0.id == id }),
               !rifeModels[idx].isDownloaded,
               !rifeModels[idx].isDownloading else { return }
+
+        guard let variant = RIFEModelVariant(rawValue: id) else {
+            rifeModels[idx].errorMessage = "不支援的模型識別碼：\(id)"
+            return
+        }
+
         rifeModels[idx].isDownloading = true
-        rifeModels[idx].downloadProgress = 0.05
+        rifeModels[idx].downloadProgress = 0.0
+        rifeModels[idx].errorMessage = nil
 
         modelDownloadTasks[id]?.cancel()
         modelDownloadTasks[id] = Task { @MainActor [weak self] in
-            for step in 1...20 {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled, let self,
-                      let currentIdx = self.rifeModels.firstIndex(where: { $0.id == id }) else { return }
-                self.rifeModels[currentIdx].downloadProgress = Double(step) / 20.0
+            guard let self else { return }
+            let stream = await self.rifeModelManager.downloadModel(variant)
+            for await progress in stream {
+                guard !Task.isCancelled,
+                      let currentIdx = self.rifeModels.firstIndex(where: { $0.id == id }) else {
+                    await self.rifeModelManager.cancelDownload(variant)
+                    return
+                }
+                self.rifeModels[currentIdx].downloadProgress = progress.fraction
+                if progress.isComplete {
+                    self.rifeModels[currentIdx].isDownloaded = true
+                }
             }
-            guard !Task.isCancelled, let self,
+
+            guard !Task.isCancelled,
                   let finalIdx = self.rifeModels.firstIndex(where: { $0.id == id }) else { return }
+            let installed = await self.rifeModelManager.isInstalled(variant)
+            let bytes = await self.rifeModelManager.installedSizeBytes(for: variant)
+            let err = await self.rifeModelManager.lastError(for: variant)
+
             self.rifeModels[finalIdx].isDownloading = false
-            self.rifeModels[finalIdx].isDownloaded = true
-            self.rifeModels[finalIdx].downloadProgress = 1.0
+            self.rifeModels[finalIdx].isDownloaded = installed
+            self.rifeModels[finalIdx].installedSizeBytes = bytes
+            if installed {
+                self.rifeModels[finalIdx].downloadProgress = 1.0
+                self.rifeModels[finalIdx].sizeLabel = Self.formatByteCount(bytes > 0 ? bytes : variant.approximateSizeBytes)
+                self.rifeModels[finalIdx].errorMessage = nil
+            } else {
+                self.rifeModels[finalIdx].downloadProgress = 0.0
+                self.rifeModels[finalIdx].errorMessage = err?.localizedDescription ?? "模型下載或 SHA-256 校驗失敗，請確認網路或權重伺服器。"
+            }
+        }
+    }
+
+    public func cancelRIFEModelDownload(id: String) {
+        modelDownloadTasks[id]?.cancel()
+        modelDownloadTasks[id] = nil
+        if let idx = rifeModels.firstIndex(where: { $0.id == id }) {
+            rifeModels[idx].isDownloading = false
+            rifeModels[idx].downloadProgress = 0.0
+        }
+        if let variant = RIFEModelVariant(rawValue: id) {
+            Task { [rifeModelManager] in
+                await rifeModelManager.cancelDownload(variant)
+            }
+        }
+    }
+
+    public func deleteRIFEModel(id: String) {
+        cancelRIFEModelDownload(id: id)
+        guard let variant = RIFEModelVariant(rawValue: id) else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.rifeModelManager.deleteModel(variant)
+                await self.refreshRIFEModelStatuses()
+            } catch {
+                if let idx = self.rifeModels.firstIndex(where: { $0.id == id }) {
+                    self.rifeModels[idx].errorMessage = "刪除模型失敗：\(error.localizedDescription)"
+                }
+            }
         }
     }
 
     public func clearPrebakeCache() {
-        prebakeCacheSizeGB = 0.0
+        for task in bakeTasks.values {
+            task.cancel()
+        }
+        bakeTasks.removeAll()
         bakeProgressByLayer.removeAll()
+        bakeErrorByLayer.removeAll()
         document.mutate(label: "清除預烘焙快取") { proj in
             for cIdx in proj.compositions.indices {
                 for lIdx in proj.compositions[cIdx].layers.indices {
@@ -765,9 +1407,113 @@ public final class EditorStore {
             }
         }
         documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await self.bakeCacheManager.purgeAll()
+            await self.refreshPrebakeCacheSize()
+        }
     }
 
     // MARK: - Private Helpers
+
+    private func loadDocumentSilently(_ target: Project) {
+        isSuppressingAutoSave = true
+        document = EditorDocument(project: target)
+        documentRevision &+= 1
+        playheadTime = .zero
+        upscalerConfig = target.globalExportSettings.upscaler
+        selectedLayerID = target.compositions.first?.layers.first?.id
+        selectedEffectID = target.compositions.first?.layers.first?.effects.first?.id
+        isSuppressingAutoSave = false
+    }
+
+    private func scheduleAutoSave() {
+        autoSaveWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                var snapshot = self.document.project
+                snapshot.globalExportSettings.upscaler = self.upscalerConfig
+                try? await self.storage.saveProject(snapshot)
+            }
+        }
+        autoSaveWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    private func refreshAudioWaveformForCurrentProjectIfAvailable() {
+        let proj = project
+        guard let audioAsset = proj.assets.first(where: { $0.kind == .audio }) else {
+            return
+        }
+        let localURL = storage.resolveAssetURL(for: audioAsset, projectID: proj.id)
+        guard FileManager.default.fileExists(atPath: localURL.path) else {
+            return
+        }
+        let audioLayerID = activeComposition.layers.first(where: {
+            if case .audio(let id, _) = $0.payload { return id == audioAsset.id }
+            return false
+        })?.id
+        let shouldPopulateBeats = proj.beatMarkers.isEmpty
+
+        audioAnalysisTask?.cancel()
+        audioAnalysisTask = Task { @MainActor [weak self] in
+            await self?.analyzeAudioAsset(
+                assetID: audioAsset.id,
+                layerID: audioLayerID,
+                url: localURL,
+                replaceAutoBeats: shouldPopulateBeats
+            )
+        }
+    }
+
+    private func analyzeAudioAsset(
+        assetID: UUID,
+        layerID: UUID?,
+        url: URL,
+        replaceAutoBeats: Bool
+    ) async {
+        #if canImport(AVFoundation) && canImport(CoreMedia)
+        let targetProjectID = project.id
+        isAnalyzingAudio = true
+        defer { isAnalyzingAudio = false }
+
+        do {
+            let analysis = try await AudioWaveformAnalyzer.analyze(url: url, binCount: 180)
+            guard !Task.isCancelled, project.id == targetProjectID else { return }
+            waveformPeaks = analysis.peaks
+
+            document.mutate(label: "寫入音訊節拍分析") { proj in
+                if analysis.durationSeconds > 0 {
+                    let dur = RationalTime.fromSeconds(analysis.durationSeconds)
+                    if let aIdx = proj.assets.firstIndex(where: { $0.id == assetID }) {
+                        proj.assets[aIdx].duration = dur
+                    }
+                    if let layerID,
+                       let cIdx = Self.activeCompositionIndex(in: proj),
+                       let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) {
+                        proj.compositions[cIdx].layers[lIdx].outPoint = dur
+                        if dur > proj.compositions[cIdx].duration {
+                            proj.compositions[cIdx].duration = dur
+                        }
+                    }
+                }
+                if replaceAutoBeats {
+                    let manualMarkers = proj.beatMarkers.filter { !$0.isAutoDetected }
+                    proj.beatMarkers = (manualMarkers + analysis.beatMarkers).sorted { $0.time < $1.time }
+                }
+            }
+            documentRevision &+= 1
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        } catch {
+            lastMediaImportError = "音訊波形分析失敗：\(error.localizedDescription)"
+        }
+        #endif
+    }
 
     private static func activeCompositionIndex(in proj: Project) -> Int? {
         if let activeID = proj.activeCompositionID,
@@ -804,6 +1550,51 @@ public final class EditorStore {
         return String(format: "%02d:%02d.%02d", mins, secs, hundredths)
     }
 
+    private static func formatByteCount(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "0 MB" }
+        let mb = Double(bytes) / 1_000_000.0
+        if mb < 1000.0 {
+            return String(format: "%.1f MB", mb)
+        }
+        return String(format: "%.2f GB", mb / 1000.0)
+    }
+
+    private static func sanitizeFilename(_ name: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        let cleaned = name.components(separatedBy: invalid).joined(separator: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "MotionFXExport" : cleaned
+    }
+
+    private static func makeRIFEModelItems() -> [RIFEModelItem] {
+        RIFEModelVariant.allCases.map { variant in
+            let checksum = variant.expectedSHA256
+            let shaShort: String
+            if checksum.isPlaceholder {
+                shaShort = "待簽章驗證"
+            } else {
+                shaShort = "\(checksum.sha256.prefix(6))…\(checksum.sha256.suffix(4))"
+            }
+            let desc: String
+            switch variant {
+            case .lite:
+                desc = "輕量快速補幀模型，適合 Tier B 裝置與即時預烘焙。"
+            case .standard:
+                desc = "高精準度光流補幀模型，適合 Tier A 裝置與 4K 輸出。"
+            }
+            return RIFEModelItem(
+                id: variant.rawValue,
+                displayName: variant.displayName,
+                description: desc,
+                sizeLabel: formatByteCount(variant.approximateSizeBytes),
+                sha256Short: shaShort,
+                isDownloaded: false,
+                downloadProgress: 0.0,
+                isDownloading: false
+            )
+        }
+    }
+
     private static func localizedArchiveError(_ error: Error) -> String {
         if let archiveError = error as? ArchiveError {
             switch archiveError {
@@ -838,21 +1629,9 @@ public final class EditorStore {
         return error.localizedDescription
     }
 
-    private static func generateSampleWaveform(count: Int) -> [Float] {
-        (0..<count).map { i in
-            let x = Double(i) / Double(max(count, 1))
-            let beat = abs(sin(x * .pi * 16.0))
-            let envelope = 0.25 + 0.75 * abs(sin(x * .pi * 3.0 + 0.4))
-            let micro = 0.15 * abs(cos(x * .pi * 43.0))
-            return Float(min(1.0, max(0.08, beat * envelope * 0.8 + micro)))
-        }
-    }
-
-    private static func makeInitialProjects() -> [Project] {
+    private static func makeStarterProject() -> Project {
         let registry = EffectRegistry.shared
         let bloomFX = registry.makeDefaultInstance(effectID: "fx.deep_bloom")
-        let blurFX = registry.makeDefaultInstance(effectID: "fx.motion_curve_blur")
-        let tileFX = registry.makeDefaultInstance(effectID: "distort.motion_tile")
         let sharpenFX = registry.makeDefaultInstance(effectID: "fx.micro_contrast_sharpen")
 
         let scaleAnim = AnimatableProperty<Vec2>(
@@ -866,92 +1645,60 @@ public final class EditorStore {
                 ),
                 Keyframe(
                     time: .fromSeconds(1.2),
-                    value: Vec2(x: 138, y: 138),
+                    value: Vec2(x: 120, y: 120),
                     interpolation: .bezier,
                     inInfluence: Vec2(x: 0.70, y: 1.0)
                 ),
                 Keyframe(
                     time: .fromSeconds(2.4),
-                    value: Vec2(x: 105, y: 105),
+                    value: Vec2(x: 100, y: 100),
                     interpolation: .bezier,
                     inInfluence: Vec2(x: 0.33, y: 1.0)
                 )
             ]
         )
 
-        let amvLayers: [Layer] = [
+        let starterLayers: [Layer] = [
             Layer(
                 name: "調整圖層 1",
                 type: .adjustment,
                 inPoint: .zero,
-                outPoint: .fromSeconds(14.0),
+                outPoint: .fromSeconds(10.0),
                 isMotionBlurEnabled: false,
                 effects: [bloomFX, sharpenFX].compactMap { $0 },
                 payload: .adjustment
             ),
             Layer(
-                name: "片段 A（主剪輯）",
+                name: "背景色塊",
                 type: .solid,
                 inPoint: .zero,
-                outPoint: .fromSeconds(8.5),
+                outPoint: .fromSeconds(10.0),
                 isMotionBlurEnabled: true,
                 transform: TransformState(scale: scaleAnim),
-                timeRemap: TimeRemapTrack(
-                    mode: .speedRamp,
-                    speedPoints: [
-                        SpeedPoint(outputTime: .fromSeconds(0.0), speed: 1.0),
-                        SpeedPoint(outputTime: .fromSeconds(1.8), speed: 3.5),
-                        SpeedPoint(outputTime: .fromSeconds(3.2), speed: 0.25),
-                        SpeedPoint(outputTime: .fromSeconds(6.0), speed: 1.0)
-                    ]
-                ),
                 frameInterpolation: FrameInterpolationConfig(
-                    mode: .rife,
+                    mode: .frameBlend,
                     sceneCutThreshold: 0.35,
-                    rifeModelVariant: "rife-v4.15-lite-fp16",
-                    previewEnabled: true,
-                    prebakeCacheKey: "rife-demo-ready"
+                    rifeModelVariant: RIFEModelVariant.lite.rawValue,
+                    previewEnabled: false,
+                    prebakeCacheKey: nil
                 ),
-                effects: [tileFX, blurFX].compactMap { $0 },
-                payload: .solid(color: RGBA(r: 0.12, g: 0.20, b: 0.36, a: 1.0), width: 1080, height: 1920)
-            ),
-            Layer(
-                name: "Null 鏡頭控制",
-                type: .null,
-                inPoint: .zero,
-                outPoint: .fromSeconds(14.0),
-                payload: .null
-            ),
-            Layer(
-                name: "BGM 音軌",
-                type: .audio,
-                inPoint: .zero,
-                outPoint: .fromSeconds(14.0),
-                payload: .audio(assetID: UUID(), volumeDB: 0.0)
+                payload: .solid(color: RGBA(r: 0.10, g: 0.18, b: 0.34, a: 1.0), width: 1080, height: 1920)
             )
         ]
 
-        let amvComp = Composition(
+        let comp = Composition(
             name: "主合成",
             width: 1080,
             height: 1920,
             fps: 60.0,
-            duration: .fromSeconds(14.0),
+            duration: .fromSeconds(10.0),
             backgroundColor: RGBA(r: 0.04, g: 0.05, b: 0.07, a: 1.0),
             isMotionBlurEnabled: true,
-            layers: amvLayers
+            layers: starterLayers
         )
 
-        let markers: [BeatMarker] = [
-            BeatMarker(time: .fromSeconds(1.2), label: "Drop 1", isAutoDetected: true),
-            BeatMarker(time: .fromSeconds(2.4), label: "Hit 2", isAutoDetected: true),
-            BeatMarker(time: .fromSeconds(4.0), label: "Impact", isAutoDetected: false),
-            BeatMarker(time: .fromSeconds(6.8), label: "Drop 2", isAutoDetected: true)
-        ]
-
-        let p1 = Project(
-            name: "Football AMV",
-            beatMarkers: markers,
+        return Project(
+            name: "MotionFX 新專案",
             globalExportSettings: ExportSettings(
                 width: 1080,
                 height: 1920,
@@ -964,59 +1711,9 @@ public final class EditorStore {
                     splitComparePosition: 0.5
                 )
             ),
-            compositions: [amvComp],
-            activeCompositionID: amvComp.id
+            compositions: [comp],
+            activeCompositionID: comp.id
         )
-
-        let comp2 = Composition(
-            name: "主合成",
-            width: 1080,
-            height: 1080,
-            fps: 60.0,
-            duration: .fromSeconds(8.0),
-            backgroundColor: RGBA(r: 0.06, g: 0.05, b: 0.09, a: 1.0),
-            layers: [
-                Layer(
-                    name: "變速測試片段",
-                    type: .solid,
-                    inPoint: .zero,
-                    outPoint: .fromSeconds(8.0),
-                    payload: .solid(color: RGBA(r: 0.28, g: 0.16, b: 0.36, a: 1.0), width: 1080, height: 1080)
-                )
-            ]
-        )
-        let p2 = Project(
-            name: "Velocity Test",
-            globalExportSettings: ExportSettings(width: 1080, height: 1080, fps: 60.0),
-            compositions: [comp2],
-            activeCompositionID: comp2.id
-        )
-
-        let comp3 = Composition(
-            name: "主合成",
-            width: 3840,
-            height: 2160,
-            fps: 30.0,
-            duration: .fromSeconds(22.0),
-            backgroundColor: RGBA(r: 0.05, g: 0.06, b: 0.05, a: 1.0),
-            layers: [
-                Layer(
-                    name: "Cine A-Roll",
-                    type: .solid,
-                    inPoint: .zero,
-                    outPoint: .fromSeconds(12.0),
-                    payload: .solid(color: RGBA(r: 0.10, g: 0.26, b: 0.24, a: 1.0), width: 3840, height: 2160)
-                )
-            ]
-        )
-        let p3 = Project(
-            name: "Cine Reel 4K",
-            globalExportSettings: ExportSettings(width: 3840, height: 2160, fps: 30.0),
-            compositions: [comp3],
-            activeCompositionID: comp3.id
-        )
-
-        return [p1, p2, p3]
     }
 }
 #endif

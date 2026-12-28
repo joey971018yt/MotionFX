@@ -5,7 +5,7 @@ import EditorCore
 #if canImport(SwiftUI)
 import SwiftUI
 
-/// 曲線變速編輯器：串接 `VelocityIntegrator`，支援 Speed Ramp / Time Remap 切換、半透明波形與節拍吸附、快捷倍率膠囊、插值引擎選擇、切鏡靈敏度與 RIFE 預烘焙進度。
+/// 曲線變速編輯器：串接 `VelocityIntegrator`，顯示真實 `beatMarkers`、`waveformPeaks` 與積分取樣結果，並接通真實預烘焙狀態與錯誤。
 @MainActor
 public struct VelocityEditorView: View {
     private struct SpeedPreset: Identifiable, Sendable {
@@ -58,6 +58,13 @@ public struct VelocityEditorView: View {
         )
     }
 
+    private func sourceDurationSeconds(for layer: Layer) -> Double {
+        if case let .video(_, srcDur) = layer.payload, srcDur.seconds > 0.05 {
+            return srcDur.seconds
+        }
+        return max(0.1, layer.outPoint.seconds - layer.inPoint.seconds)
+    }
+
     private var integrator: VelocityIntegrator {
         let cps = activeTrack.speedPoints.map {
             SpeedControlPoint(
@@ -77,6 +84,7 @@ public struct VelocityEditorView: View {
             if let layer = currentLayer {
                 modePicker(layer: layer)
                 curveCanvas(layer: layer)
+                sampleReadoutBar(layer: layer)
                 quickSpeedCapsules(layer: layer)
                 Divider().overlay(Color.white.opacity(0.08))
                 interpolationControls(layer: layer)
@@ -86,7 +94,7 @@ public struct VelocityEditorView: View {
         }
         .padding(14)
         .background(Color(red: 0.08, green: 0.08, blue: 0.10))
-        .foregroundStyle(.white)
+        .foregroundStyle(Color.white)
     }
 
     // MARK: - 頂部列
@@ -102,11 +110,11 @@ public struct VelocityEditorView: View {
                 let sample = integrator.sampleRequest(
                     atOutputTime: store.playheadTime.seconds,
                     sourceFPS: store.activeComposition.fps,
-                    sourceDuration: max(0.1, layer.outPoint.seconds - layer.inPoint.seconds)
+                    sourceDuration: sourceDurationSeconds(for: layer)
                 )
                 Text(String(format: "%.2fx  src %.2fs", sample.instantSpeed, sample.sourceTime))
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.mint)
+                    .foregroundStyle(Color.mint)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Color.mint.opacity(0.14), in: Capsule())
@@ -118,7 +126,7 @@ public struct VelocityEditorView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.title3)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -153,12 +161,13 @@ public struct VelocityEditorView: View {
         }
     }
 
-    // MARK: - 波形 + 節拍 + 變速曲線畫布
+    // MARK: - 波形 + 真實節拍標記 + 變速曲線畫布
 
     private func curveCanvas(layer: Layer) -> some View {
         let startSec = layer.inPoint.seconds
         let endSec = max(startSec + 0.1, layer.outPoint.seconds)
         let span = max(0.1, endSec - startSec)
+        let srcDuration = sourceDurationSeconds(for: layer)
         let minSpeed = -1.5
         let maxSpeed = 4.5
         let speedSpan = maxSpeed - minSpeed
@@ -167,8 +176,6 @@ public struct VelocityEditorView: View {
         let beatsInClip = store.project.beatMarkers.filter {
             $0.time.seconds >= startSec && $0.time.seconds <= endSec
         }
-        // 以切鏡靈敏度模擬高能量節拍/切鏡提示線
-        let threshold = layer.frameInterpolation.sceneCutThreshold
 
         return GeometryReader { geo in
             let inset: CGFloat = 20
@@ -185,7 +192,7 @@ public struct VelocityEditorView: View {
                 if currentTrack.mode == .speedRamp {
                     ny = (value - minSpeed) / speedSpan
                 } else {
-                    ny = value / span
+                    ny = value / max(0.1, srcDuration)
                 }
                 return CGPoint(
                     x: rect.minX + CGFloat(nx.clamped(to: 0.0...1.0)) * rect.width,
@@ -199,13 +206,13 @@ public struct VelocityEditorView: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
                 Canvas { context, _ in
-                    // 底層半透明音訊波形
+                    // 底層真實音訊波形（由 AudioWaveformAnalyzer 分析寫入）
                     if !store.waveformPeaks.isEmpty {
                         let count = store.waveformPeaks.count
                         let step = rect.width / CGFloat(max(1, count))
                         let baseY = rect.maxY
                         for i in 0..<count {
-                            let amp = CGFloat(max(0.03, min(1.0, Double(store.waveformPeaks[i]))))
+                            let amp = CGFloat(max(0.02, min(1.0, Double(store.waveformPeaks[i]))))
                             let h = amp * rect.height * 0.42
                             let barRect = CGRect(
                                 x: rect.minX + CGFloat(i) * step,
@@ -213,61 +220,63 @@ public struct VelocityEditorView: View {
                                 width: max(1.2, step * 0.7),
                                 height: h
                             )
-                            context.fill(Path(barRect), with: .color(Color.teal.opacity(0.22)))
+                            context.fill(Path(barRect), with: .color(Color.teal.opacity(0.24)))
                         }
                     }
 
-                    // 1x 與 0x 參考線
+                    // 1x、0x、4x 速度參考線
                     if currentTrack.mode == .speedRamp {
                         for (spd, label, opacity) in [(0.0, "0x", 0.3), (1.0, "1x", 0.42), (4.0, "4x", 0.18)] {
                             let y = pointFor(startSec, spd).y
                             var line = Path()
                             line.move(to: CGPoint(x: rect.minX, y: y))
                             line.addLine(to: CGPoint(x: rect.maxX, y: y))
-                            context.stroke(line, with: .color(.white.opacity(opacity)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                            context.stroke(line, with: .color(Color.white.opacity(opacity)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                             context.draw(
-                                Text(label).font(.system(size: 9, design: .monospaced)).foregroundColor(.white.opacity(0.55)),
+                                Text(label).font(.system(size: 9, design: .monospaced)).foregroundColor(Color.white.opacity(0.55)),
                                 at: CGPoint(x: rect.minX + 12, y: y - 7)
                             )
                         }
                     }
 
-                    // 節拍吸附線（紅色）
+                    // 真實節拍標記線（自動偵測為紅色、手動標記為黃色）
                     for beat in beatsInClip {
                         let bx = pointFor(beat.time.seconds, 0).x
+                        let color = beat.isAutoDetected ? Color.red : Color.yellow
                         var line = Path()
                         line.move(to: CGPoint(x: bx, y: rect.minY))
                         line.addLine(to: CGPoint(x: bx, y: rect.maxY))
-                        context.stroke(line, with: .color(.red.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    }
+                        context.stroke(line, with: .color(color.opacity(0.62)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
-                    // 橘色切鏡參考線（示意閾值敏感度）
-                    let cutRatio = (0.35 + (0.5 - threshold) * 0.25).clamped(to: 0.15...0.85)
-                    let cutX = rect.minX + CGFloat(cutRatio) * rect.width
-                    var cutLine = Path()
-                    cutLine.move(to: CGPoint(x: cutX, y: rect.minY))
-                    cutLine.addLine(to: CGPoint(x: cutX, y: rect.maxY))
-                    context.stroke(cutLine, with: .color(.orange.opacity(0.45)), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                        let markerRect = CGRect(x: bx - 2.5, y: rect.minY - 2, width: 5, height: 5)
+                        context.fill(Path(ellipseIn: markerRect), with: .color(color))
+                    }
 
                     // 播放頭位置線
                     let px = pointFor(store.playheadTime.seconds, 0).x
                     var playLine = Path()
                     playLine.move(to: CGPoint(x: px, y: rect.minY))
                     playLine.addLine(to: CGPoint(x: px, y: rect.maxY))
-                    context.stroke(playLine, with: .color(.white.opacity(0.7)), lineWidth: 1.2)
+                    context.stroke(playLine, with: .color(Color.white.opacity(0.75)), lineWidth: 1.2)
 
                     // 主曲線繪製（VelocityIntegrator Simpson 積分 / 即時速度取樣）
                     let sampleCount = 96
                     var path = Path()
                     var fill = Path()
                     let baselineY = currentTrack.mode == .speedRamp ? pointFor(startSec, 0.0).y : rect.maxY
+                    let hasCustomTimeKeyframes = !currentTrack.sourceTimeKeyframes.keyframes.isEmpty
 
                     for i in 0...sampleCount {
                         let frac = Double(i) / Double(sampleCount)
                         let t = startSec + frac * span
-                        let yVal: Double = currentTrack.mode == .speedRamp
-                            ? activeIntegrator.instantSpeed(atOutputTime: t)
-                            : activeIntegrator.sourceTime(atOutputTime: t, clampedTo: span)
+                        let yVal: Double
+                        if currentTrack.mode == .speedRamp {
+                            yVal = activeIntegrator.instantSpeed(atOutputTime: t)
+                        } else if hasCustomTimeKeyframes {
+                            yVal = currentTrack.sourceTimeKeyframes.evaluate(at: .fromSeconds(t)).clamped(to: 0.0...srcDuration)
+                        } else {
+                            yVal = activeIntegrator.sourceTime(atOutputTime: t, clampedTo: srcDuration)
+                        }
                         let pt = pointFor(t, yVal)
                         if i == 0 {
                             path.move(to: pt)
@@ -281,8 +290,18 @@ public struct VelocityEditorView: View {
                     fill.addLine(to: CGPoint(x: rect.maxX, y: baselineY))
                     fill.closeSubpath()
 
-                    context.fill(fill, with: .color((currentTrack.mode == .speedRamp ? Color.mint : Color.purple).opacity(0.18)))
-                    context.stroke(path, with: .color(currentTrack.mode == .speedRamp ? .mint : .purple), lineWidth: 2.5)
+                    let curveColor: Color = currentTrack.mode == .speedRamp ? .mint : .purple
+                    context.fill(fill, with: .color(curveColor.opacity(0.18)))
+                    context.stroke(path, with: .color(curveColor), lineWidth: 2.5)
+                }
+
+                if store.waveformPeaks.isEmpty {
+                    Text("尚未分析音軌波形（匯入音訊後顯示真實波形）")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.white.opacity(0.35))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, 6)
+                        .allowsHitTesting(false)
                 }
 
                 // 可拖曳的速度控制點
@@ -304,7 +323,7 @@ public struct VelocityEditorView: View {
                                         let nx = Double((gesture.location.x - rect.minX) / max(1, rect.width)).clamped(to: 0.0...1.0)
                                         let ny = Double((rect.maxY - gesture.location.y) / max(1, rect.height)).clamped(to: 0.0...1.0)
                                         var nextTime = startSec + nx * span
-                                        // 節拍磁吸
+                                        // 真實節拍標記磁吸
                                         if let beat = beatsInClip.min(by: { abs($0.time.seconds - nextTime) < abs($1.time.seconds - nextTime) }),
                                            abs(beat.time.seconds - nextTime) <= span * 0.025 {
                                             nextTime = beat.time.seconds
@@ -324,6 +343,44 @@ public struct VelocityEditorView: View {
             }
         }
         .frame(minHeight: 190, maxHeight: 280)
+    }
+
+    // MARK: - 真實 VelocityIntegrator 取樣與節拍統計列
+
+    private func sampleReadoutBar(layer: Layer) -> some View {
+        let srcDuration = sourceDurationSeconds(for: layer)
+        let sample = integrator.sampleRequest(
+            atOutputTime: store.playheadTime.seconds,
+            sourceFPS: store.activeComposition.fps,
+            sourceDuration: srcDuration
+        )
+        let beatsInClip = store.project.beatMarkers.filter {
+            $0.time.seconds >= layer.inPoint.seconds && $0.time.seconds <= layer.outPoint.seconds
+        }
+
+        return HStack(spacing: 10) {
+            metricChip(label: "瞬時", value: String(format: "%.2fx", sample.instantSpeed), color: Color.mint)
+            metricChip(label: "影格", value: "F\(sample.sourceFrameIndex0)→F\(sample.sourceFrameIndex1)", color: Color.cyan)
+            metricChip(label: "小數 t", value: String(format: "%.3f", sample.fractionT), color: Color.white)
+            Spacer()
+            Label("\(beatsInClip.count) 節拍", systemImage: "bookmark.fill")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(beatsInClip.isEmpty ? Color.secondary : Color.red)
+        }
+    }
+
+    private func metricChip(label: String, value: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 9))
+                .foregroundStyle(Color.secondary)
+            Text(value)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(color)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.white.opacity(0.06), in: Capsule())
     }
 
     // MARK: - 快捷倍率膠囊
@@ -348,12 +405,14 @@ public struct VelocityEditorView: View {
         }
     }
 
-    // MARK: - 插值引擎、切鏡靈敏度與預烘焙進度條
+    // MARK: - 插值引擎、切鏡靈敏度與真實預烘焙進度
 
     private func interpolationControls(layer: Layer) -> some View {
         let cfg = layer.frameInterpolation
         let progress = store.bakeProgressByLayer[layer.id]
-        let isBaked = cfg.prebakeCacheKey != nil || (progress ?? 0) >= 1.0
+        let bakeError = store.bakeErrorByLayer[layer.id]
+        let cacheKey = cfg.prebakeCacheKey
+        let isBaked = (cacheKey != nil)
 
         return VStack(spacing: 10) {
             HStack {
@@ -380,11 +439,11 @@ public struct VelocityEditorView: View {
                 HStack {
                     Text("切鏡偵測靈敏度")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                     Spacer()
                     Text(String(format: "%.2f", cfg.sceneCutThreshold))
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.orange)
                 }
                 Slider(
                     value: Binding(
@@ -397,7 +456,7 @@ public struct VelocityEditorView: View {
                     ),
                     in: 0.05...0.95
                 )
-                .tint(.orange)
+                .tint(Color.orange)
             }
 
             HStack(spacing: 10) {
@@ -409,24 +468,31 @@ public struct VelocityEditorView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(isBaked ? .green : .accentColor)
+                .tint(isBaked ? Color.green : Color.accentColor)
                 .controlSize(.regular)
 
-                if isBaked {
-                    Label("已快取", systemImage: "checkmark.circle.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.green)
+                if let cacheKey {
+                    Label("#\(cacheKey.prefix(6))", systemImage: "checkmark.circle.fill")
+                        .font(.caption.monospaced().weight(.bold))
+                        .foregroundStyle(Color.green)
                 }
             }
 
             if let prog = progress, prog > 0 && prog < 1.0 {
                 VStack(alignment: .leading, spacing: 4) {
                     ProgressView(value: prog)
-                        .tint(.green)
+                        .tint(Color.green)
                     Text(String(format: "正在預烘焙光流補幀… %.0f%%", prog * 100))
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Color.green)
                 }
+            }
+
+            if let bakeError {
+                Label(bakeError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(Color.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -435,10 +501,10 @@ public struct VelocityEditorView: View {
         VStack(spacing: 8) {
             Image(systemName: "film.stack")
                 .font(.largeTitle)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
             Text("請先在時間軸選取影片圖層")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
         }
         .frame(maxWidth: .infinity, minHeight: 160)
     }

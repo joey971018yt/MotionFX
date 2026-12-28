@@ -9,7 +9,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 #endif
 
-/// 專案大廳：採用原生 NavigationStack + Toolbar（自動避開 iPadOS 26 視窗左上角紅綠燈）。
+/// 專案大廳：顯示持久化專案、真實 `sample-presets.json` 範本預設與真實 RIFE 模型管理（含狀態刷新與刪除）。
 public struct ProjectLobbyView: View {
     @Bindable private var store: EditorStore
 
@@ -120,6 +120,9 @@ public struct ProjectLobbyView: View {
                     .buttonStyle(.borderedProminent)
                 }
             }
+            .task {
+                await store.bootstrap()
+            }
             .sheet(isPresented: $showingNewProjectSheet) {
                 newProjectSheet
             }
@@ -179,15 +182,39 @@ public struct ProjectLobbyView: View {
 
     // MARK: - Project Grid
 
+    @ViewBuilder
     private var projectGridContent: some View {
-        let columns = [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 16)]
-
-        return LazyVGrid(columns: columns, spacing: 16) {
-            ForEach(store.projects) { project in
-                projectCard(project)
+        if store.projects.isEmpty {
+            VStack(spacing: 14) {
+                Image(systemName: "film.stack")
+                    .font(.system(size: 42))
+                    .foregroundStyle(Color.secondary)
+                Text("尚無本地專案")
+                    .font(.headline)
+                    .foregroundStyle(Color.white)
+                Text("建立一個新專案，或從「範本預設」一鍵套用內建特效組。")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+                Button {
+                    newProjectName = ""
+                    showingNewProjectSheet = true
+                } label: {
+                    Label("建立新專案", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
             }
+            .frame(maxWidth: .infinity, minHeight: 260)
+            .padding(24)
+        } else {
+            let columns = [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 16)]
+
+            LazyVGrid(columns: columns, spacing: 16) {
+                ForEach(store.projects) { project in
+                    projectCard(project)
+                }
+            }
+            .padding(16)
         }
-        .padding(16)
     }
 
     private func projectCard(_ project: Project) -> some View {
@@ -224,10 +251,10 @@ public struct ProjectLobbyView: View {
                             VStack(spacing: 4) {
                                 Image(systemName: "play.fill")
                                     .font(.title3)
-                                    .foregroundStyle(.white.opacity(0.85))
+                                    .foregroundStyle(Color.white.opacity(0.85))
                                 Text(ratioLabel)
                                     .font(.caption2.monospaced().weight(.semibold))
-                                    .foregroundStyle(.cyan.opacity(0.9))
+                                    .foregroundStyle(Color.cyan.opacity(0.9))
                             }
                         }
                 }
@@ -238,12 +265,16 @@ public struct ProjectLobbyView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(project.name)
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.white)
                         .lineLimit(1)
 
                     Text("\(resolutionTag(comp)) · \(Int(comp.fps))fps · \(Int(comp.duration.seconds.rounded()))s")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
+
+                    Text("\(comp.layers.count) 軌 · \(project.assets.count) 素材")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Color.secondary.opacity(0.85))
                 }
                 Spacer()
                 Menu {
@@ -266,7 +297,7 @@ public struct ProjectLobbyView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .frame(width: 28, height: 28)
                 }
             }
@@ -279,50 +310,84 @@ public struct ProjectLobbyView: View {
         )
     }
 
-    // MARK: - Preset Library Preview
+    // MARK: - Preset Library (Real sample-presets.json)
 
     private var presetLibraryContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("內建與匯入的預設包（.mfxpreset.zip）")
+            Text("內建與匯入的預設包（sample-presets.json / .mfxpreset.zip）")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
 
-            ForEach(
-                [
-                    ("Impact X-Shake", "OmarFX 風格多頻震動 + 動態拼貼", "fx.multi_octave_shake"),
-                    ("BlurMoCurves Pull-In", "推進拉遠動態曲線模糊轉場", "fx.motion_curve_blur"),
-                    ("4K CC AMV Grade", "高對比微銳化 + 物理深度發光", "fx.deep_bloom")
-                ],
-                id: \.0
-            ) { item in
-                HStack(spacing: 12) {
-                    Image(systemName: "shippingbox.fill")
-                        .font(.title2)
-                        .foregroundStyle(.cyan)
-                        .frame(width: 44, height: 44)
-                        .background(Color.cyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.0)
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                        Text(item.1)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    Button("套用") {
-                        if let firstProject = store.projects.first {
-                            store.openProject(firstProject)
-                            store.addEffect(effectID: item.2)
-                        }
-                    }
-                    .buttonStyle(.bordered)
+            if store.builtinPresets.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.circle")
+                        .foregroundStyle(Color.orange)
+                    Text("目前 Bundle 中未載入到內建 sample-presets.json。")
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
                 }
                 .padding(14)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                ForEach(Array(store.builtinPresets.enumerated()), id: \.element.manifest.id) { _, item in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: "shippingbox.fill")
+                                .font(.title2)
+                                .foregroundStyle(Color.cyan)
+                                .frame(width: 44, height: 44)
+                                .background(Color.cyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.manifest.name)
+                                    .font(.headline)
+                                    .foregroundStyle(Color.white)
+                                Text(item.manifest.description)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondary)
+                                    .lineLimit(2)
+                                Text("\(item.payload.effects.count) 個特效 · \(item.manifest.tags.prefix(3).joined(separator: " / "))")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Color.cyan.opacity(0.85))
+                            }
+
+                            Spacer(minLength: 8)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                store.createProject(
+                                    name: item.manifest.name,
+                                    width: 1080,
+                                    height: 1920,
+                                    fps: 60.0
+                                )
+                                store.applyBuiltinPreset(payload: item.payload, name: item.manifest.name)
+                            } label: {
+                                Label("以此新建", systemImage: "plus.rectangle.on.rectangle")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button {
+                                store.applyBuiltinPreset(payload: item.payload, name: item.manifest.name)
+                            } label: {
+                                Label("套用", systemImage: "wand.and.stars")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(14)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+                }
             }
 
             Button {
@@ -338,30 +403,48 @@ public struct ProjectLobbyView: View {
         .padding(16)
     }
 
-    // MARK: - RIFE Model Management
+    // MARK: - Real RIFE Model Management
 
     private var rifeModelManagementContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(store.rifeModels) { model in
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
+                    HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(model.displayName)
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.white)
                             Text(model.description)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Spacer()
                         if model.isDownloaded {
-                            Label("已驗證", systemImage: "checkmark.seal.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.green)
+                            HStack(spacing: 8) {
+                                Label("已安裝", systemImage: "checkmark.seal.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.green)
+                                Button(role: .destructive) {
+                                    store.deleteRIFEModel(id: model.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                .accessibilityLabel("刪除 \(model.displayName)")
+                            }
                         } else if model.isDownloading {
-                            Text("\(Int((model.downloadProgress * 100).rounded()))%")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.cyan)
+                            HStack(spacing: 6) {
+                                Text("\(Int((model.downloadProgress * 100).rounded()))%")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(Color.cyan)
+                                Button("取消", role: .cancel) {
+                                    store.cancelRIFEModelDownload(id: model.id)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
                         } else {
                             Button("下載 \(model.sizeLabel)") {
                                 store.downloadRIFEModel(id: model.id)
@@ -373,16 +456,22 @@ public struct ProjectLobbyView: View {
 
                     if model.isDownloading {
                         ProgressView(value: model.downloadProgress)
-                            .tint(.cyan)
+                            .tint(Color.cyan)
+                    }
+
+                    if let errorMessage = model.errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(Color.red)
                     }
 
                     HStack {
-                        Text("大小：\(model.sizeLabel)")
+                        Text(model.isDownloaded ? "實際佔用：\(model.sizeLabel)" : "預估大小：\(model.sizeLabel)")
                         Spacer()
                         Text("SHA-256: \(model.sha256Short)")
                     }
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 }
                 .padding(14)
                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -394,10 +483,10 @@ public struct ProjectLobbyView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("RIFE 預烘焙快取")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(String(format: "目前佔用 %.2f GB", store.prebakeCacheSizeGB))
+                        .foregroundStyle(Color.white)
+                    Text("目前佔用 \(store.prebakeCacheSizeFormatted)")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
                 Button(role: .destructive) {
@@ -406,12 +495,16 @@ public struct ProjectLobbyView: View {
                     Label("清除快取", systemImage: "trash")
                 }
                 .buttonStyle(.bordered)
-                .disabled(store.prebakeCacheSizeGB <= 0.0)
+                .disabled(store.prebakeCacheSizeBytes <= 0)
             }
             .padding(14)
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .padding(16)
+        .task {
+            await store.refreshRIFEModelStatuses()
+            await store.refreshPrebakeCacheSize()
+        }
     }
 
     // MARK: - New Project Sheet
@@ -470,7 +563,7 @@ public struct ProjectLobbyView: View {
                     HStack(spacing: 14) {
                         Image(systemName: isPreset ? "wand.and.stars" : "doc.zipper")
                             .font(.largeTitle)
-                            .foregroundStyle(.cyan)
+                            .foregroundStyle(Color.cyan)
                             .frame(width: 64, height: 64)
                             .background(Color.cyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
@@ -479,32 +572,30 @@ public struct ProjectLobbyView: View {
                                 .font(.title3.weight(.bold))
                             Text("作者：\(manifest.author.isEmpty ? "未知創作者" : manifest.author)")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             Text(isPreset ? "預設包 (.mfxpreset.zip)" : "完整專案 (.mfxproj.zip)")
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(.cyan)
+                                .foregroundStyle(Color.cyan)
                         }
                     }
 
-                    // SHA-256 驗證綠勾卡片
                     HStack(spacing: 10) {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.title2)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(Color.green)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("SHA-256 完整性驗證通過")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(Color.green)
                             Text("已檢查 \(report.extractedFileCount) 個檔案（\(formatBytes(report.totalUncompressedBytes))），無 Zip Slip 或竄改。")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Spacer()
                     }
                     .padding(12)
                     .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                    // 摘要數值
                     HStack(spacing: 12) {
                         summaryMetric(title: "特效數", value: "\(store.pendingImportEffectCount)")
                         summaryMetric(title: "格式版本", value: "v\(manifest.schemaVersion)")
@@ -515,23 +606,22 @@ public struct ProjectLobbyView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("說明")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                             Text(manifest.description)
                                 .font(.body)
                         }
                     }
 
-                    // 缺漏模組與未知特效提示
                     if !report.warnings.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("相容性與模組提示", systemImage: "exclamationmark.triangle.fill")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(Color.orange)
 
                             ForEach(Array(report.warnings.enumerated()), id: \.offset) { _, warning in
                                 Text(warningDescription(warning))
                                     .font(.caption)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color.primary)
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -563,7 +653,7 @@ public struct ProjectLobbyView: View {
                 .font(.headline.monospacedDigit())
             Text(title)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)

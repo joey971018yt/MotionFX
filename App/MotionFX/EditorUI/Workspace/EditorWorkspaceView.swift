@@ -6,6 +6,10 @@ import PresetArchive
 #if canImport(SwiftUI)
 import SwiftUI
 
+#if canImport(UniformTypeIdentifiers)
+import UniformTypeIdentifiers
+#endif
+
 /// 雙端自適應剪輯工作區（iPhone 直式 / 橫式全螢幕預覽 / iPad 寬視窗三區 / iPad 窄視窗摺疊面板）。
 public struct EditorWorkspaceView: View {
     @Bindable private var store: EditorStore
@@ -24,10 +28,26 @@ public struct EditorWorkspaceView: View {
     @State private var exportedPresetURL: URL?
     @State private var exportPresetError: String?
 
+    @State private var showingMediaImporter: Bool = false
+    @State private var mediaImportKind: AssetKind = .video
+    @State private var showingNewTextSheet: Bool = false
+    @State private var newTextContent: String = "MotionFX 標題"
+
     private static let wideBreakpoint: CGFloat = 900
 
     public init(store: EditorStore) {
         self.store = store
+    }
+
+    private var mediaImportErrorBinding: Binding<Bool> {
+        Binding(
+            get: { store.lastMediaImportError != nil },
+            set: { presented in
+                if !presented {
+                    store.lastMediaImportError = nil
+                }
+            }
+        )
     }
 
     public var body: some View {
@@ -40,20 +60,15 @@ public struct EditorWorkspaceView: View {
                     .ignoresSafeArea()
 
                 if isCompactHeight {
-                    // iPhone 橫式全螢幕預覽模式（含 Pro Max regular-width / compact-height）
                     iPhoneLandscapeLayout
                 } else if isWidePad {
-                    // iPad 橫式 / 寬視窗（>= 900pt）三區專業工作區
                     iPadWideLayout(isNarrowToolbar: false)
                 } else if horizontalSizeClass == .regular {
-                    // iPad 分割視窗 / 窄視窗（< 900pt）摺疊面板
                     iPadNarrowLayout
                 } else {
-                    // iPhone 直式主編輯器
                     iPhonePortraitLayout
                 }
 
-                // iPad 外接鍵盤快捷鍵（隱形無障礙觸發層）
                 keyboardShortcutLayer
             }
         }
@@ -72,7 +87,62 @@ public struct EditorWorkspaceView: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showingNewTextSheet) {
+            newTextLayerSheet
+        }
+        .alert("素材匯入失敗", isPresented: mediaImportErrorBinding) {
+            Button("確定", role: .cancel) {
+                store.lastMediaImportError = nil
+            }
+        } message: {
+            Text(store.lastMediaImportError ?? "未知錯誤")
+        }
+        #if canImport(UniformTypeIdentifiers)
+        .fileImporter(
+            isPresented: $showingMediaImporter,
+            allowedContentTypes: Self.allowedContentTypes(for: mediaImportKind),
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                if mediaImportKind == .lut {
+                    store.importLUT(from: url)
+                } else {
+                    store.importMedia(from: url, kind: mediaImportKind)
+                }
+            case .failure(let error):
+                store.lastMediaImportError = error.localizedDescription
+            }
+        }
+        #endif
+        .onChange(of: store.selectedLayerID) { _, _ in
+            exportedPresetData = nil
+            exportedPresetURL = nil
+            exportPresetError = nil
+        }
     }
+
+    #if canImport(UniformTypeIdentifiers)
+    private static func allowedContentTypes(for kind: AssetKind) -> [UTType] {
+        switch kind {
+        case .video:
+            return [.movie, .mpeg4Movie, .quickTimeMovie]
+        case .image:
+            return [.image]
+        case .audio:
+            return [.audio]
+        case .lut:
+            var types: [UTType] = [.data, .plainText]
+            if let cube = UTType(filenameExtension: "cube") {
+                types.insert(cube, at: 0)
+            }
+            return types
+        case .font:
+            return [.font]
+        }
+    }
+    #endif
 
     // MARK: - Top Liquid Glass Toolbar (Window Controls Avoidance)
 
@@ -89,7 +159,7 @@ public struct EditorWorkspaceView: View {
                         Text("專案")
                     }
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -100,7 +170,7 @@ public struct EditorWorkspaceView: View {
                 if !isNarrow {
                     Text(store.project.name)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(Color.white.opacity(0.92))
                         .lineLimit(1)
                 }
             }
@@ -128,6 +198,17 @@ public struct EditorWorkspaceView: View {
                 .disabled(!store.canRedo)
                 .buttonStyle(.plain)
                 .background(.ultraThinMaterial, in: Circle())
+
+                Menu {
+                    addMediaAndLayerMenuItems
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 30, height: 30)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("匯入素材或新增圖層")
 
                 if isNarrow {
                     Menu {
@@ -167,7 +248,7 @@ public struct EditorWorkspaceView: View {
                     } label: {
                         Text(previewScaleLabel(store.previewScale))
                             .font(.caption.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
@@ -192,7 +273,7 @@ public struct EditorWorkspaceView: View {
                     } label: {
                         Label("對比", systemImage: "rectangle.split.2x1")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(store.upscalerConfig.splitCompareEnabled ? .cyan : .white)
+                            .foregroundStyle(store.upscalerConfig.splitCompareEnabled ? Color.cyan : Color.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
@@ -227,7 +308,7 @@ public struct EditorWorkspaceView: View {
                 } label: {
                     Text("匯出")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Color.black)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(Color.cyan, in: Capsule())
@@ -239,6 +320,71 @@ public struct EditorWorkspaceView: View {
         .padding(.trailing, 12)
         .padding(.vertical, 8)
         .background(Color.black.opacity(0.28))
+    }
+
+    @ViewBuilder
+    private var addMediaAndLayerMenuItems: some View {
+        Section("匯入素材") {
+            Button {
+                mediaImportKind = .video
+                showingMediaImporter = true
+            } label: {
+                Label("匯入影片", systemImage: "film")
+            }
+            Button {
+                mediaImportKind = .image
+                showingMediaImporter = true
+            } label: {
+                Label("匯入圖片", systemImage: "photo")
+            }
+            Button {
+                mediaImportKind = .audio
+                showingMediaImporter = true
+            } label: {
+                Label("匯入音訊（自動分析波形與節拍）", systemImage: "waveform")
+            }
+            Button {
+                mediaImportKind = .lut
+                showingMediaImporter = true
+            } label: {
+                Label("匯入 .cube LUT", systemImage: "camera.filters")
+            }
+        }
+
+        Section("新增圖層") {
+            Button {
+                addSolidLayer()
+            } label: {
+                Label("純色圖層 (Solid)", systemImage: "square.fill")
+            }
+            Menu("形狀圖層 (Shape)") {
+                Button { addShapeLayer(kind: .rectangle, title: "矩形圖層") } label: {
+                    Label("矩形", systemImage: "rectangle.fill")
+                }
+                Button { addShapeLayer(kind: .ellipse, title: "圓形圖層") } label: {
+                    Label("圓形", systemImage: "circle.fill")
+                }
+                Button { addShapeLayer(kind: .star, title: "星形圖層") } label: {
+                    Label("星形", systemImage: "star.fill")
+                }
+            }
+            Button {
+                newTextContent = "MotionFX 標題"
+                showingNewTextSheet = true
+            } label: {
+                Label("文字圖層 (Text)", systemImage: "textformat")
+            }
+            Button {
+                addAdjustmentLayer()
+            } label: {
+                Label("調整圖層 (Adjustment)", systemImage: "wand.and.stars")
+            }
+            Button {
+                addNullLayer()
+            } label: {
+                Label("空物件控制層 (Null)", systemImage: "scope")
+            }
+        }
     }
 
     @ViewBuilder
@@ -266,6 +412,82 @@ public struct EditorWorkspaceView: View {
         }
     }
 
+    // MARK: - Layer Creation Helpers
+
+    private func addSolidLayer() {
+        let comp = store.activeComposition
+        let layer = Layer(
+            name: "純色圖層",
+            type: .solid,
+            inPoint: .zero,
+            outPoint: min(comp.duration, .fromSeconds(5.0)),
+            payload: .solid(
+                color: RGBA(r: 0.16, g: 0.28, b: 0.48, a: 1.0),
+                width: comp.width,
+                height: comp.height
+            )
+        )
+        store.addLayer(layer)
+    }
+
+    private func addShapeLayer(kind: ShapeKind, title: String) {
+        let comp = store.activeComposition
+        let layer = Layer(
+            name: title,
+            type: .shape,
+            inPoint: .zero,
+            outPoint: min(comp.duration, .fromSeconds(5.0)),
+            payload: .shape(
+                kind: kind,
+                fillColor: RGBA(r: 0.12, g: 0.72, b: 0.94, a: 1.0),
+                strokeColor: RGBA(r: 1.0, g: 1.0, b: 1.0, a: 0.9),
+                strokeWidth: 4.0
+            )
+        )
+        store.addLayer(layer)
+    }
+
+    private func addTextLayer(content: String) {
+        let comp = store.activeComposition
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = trimmed.isEmpty ? "MotionFX 標題" : trimmed
+        let layer = Layer(
+            name: "文字：\(title)",
+            type: .text,
+            inPoint: .zero,
+            outPoint: min(comp.duration, .fromSeconds(5.0)),
+            payload: .text(
+                content: title,
+                fontName: "PingFangTC-Semibold",
+                fontSize: max(36.0, Double(min(comp.width, comp.height)) * 0.08),
+                color: .white
+            )
+        )
+        store.addLayer(layer)
+    }
+
+    private func addAdjustmentLayer() {
+        let layer = Layer(
+            name: "調整圖層",
+            type: .adjustment,
+            inPoint: .zero,
+            outPoint: store.activeComposition.duration,
+            payload: .adjustment
+        )
+        store.addLayer(layer)
+    }
+
+    private func addNullLayer() {
+        let layer = Layer(
+            name: "Null 控制層",
+            type: .null,
+            inPoint: .zero,
+            outPoint: store.activeComposition.duration,
+            payload: .null
+        )
+        store.addLayer(layer)
+    }
+
     // MARK: - Transport Controls
 
     private var transportBar: some View {
@@ -283,7 +505,7 @@ public struct EditorWorkspaceView: View {
             } label: {
                 Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
                     .font(.title3)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.white)
                     .frame(width: 38, height: 38)
                     .background(Color.cyan.opacity(0.25), in: Circle())
                     .overlay(Circle().stroke(Color.cyan.opacity(0.65), lineWidth: 1))
@@ -302,7 +524,7 @@ public struct EditorWorkspaceView: View {
 
             Text("\(store.currentTimecodeFormatted) / \(store.durationTimecodeFormatted)")
                 .font(.caption.monospacedDigit().weight(.medium))
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(Color.white.opacity(0.88))
 
             Spacer()
 
@@ -311,7 +533,7 @@ public struct EditorWorkspaceView: View {
             } label: {
                 Image(systemName: "flag.fill")
                     .font(.subheadline)
-                    .foregroundStyle(.red.opacity(0.9))
+                    .foregroundStyle(Color.red.opacity(0.9))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("在播放頭新增節拍標記")
@@ -325,7 +547,7 @@ public struct EditorWorkspaceView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("分割選取圖層")
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Color.white)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Color.white.opacity(0.04))
@@ -346,7 +568,6 @@ public struct EditorWorkspaceView: View {
                 .frame(height: 210)
                 .background(Color(red: 0.06, green: 0.065, blue: 0.085))
 
-            // 拇指友善底部工具列
             HStack(spacing: 0) {
                 bottomToolButton(title: "屬性", icon: "slider.horizontal.3") {
                     store.inspectorTab = .properties
@@ -395,19 +616,19 @@ public struct EditorWorkspaceView: View {
                     Button { store.togglePlay() } label: {
                         Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.white)
                     }
                     .buttonStyle(.plain)
 
                     Text(store.currentTimecodeFormatted)
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.white)
 
                     Button {
                         store.upscalerConfig.splitCompareEnabled.toggle()
                     } label: {
                         Image(systemName: "rectangle.split.2x1")
-                            .foregroundStyle(store.upscalerConfig.splitCompareEnabled ? .cyan : .white)
+                            .foregroundStyle(store.upscalerConfig.splitCompareEnabled ? Color.cyan : Color.white)
                     }
                     .buttonStyle(.plain)
 
@@ -417,7 +638,7 @@ public struct EditorWorkspaceView: View {
                         }
                     } label: {
                         Image(systemName: showLandscapeTimeline ? "chevron.down" : "timeline.selection")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.white)
                     }
                     .buttonStyle(.plain)
                 }
@@ -437,7 +658,6 @@ public struct EditorWorkspaceView: View {
             Divider().overlay(Color.white.opacity(0.08))
 
             HStack(spacing: 0) {
-                // 左中預覽畫布區
                 VStack(spacing: 0) {
                     MetalCanvasView(store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -446,7 +666,6 @@ public struct EditorWorkspaceView: View {
 
                 Divider().overlay(Color.white.opacity(0.08))
 
-                // 右側常駐 Inspector
                 InspectorPanelView(store: store)
                     .frame(width: 320)
                     .background(Color(red: 0.065, green: 0.07, blue: 0.09))
@@ -454,7 +673,6 @@ public struct EditorWorkspaceView: View {
 
             Divider().overlay(Color.white.opacity(0.08))
 
-            // 下方寬幅多軌時間軸
             TimelineView(store: store)
                 .frame(height: 240)
                 .background(Color(red: 0.055, green: 0.06, blue: 0.078))
@@ -501,7 +719,7 @@ public struct EditorWorkspaceView: View {
                 Text(title)
                     .font(.caption2)
             }
-            .foregroundStyle(.white.opacity(0.9))
+            .foregroundStyle(Color.white.opacity(0.9))
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
@@ -543,6 +761,30 @@ public struct EditorWorkspaceView: View {
     }
 
     // MARK: - Sheets
+
+    private var newTextLayerSheet: some View {
+        NavigationStack {
+            Form {
+                Section("文字內容") {
+                    TextField("輸入標題或字幕", text: $newTextContent)
+                }
+            }
+            .navigationTitle("新增文字圖層")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showingNewTextSheet = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("加入") {
+                        addTextLayer(content: newTextContent)
+                        showingNewTextSheet = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .presentationDetents([.height(220)])
+    }
 
     @ViewBuilder
     private func activeSheetView(for sheet: ActiveEditorSheet) -> some View {
@@ -605,15 +847,43 @@ public struct EditorWorkspaceView: View {
                     LabeledContent("超分引擎", value: store.upscalerConfig.engine.rawValue)
                 }
 
-                if store.isExporting || store.exportProgress > 0 {
+                if store.isExporting {
                     Section("匯出進度") {
                         ProgressView(value: store.exportProgress)
-                            .tint(.cyan)
-                        Text(store.isExporting
-                             ? "正在以 Metal 渲染 \(Int((store.exportProgress * 100).rounded()))%"
-                             : "匯出完成！")
-                        .font(.caption)
-                        .foregroundStyle(store.isExporting ? Color.secondary : Color.green)
+                            .tint(Color.cyan)
+                        HStack {
+                            Text("正在以 Metal / AVAssetWriter 渲染 \(Int((store.exportProgress * 100).rounded()))%")
+                                .font(.caption)
+                                .foregroundStyle(Color.secondary)
+                            Spacer()
+                            if let eta = store.exportETA, eta > 0 {
+                                Text(String(format: "預估剩餘 %.0fs", eta))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Color.secondary)
+                            }
+                        }
+                        if store.isExportThermalThrottled {
+                            Label("系統散熱節流保護中，輸出速度暫時放緩", systemImage: "thermometer.high")
+                                .font(.caption2)
+                                .foregroundStyle(Color.orange)
+                        }
+                    }
+                } else if let error = store.lastExportError {
+                    Section("匯出失敗") {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(Color.red)
+                    }
+                } else if let exportedURL = store.lastExportedVideoURL {
+                    Section("匯出完成") {
+                        Label("已產生真實影片檔案：\(exportedURL.lastPathComponent)", systemImage: "checkmark.seal.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.green)
+                        ShareLink(item: exportedURL) {
+                            Label("分享或儲存影片", systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
                 }
 
@@ -626,8 +896,11 @@ public struct EditorWorkspaceView: View {
                         Button {
                             store.startExport()
                         } label: {
-                            Label("開始匯出影片", systemImage: "film.stack")
-                                .frame(maxWidth: .infinity)
+                            Label(
+                                store.lastExportedVideoURL == nil ? "開始匯出影片" : "重新匯出影片",
+                                systemImage: "film.stack"
+                            )
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                     }
@@ -640,7 +913,7 @@ public struct EditorWorkspaceView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private var sharePresetZipSheetView: some View {
@@ -648,7 +921,7 @@ public struct EditorWorkspaceView: View {
             VStack(spacing: 16) {
                 Image(systemName: "shippingbox.circle.fill")
                     .font(.system(size: 54))
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(Color.cyan)
 
                 Text("匯出為 .mfxpreset.zip")
                     .font(.title3.weight(.bold))
@@ -656,14 +929,14 @@ public struct EditorWorkspaceView: View {
                 if let layer = store.selectedLayer {
                     Text("將打包「\(layer.name)」的 \(layer.effects.count) 個特效與關鍵幀曲線，附帶 manifest.json 與 SHA-256 校驗碼。")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .multilineTextAlignment(.center)
                 }
 
                 if let data = exportedPresetData {
                     Label("已成功產生預設包（\(data.count) bytes）", systemImage: "checkmark.seal.fill")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Color.green)
 
                     if let tempURL = exportedPresetURL {
                         ShareLink(item: tempURL) {
@@ -675,14 +948,15 @@ public struct EditorWorkspaceView: View {
                 } else if let error = exportPresetError {
                     Text(error)
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.red)
                 }
 
                 Button("立即打包預設 ZIP") {
                     do {
                         let data = try store.exportSelectedLayerPresetZip()
+                        let tempURL = try writeTempPresetFile(data: data)
                         exportedPresetData = data
-                        exportedPresetURL = writeTempPresetFile(data: data)
+                        exportedPresetURL = tempURL
                         exportPresetError = nil
                     } catch {
                         exportedPresetData = nil
@@ -691,6 +965,7 @@ public struct EditorWorkspaceView: View {
                     }
                 }
                 .buttonStyle(.bordered)
+                .disabled(store.selectedLayer == nil)
             }
             .padding(24)
             .navigationTitle("分享預設 ZIP")
@@ -708,17 +983,13 @@ public struct EditorWorkspaceView: View {
         .presentationDetents([.medium])
     }
 
-    private func writeTempPresetFile(data: Data) -> URL? {
+    private func writeTempPresetFile(data: Data) throws -> URL {
         let name = (store.selectedLayer?.name ?? "MotionFXPreset")
             .replacingOccurrences(of: "/", with: "-")
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(name).mfxpreset.zip")
-        do {
-            try data.write(to: url, options: .atomic)
-            return url
-        } catch {
-            return nil
-        }
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     private func previewScaleLabel(_ scale: Double) -> String {

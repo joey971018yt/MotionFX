@@ -8,15 +8,30 @@ import SwiftUI
 #if canImport(UIKit) && canImport(MetalKit) && canImport(Metal)
 import UIKit
 import MetalKit
-import Metal
+@preconcurrency import Metal
 
 private struct MetalViewportRepresentable: UIViewRepresentable {
     let snapshot: CompositionSnapshot
+    let allCompositions: [Composition]
+    let assetURLs: [UUID: URL]
+    let renderActor: RenderActor?
+    let mediaDecoder: MediaDecodeActor?
+    let textureGenerator: LayerTextureGenerator?
+    let bakeCache: BakeCacheManager
     let isResetRequired: Bool
     let onAvailabilityChange: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(snapshot: snapshot, onAvailabilityChange: onAvailabilityChange)
+        Coordinator(
+            snapshot: snapshot,
+            allCompositions: allCompositions,
+            assetURLs: assetURLs,
+            renderActor: renderActor,
+            mediaDecoder: mediaDecoder,
+            textureGenerator: textureGenerator,
+            bakeCache: bakeCache,
+            onAvailabilityChange: onAvailabilityChange
+        )
     }
 
     func makeUIView(context: Context) -> MTKView {
@@ -36,7 +51,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         view.isPaused = false
         view.delegate = context.coordinator
 
-        let hasActor = context.coordinator.setupRenderActor(device: device)
+        let hasActor = context.coordinator.ensureRenderActor(device: device)
         DispatchQueue.main.async {
             onAvailabilityChange(hasActor)
         }
@@ -45,9 +60,23 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
 
     func updateUIView(_ uiView: MTKView, context: Context) {
         context.coordinator.snapshot = snapshot
+        context.coordinator.allCompositions = allCompositions
+        context.coordinator.assetURLs = assetURLs
+        context.coordinator.mediaDecoder = mediaDecoder
+        context.coordinator.textureGenerator = textureGenerator
+        context.coordinator.bakeCache = bakeCache
+        if let renderActor {
+            context.coordinator.setRenderActorIfNeeded(renderActor)
+        }
         if isResetRequired {
             context.coordinator.pendingReset = true
         }
+        uiView.clearColor = MTLClearColor(
+            red: snapshot.composition.backgroundColor.r,
+            green: snapshot.composition.backgroundColor.g,
+            blue: snapshot.composition.backgroundColor.b,
+            alpha: 1.0
+        )
         uiView.preferredFramesPerSecond = Int(max(24, min(120, snapshot.composition.fps)))
     }
 
@@ -58,61 +87,247 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, MTKViewDelegate {
         var snapshot: CompositionSnapshot
+        var allCompositions: [Composition]
+        var assetURLs: [UUID: URL]
         var pendingReset: Bool = false
+        var mediaDecoder: MediaDecodeActor?
+        var textureGenerator: LayerTextureGenerator?
+        var bakeCache: BakeCacheManager
+
         private var renderActor: RenderActor?
         private var isRenderingFrame: Bool = false
+        private var lastRenderedSnapshot: CompositionSnapshot?
+        private var lastRenderedCompositions: [Composition] = []
+        private var lastRenderedAssetURLs: [UUID: URL] = [:]
         private let onAvailabilityChange: (Bool) -> Void
 
-        init(snapshot: CompositionSnapshot, onAvailabilityChange: @escaping (Bool) -> Void) {
+        init(
+            snapshot: CompositionSnapshot,
+            allCompositions: [Composition],
+            assetURLs: [UUID: URL],
+            renderActor: RenderActor?,
+            mediaDecoder: MediaDecodeActor?,
+            textureGenerator: LayerTextureGenerator?,
+            bakeCache: BakeCacheManager,
+            onAvailabilityChange: @escaping (Bool) -> Void
+        ) {
             self.snapshot = snapshot
+            self.allCompositions = allCompositions
+            self.assetURLs = assetURLs
+            self.renderActor = renderActor
+            self.mediaDecoder = mediaDecoder
+            self.textureGenerator = textureGenerator
+            self.bakeCache = bakeCache
             self.onAvailabilityChange = onAvailabilityChange
             super.init()
         }
 
-        func setupRenderActor(device: (any MTLDevice)?) -> Bool {
+        func setRenderActorIfNeeded(_ actor: RenderActor) {
+            if renderActor == nil {
+                renderActor = actor
+                DispatchQueue.main.async { [weak self] in
+                    self?.onAvailabilityChange(true)
+                }
+            }
+        }
+
+        func ensureRenderActor(device: (any MTLDevice)?) -> Bool {
+            if renderActor != nil {
+                return true
+            }
             guard let device, let actor = RenderActor(device: device) else {
                 renderActor = nil
                 return false
             }
             renderActor = actor
+            if textureGenerator == nil {
+                textureGenerator = LayerTextureGenerator(device: device)
+            }
+            #if canImport(AVFoundation) && canImport(CoreVideo)
+            if mediaDecoder == nil {
+                mediaDecoder = MediaDecodeActor(device: device)
+            }
+            #endif
             return true
         }
 
-        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            lastRenderedSnapshot = nil
+        }
 
         func draw(in view: MTKView) {
             guard !isRenderingFrame,
-                  let actor = renderActor,
-                  let drawable = view.currentDrawable else {
+                  let actor = renderActor else {
                 return
             }
 
             let frameSnapshot = snapshot
+            let frameCompositions = allCompositions
+            let frameAssetURLs = assetURLs
             let needsReset = pendingReset
+
+            if !needsReset,
+               lastRenderedSnapshot == frameSnapshot,
+               lastRenderedCompositions == frameCompositions,
+               lastRenderedAssetURLs == frameAssetURLs {
+                return
+            }
+
+            guard let drawable = view.currentDrawable else {
+                return
+            }
+
             pendingReset = false
             let colorSpace = frameSnapshot.isExporting ? ColorSpacePreset.displayP3 : .rec709
             let boxedDrawable = SendableBox(value: drawable)
             let boxedTexture = SendableTextureBox(drawable.texture)
+            let decoder = mediaDecoder
+            let texGen = textureGenerator
+            let cache = bakeCache
 
             isRenderingFrame = true
             Task { [weak self] in
                 defer {
-                    Task { @MainActor [weak self] in
-                        self?.isRenderingFrame = false
-                    }
+                    self?.isRenderingFrame = false
                 }
+
+                var sourceTextures: [UUID: SendableTextureBox] = [:]
+                var lutTextures: [String: SendableTextureBox] = [:]
+                var lutDomains: [String: LUTDomain] = [:]
+                var visitedComps: Set<UUID> = []
+
+                await Self.collectResources(
+                    for: frameSnapshot.composition,
+                    at: frameSnapshot.evaluationTime,
+                    allCompositions: frameCompositions,
+                    assetURLs: frameAssetURLs,
+                    decoder: decoder,
+                    textureGenerator: texGen,
+                    bakeCache: cache,
+                    depth: 0,
+                    visited: &visitedComps,
+                    sourceTextures: &sourceTextures,
+                    lutTextures: &lutTextures,
+                    lutDomains: &lutDomains
+                )
+
                 do {
                     try await actor.render(
                         snapshot: frameSnapshot,
-                        sourceTextures: [:],
+                        sourceTextures: sourceTextures,
                         motionVectors: nil,
                         isResetRequired: needsReset,
                         destination: boxedTexture,
-                        colorSpace: colorSpace
+                        colorSpace: colorSpace,
+                        allCompositions: frameCompositions,
+                        lutTextures: lutTextures,
+                        lutDomains: lutDomains
                     )
                     boxedDrawable.value.present()
+                    self?.lastRenderedSnapshot = frameSnapshot
+                    self?.lastRenderedCompositions = frameCompositions
+                    self?.lastRenderedAssetURLs = frameAssetURLs
                 } catch {
-                    // 模擬器或缺少著色器函式庫時靜默略過單幀錯誤
+                    self?.lastRenderedSnapshot = nil
+                }
+            }
+        }
+
+        nonisolated private static func collectResources(
+            for composition: Composition,
+            at compTime: RationalTime,
+            allCompositions: [Composition],
+            assetURLs: [UUID: URL],
+            decoder: MediaDecodeActor?,
+            textureGenerator: LayerTextureGenerator?,
+            bakeCache: BakeCacheManager,
+            depth: Int,
+            visited: inout Set<UUID>,
+            sourceTextures: inout [UUID: SendableTextureBox],
+            lutTextures: inout [String: SendableTextureBox],
+            lutDomains: inout [String: LUTDomain]
+        ) async {
+            guard depth <= 4, !visited.contains(composition.id) else { return }
+            visited.insert(composition.id)
+            defer { visited.remove(composition.id) }
+
+            let hasSolo = composition.layers.contains { $0.isSolo && $0.isEnabled }
+
+            for layer in composition.layers {
+                guard layer.isActive(at: compTime) else { continue }
+                if hasSolo && !layer.isSolo { continue }
+
+                // 收集啟用中的 .cube LUT 特效紋理與 DOMAIN_MIN/DOMAIN_MAX
+                if let textureGenerator {
+                    for fx in layer.effects where fx.isEnabled && fx.effectID == "color.lut" {
+                        if case let .resourceRef(rawID) = fx.parameters["lutAssetID"]?.staticValue,
+                           !rawID.isEmpty,
+                           lutTextures[rawID] == nil,
+                           let lutUUID = UUID(uuidString: rawID),
+                           let lutURL = assetURLs[lutUUID],
+                           FileManager.default.fileExists(atPath: lutURL.path) {
+                            if let entry = try? await textureGenerator.lut3DEntry(assetID: lutUUID, url: lutURL) {
+                                lutTextures[rawID] = entry.texture
+                                lutDomains[rawID] = entry.domain
+                            }
+                        }
+                    }
+                }
+
+                switch layer.payload {
+                case let .video(assetID, sourceDuration):
+                    guard let decoder,
+                          let url = assetURLs[assetID],
+                          FileManager.default.fileExists(atPath: url.path) else {
+                        continue
+                    }
+                    if let videoBox = try? await decoder.decodeTexture(
+                        for: layer,
+                        assetID: assetID,
+                        url: url,
+                        at: compTime,
+                        sourceDuration: sourceDuration,
+                        bakeCache: bakeCache
+                    ) {
+                        sourceTextures[layer.id] = videoBox
+                    }
+
+                case .solid, .shape, .text, .image:
+                    guard let textureGenerator else { continue }
+                    if let generated = try? await textureGenerator.texture(
+                        for: layer,
+                        compositionWidth: composition.width,
+                        compositionHeight: composition.height,
+                        assetURLs: assetURLs,
+                        at: compTime
+                    ) {
+                        sourceTextures[layer.id] = generated
+                    }
+
+                case let .precomp(compositionID):
+                    guard let subComp = allCompositions.first(where: { $0.id == compositionID }) else {
+                        continue
+                    }
+                    let localSeconds = max(0.0, (compTime - layer.startTime).seconds)
+                    let stretchFactor = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
+                    let subTime = RationalTime.fromSeconds(localSeconds / stretchFactor)
+                    await collectResources(
+                        for: subComp,
+                        at: subTime,
+                        allCompositions: allCompositions,
+                        assetURLs: assetURLs,
+                        decoder: decoder,
+                        textureGenerator: textureGenerator,
+                        bakeCache: bakeCache,
+                        depth: depth + 1,
+                        visited: &visited,
+                        sourceTextures: &sourceTextures,
+                        lutTextures: &lutTextures,
+                        lutDomains: &lutDomains
+                    )
+
+                case .audio, .null, .adjustment:
+                    continue
                 }
             }
         }
@@ -120,7 +335,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
 }
 #endif
 
-/// Metal 預覽畫布：支援 MTKView（觸發 RenderActor 繪製）、雙指縮放／平移手勢與即時 Before/After 超分分割對比。
+/// Metal 預覽畫布：每幀透過 MediaDecodeActor 與 LayerTextureGenerator 產生真實圖層紋理送入 RenderActor，支援雙指縮放／平移與 Before/After 分割對比。
 public struct MetalCanvasView: View {
     @Bindable private var store: EditorStore
 
@@ -188,7 +403,7 @@ public struct MetalCanvasView: View {
                             } label: {
                                 Text("\(Int((zoomScale * 100).rounded()))% · 重設")
                                     .font(.caption2.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.white)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .background(.ultraThinMaterial, in: Capsule())
@@ -211,11 +426,19 @@ public struct MetalCanvasView: View {
     @ViewBuilder
     private func canvasFrame(size: CGSize) -> some View {
         let snapshot = store.makeSnapshot(isExporting: false)
+        let compositions = store.project.compositions
+        let assetURLs = store.resolvedAssetURLs()
 
         ZStack {
             #if canImport(UIKit) && canImport(MetalKit) && canImport(Metal)
             MetalViewportRepresentable(
                 snapshot: snapshot,
+                allCompositions: compositions,
+                assetURLs: assetURLs,
+                renderActor: store.renderActor,
+                mediaDecoder: store.mediaDecoder,
+                textureGenerator: store.layerTextureGenerator,
+                bakeCache: store.bakeCacheManager,
                 isResetRequired: isSeekResetNeeded,
                 onAvailabilityChange: { available in
                     isMetalPipelineActive = available
@@ -256,7 +479,6 @@ public struct MetalCanvasView: View {
                 endPoint: .bottomTrailing
             )
 
-            // 動態示意格線與光暈
             Circle()
                 .fill(
                     RadialGradient(
@@ -272,23 +494,21 @@ public struct MetalCanvasView: View {
                     y: CGFloat(cos(progress * .pi * 2) * Double(size.height * 0.08))
                 )
 
-            // 構圖安全框
             Rectangle()
                 .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
                 .foregroundStyle(Color.white.opacity(0.14))
                 .padding(min(size.width, size.height) * 0.08)
 
-            // 中央預覽狀態資訊
             VStack(spacing: 6) {
                 Image(systemName: "sparkles.tv")
                     .font(.system(size: min(32, max(18, size.width * 0.12))))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(Color.white.opacity(0.75))
                 Text(comp.name)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(Color.white.opacity(0.9))
                 Text("\(comp.width)×\(comp.height) · \(Int(comp.fps))fps · \(Int(store.previewScale * 100))%")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.white.opacity(0.55))
                 Text(store.currentTimecodeFormatted)
                     .font(.footnote.monospacedDigit().weight(.medium))
                     .foregroundStyle(Color.cyan.opacity(0.95))
@@ -312,7 +532,6 @@ public struct MetalCanvasView: View {
                 .stroke(Color.cyan.opacity(0.5), lineWidth: 1.2)
                 .frame(width: boxW, height: boxH)
 
-            // 錨點十字
             Image(systemName: "plus.circle")
                 .font(.caption2)
                 .foregroundStyle(Color.cyan.opacity(0.85))
@@ -325,7 +544,6 @@ public struct MetalCanvasView: View {
         let splitX = size.width * pos
 
         return ZStack(alignment: .topLeading) {
-            // 右側超分強化視覺提示層（供非真實著色器環境區分左右邊界）
             if !isMetalPipelineActive {
                 Rectangle()
                     .fill(Color.white.opacity(0.05))
@@ -334,11 +552,10 @@ public struct MetalCanvasView: View {
                     .allowsHitTesting(false)
             }
 
-            // 頂部標籤
             HStack {
                 Text("原片 Bilinear")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Color.black.opacity(0.55), in: Capsule())
@@ -353,7 +570,6 @@ public struct MetalCanvasView: View {
             .padding(8)
             .allowsHitTesting(false)
 
-            // 發光垂直分隔線
             Rectangle()
                 .fill(Color.white.opacity(0.92))
                 .frame(width: 2, height: size.height)
@@ -361,7 +577,6 @@ public struct MetalCanvasView: View {
                 .offset(x: max(0, min(size.width - 2, splitX - 1)))
                 .allowsHitTesting(false)
 
-            // 可拖曳分割滑桿圓形控制鈕
             ZStack {
                 Circle()
                     .fill(.ultraThinMaterial)
@@ -371,7 +586,7 @@ public struct MetalCanvasView: View {
                     .frame(width: 34, height: 34)
                 Image(systemName: "arrow.left.and.right")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.white)
             }
             .position(x: splitX, y: size.height * 0.5)
             .gesture(
