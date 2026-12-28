@@ -55,7 +55,7 @@ static inline void fsrEasuSet(
     float dc = lD - lC;
     float cb = lC - lB;
     float lenX = max(abs(dc), abs(cb));
-    lenX = lenX > 1e-6f ? rcp(lenX) : 0.0f;
+    lenX = lenX > 1e-6f ? (1.0f / lenX) : 0.0f;
     float dirX = lD - lB;
     dir.x += dirX * w;
     lenX = clamp(abs(dirX) * lenX, 0.0f, 1.0f);
@@ -65,7 +65,7 @@ static inline void fsrEasuSet(
     float ec = lE - lC;
     float ca = lC - lA;
     float lenY = max(abs(ec), abs(ca));
-    lenY = lenY > 1e-6f ? rcp(lenY) : 0.0f;
+    lenY = lenY > 1e-6f ? (1.0f / lenY) : 0.0f;
     float dirY = lE - lA;
     dir.y += dirY * w;
     lenY = clamp(abs(dirY) * lenY, 0.0f, 1.0f);
@@ -144,7 +144,7 @@ kernel void fsr1_easu_kernel(
         1.0f - 0.5f * len
     );
     float lob = 0.5f + ((0.25f - 0.04f) - 0.5f) * len;
-    float clp = rcp(lob);
+    float clp = 1.0f / max(lob, 1e-5f);
 
     float3 accColor = float3(0.0f);
     float accWeight = 0.0f;
