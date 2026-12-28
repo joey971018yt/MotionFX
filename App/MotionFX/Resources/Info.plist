@@ -28,6 +28,8 @@
     <false/>
     <key>UIApplicationSupportsMultipleScenes</key>
     <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <false/>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>

@@ -170,7 +170,7 @@ public final class EditorDocument {
             firstHalf.outPoint = splitTime
 
             let newID = UUID()
-            var secondHalf = Layer(
+            let secondHalf = Layer(
                 id: newID,
                 name: "\(original.name) (2)",
                 type: original.type,

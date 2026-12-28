@@ -1,4 +1,5 @@
 import Foundation
+import CurveMath
 import EditorCore
 import EffectRegistry
 import PresetArchive

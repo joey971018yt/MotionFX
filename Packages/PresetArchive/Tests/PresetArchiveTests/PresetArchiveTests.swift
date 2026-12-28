@@ -120,15 +120,19 @@ final class PresetArchiveTests: XCTestCase {
             try ZipArchiveCodec.decode(data: bigZip, limits: tinyLimits)
         )
 
-        // 竄改 checksums.sha256
-        let goodFiles: [String: Data] = [
-            "manifest.json": Data("{}".utf8),
-            "preset.json": Data("{}".utf8),
-            "checksums.sha256": Data("0000000000000000000000000000000000000000000000000000000000000000  manifest.json\n".utf8)
-        ]
-        let tamperedZip = try ZipArchiveCodec.encode(
-            entries: goodFiles.map { ZipEntry(path: $0.key, data: $0.value) }
-        )
+        // 竄改 checksums.sha256（為 preset.json 填入真實 SHA-256，確保無論遍歷順序皆精準命中 manifest.json 雜湊錯誤）
+        let manifestData = Data("{}".utf8)
+        let presetData = Data("{}".utf8)
+        let presetHash = ArchiveHasher.sha256Hex(presetData)
+        let checksumsLines = [
+            "0000000000000000000000000000000000000000000000000000000000000000  manifest.json",
+            "\(presetHash)  preset.json"
+        ].joined(separator: "\n") + "\n"
+        let tamperedZip = try ZipArchiveCodec.encode(entries: [
+            ZipEntry(path: "manifest.json", data: manifestData),
+            ZipEntry(path: "preset.json", data: presetData),
+            ZipEntry(path: "checksums.sha256", data: Data(checksumsLines.utf8))
+        ])
         XCTAssertThrowsError(
             try SafeZipExtractor.extractAndValidatePreset(zipData: tamperedZip)
         ) { error in
