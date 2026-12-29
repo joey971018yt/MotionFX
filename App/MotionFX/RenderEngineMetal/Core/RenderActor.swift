@@ -242,15 +242,7 @@ public actor RenderActor {
                       let childComp = compositionsByID[childCompID] else {
                     continue
                 }
-                let safeStretch = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
-                let effectiveEval = layer.isReversed
-                    ? RationalTime.fromSeconds(
-                        (layer.inPoint.seconds + layer.outPoint.seconds - evaluationTime.seconds)
-                            .clamped(to: layer.inPoint.seconds...max(layer.inPoint.seconds, layer.outPoint.seconds))
-                    )
-                    : evaluationTime
-                let effectiveLocal = effectiveEval - layer.startTime
-                let childTime = RationalTime.fromSeconds(max(0.0, effectiveLocal.seconds) / abs(safeStretch))
+                let childTime = ClipTimeMap(layer, duration: childComp.duration.seconds).childTime(at: evaluationTime)
                 var nextVisited = visited
                 nextVisited.insert(childCompID)
                 rawSource = try renderComposition(

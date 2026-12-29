@@ -71,7 +71,7 @@ enum TimeRemapResolver {
             mode: layer.frameInterpolation.mode,
             variant: variant,
             sceneCutThreshold: layer.frameInterpolation.sceneCutThreshold,
-            isReversed: layer.isReversed
+            isReversed: layer.isReversed, stretch: layer.stretch, startTime: layer.startTime
         )
     }
 
@@ -81,118 +81,11 @@ enum TimeRemapResolver {
         sourceFPS: Double,
         sourceDuration: Double
     ) -> FrameSampleRequest {
-        let safeFPS = sourceFPS.isFinite && sourceFPS > 1e-3 ? sourceFPS : 30.0
-        let safeDuration = max(0.0, sourceDuration.isFinite ? sourceDuration : 0.0)
-        let maxSourceTime = safeDuration > (1.0 / safeFPS)
-            ? max(0.0, safeDuration - 1.0 / safeFPS)
-            : max(0.0, safeDuration)
-        let totalFrames = max(1, Int(ceil(max(safeDuration, 1.0 / safeFPS) * safeFPS)))
-        let maxIndex = totalFrames - 1
-
-        let effectiveCompTime: RationalTime
-        if layer.isReversed {
-            let startSec = layer.inPoint.seconds
-            let endSec = max(startSec, layer.outPoint.seconds)
-            let reflected = (startSec + endSec - compositionTime.seconds).clamped(to: startSec...endSec)
-            effectiveCompTime = RationalTime.fromSeconds(reflected, timescale: RationalTime.defaultTimescale)
-        } else {
-            effectiveCompTime = compositionTime
-        }
-
-        let finalize: (FrameSampleRequest) -> FrameSampleRequest = { req in
-            guard layer.isReversed else { return req }
-            return FrameSampleRequest(
-                sourceTime: req.sourceTime,
-                sourceFrameIndex0: req.sourceFrameIndex0,
-                sourceFrameIndex1: req.sourceFrameIndex1,
-                fractionT: req.fractionT,
-                instantSpeed: -req.instantSpeed
-            )
-        }
-
-        if let remap = layer.timeRemap {
-            switch remap.mode {
-            case .speedRamp where !remap.speedPoints.isEmpty:
-                let controlPoints = remap.speedPoints.map { pt in
-                    SpeedControlPoint(
-                        outputTime: pt.outputTime.seconds,
-                        speed: pt.speed,
-                        outInfluence: pt.outInfluence,
-                        inInfluence: pt.inInfluence
-                    )
-                }
-                let integrator = VelocityIntegrator(
-                    controlPoints: controlPoints,
-                    initialSourceTime: 0.0,
-                    samplesPerSegment: 128
-                )
-                let req = integrator.sampleRequest(
-                    atOutputTime: effectiveCompTime.seconds,
-                    sourceFPS: safeFPS,
-                    sourceDuration: maxSourceTime
-                )
-                return finalize(req)
-
-            case .keyframeMap:
-                let rawMapped = remap.sourceTimeKeyframes.evaluate(at: effectiveCompTime)
-                let clampedSource = rawMapped.clamped(to: 0.0...maxSourceTime)
-                let dt = 1.0 / max(safeFPS, 1.0)
-                let prev = remap.sourceTimeKeyframes.evaluate(at: RationalTime.fromSeconds(effectiveCompTime.seconds - dt))
-                let next = remap.sourceTimeKeyframes.evaluate(at: RationalTime.fromSeconds(effectiveCompTime.seconds + dt))
-                let instantSpeed = (next - prev) / (2.0 * dt)
-                return finalize(
-                    buildRequest(
-                        sourceTime: clampedSource,
-                        sourceFPS: safeFPS,
-                        maxIndex: maxIndex,
-                        instantSpeed: instantSpeed
-                    )
-                )
-
-            case .disabled, .speedRamp:
-                break
-            }
-        }
-
-        let localSeconds = max(0.0, (effectiveCompTime - layer.startTime).seconds)
-        let stretchFactor = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
-        let rawSource: Double
-        if stretchFactor < 0 {
-            rawSource = maxSourceTime + localSeconds / stretchFactor
-        } else {
-            rawSource = localSeconds / stretchFactor
-        }
-        let clampedSource = maxSourceTime > 0
-            ? rawSource.clamped(to: 0.0...maxSourceTime)
-            : max(0.0, rawSource)
-        return finalize(
-            buildRequest(
-                sourceTime: clampedSource,
-                sourceFPS: safeFPS,
-                maxIndex: maxIndex,
-                instantSpeed: 1.0 / stretchFactor
-            )
-        )
+        let rate = sourceFPS.isFinite && sourceFPS > 0 ? sourceFPS : 30
+        let last = max(0, sourceDuration - 1 / rate)
+        return ClipTimeMap(layer, duration: last).sample(at: compositionTime.seconds, fps: rate)
     }
 
-    private static func buildRequest(
-        sourceTime: Double,
-        sourceFPS: Double,
-        maxIndex: Int,
-        instantSpeed: Double
-    ) -> FrameSampleRequest {
-        let exactFrame = (sourceTime * sourceFPS).clamped(to: 0.0...Double(maxIndex))
-        let index0 = min(Int(floor(exactFrame)), maxIndex)
-        let index1 = min(index0 + 1, maxIndex)
-        let fraction = Float((exactFrame - Double(index0)).clamped(to: 0.0...1.0))
-        return FrameSampleRequest(
-            sourceTime: sourceTime,
-            sourceFrameIndex0: index0,
-            sourceFrameIndex1: index1,
-            fractionT: index0 == index1 ? 0.0 : fraction,
-            instantSpeed: instantSpeed
-        )
-    }
 }
 
 /// 負責 AVURLAsset / AVAssetReader 視訊解碼、CVMetalTextureCache 零拷貝轉換與 LRU 影格快取。
@@ -362,33 +255,23 @@ public actor MediaDecodeActor {
         try ensureActive(assetID: assetID, token: token)
 
         if let bakeCache {
-            let explicitKey = layer.frameInterpolation.prebakeCacheKey
-            let derivedKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
-            let candidateKeys: [String]
-            if let explicitKey, !explicitKey.isEmpty, explicitKey != derivedKey {
-                candidateKeys = [explicitKey, derivedKey]
-            } else {
-                candidateKeys = [derivedKey]
-            }
-
+            // A stored key from an older project may predate trim and stretch hashing.
+            let key = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
             let bakedLocalSeconds = max(0.0, (compositionTime - layer.inPoint).seconds)
             let bakedTime = RationalTime.fromSeconds(bakedLocalSeconds, timescale: RationalTime.defaultTimescale)
 
-            for key in candidateKeys {
-                if let cachedURL = await bakeCache.cachedURL(for: key) {
-                    try ensureActive(assetID: assetID, token: token)
-                    let virtualID = Self.virtualBakedAssetID(assetID: assetID, cacheKey: key)
-                    rawToBakedAssetIDs[assetID, default: []].insert(virtualID)
-                    do {
-                        return try await decodeTexture(assetID: virtualID, url: cachedURL, at: bakedTime)
-                    } catch MediaDecodeError.cancelled {
-                        throw MediaDecodeError.cancelled
-                    } catch is CancellationError {
-                        throw MediaDecodeError.cancelled
-                    } catch {
-                        // 快取檔損壞或無法讀取時安全回退至原始素材解碼。
-                        continue
-                    }
+            if let cachedURL = await bakeCache.cachedURL(for: key) {
+                try ensureActive(assetID: assetID, token: token)
+                let virtualID = Self.virtualBakedAssetID(assetID: assetID, cacheKey: key)
+                rawToBakedAssetIDs[assetID, default: []].insert(virtualID)
+                do {
+                    return try await decodeTexture(assetID: virtualID, url: cachedURL, at: bakedTime)
+                } catch MediaDecodeError.cancelled {
+                    throw MediaDecodeError.cancelled
+                } catch is CancellationError {
+                    throw MediaDecodeError.cancelled
+                } catch {
+                    // 快取檔損壞或無法讀取時安全回退至原始素材解碼。
                 }
             }
         }
@@ -403,7 +286,7 @@ public actor MediaDecodeActor {
             sourceFPS: sourceFPS,
             sourceDuration: resolvedDuration
         )
-        let sourceTime = RationalTime.fromSeconds(sample.sourceTime, timescale: RationalTime.defaultTimescale)
+        let sourceTime = RationalTime.fromSeconds(sample.nearestSourceTime(fps: sourceFPS))
         return try await decodeTexture(assetID: assetID, url: url, at: sourceTime)
     }
 

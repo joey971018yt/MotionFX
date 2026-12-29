@@ -322,7 +322,7 @@ public actor ExportBakeActor {
         )
 
         let mixedAudio = try await mixCompositionAudio(
-            composition: composition,
+            composition: composition, allCompositions: allCompositions,
             assetURLs: assetURLs,
             durationSeconds: durationSeconds
         )
@@ -761,15 +761,7 @@ public actor ExportBakeActor {
 
             case let .precomp(compositionID):
                 if let subComp = allCompositions.first(where: { $0.id == compositionID }) {
-                    let effectiveEval = layer.isReversed
-                        ? RationalTime.fromSeconds(
-                            (layer.inPoint.seconds + layer.outPoint.seconds - compositionTime.seconds)
-                                .clamped(to: layer.inPoint.seconds...max(layer.inPoint.seconds, layer.outPoint.seconds))
-                        )
-                        : compositionTime
-                    let localSeconds = max(0.0, (effectiveEval - layer.startTime).seconds)
-                    let stretchFactor = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
-                    let subTime = RationalTime.fromSeconds(localSeconds / abs(stretchFactor))
+                    let subTime = ClipTimeMap(layer, duration: subComp.duration.seconds).childTime(at: compositionTime)
                     try await collectActiveTextures(
                         for: subComp,
                         allCompositions: allCompositions,
@@ -798,18 +790,8 @@ public actor ExportBakeActor {
         assetFPS: Double?,
         compositionFPS: Double
     ) async throws -> (SendableTextureBox, CVMetalTexture?) {
-        // 優先查詢預烘焙快取（先檢查顯式金鑰，再檢查確定性內容雜湊）。
-        let explicitKey = layer.frameInterpolation.prebakeCacheKey
         let derivedKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
-        var hasCachedBake = false
-        if let explicitKey, !explicitKey.isEmpty,
-           await bakeCache.cachedURL(for: explicitKey) != nil {
-            hasCachedBake = true
-        } else if await bakeCache.cachedURL(for: derivedKey) != nil {
-            hasCachedBake = true
-        }
-
-        if hasCachedBake {
+        if await bakeCache.cachedURL(for: derivedKey) != nil {
             let bakedTex = try await mediaDecoder.decodeTexture(
                 for: layer,
                 assetID: assetID,
@@ -845,13 +827,7 @@ public actor ExportBakeActor {
             && sample.fractionT < (1.0 - 1e-4)
 
         if !needsInterpolation {
-            let chosenSeconds: Double
-            if sample.sourceFrameIndex0 != sample.sourceFrameIndex1 && sample.fractionT >= 0.5 {
-                chosenSeconds = Double(sample.sourceFrameIndex1) / sourceFPS
-            } else {
-                chosenSeconds = sample.sourceTime
-            }
-            let targetTime = RationalTime.fromSeconds(chosenSeconds, timescale: RationalTime.defaultTimescale)
+            let targetTime = RationalTime.fromSeconds(sample.nearestSourceTime(fps: sourceFPS))
             let tex = try await mediaDecoder.decodeTexture(assetID: assetID, url: url, at: targetTime)
             return (tex, nil)
         }
@@ -1292,26 +1268,14 @@ public actor ExportBakeActor {
 
     /// 離線混音合成中所有啟用中的音訊與含音軌影片圖層（支援音量 dB、裁切區間與倒放）。
     private func mixCompositionAudio(
-        composition: Composition,
+        composition: Composition, allCompositions: [Composition],
         assetURLs: [UUID: URL],
         durationSeconds: Double
     ) async throws -> [Int16]? {
         let totalFrames = Int((max(0.0, durationSeconds) * Double(Self.exportAudioSampleRate)).rounded())
         guard totalFrames > 0 else { return nil }
 
-        let hasSolo = composition.layers.contains { $0.isSolo && $0.isEnabled }
-        let audioBearingLayers: [(layer: Layer, assetID: UUID, volumeDB: Double)] = composition.layers.compactMap { layer in
-            guard layer.isEnabled, layer.outPoint > layer.inPoint else { return nil }
-            if hasSolo && !layer.isSolo { return nil }
-            switch layer.payload {
-            case let .audio(assetID, volumeDB):
-                return (layer, assetID, volumeDB)
-            case let .video(assetID, _):
-                return (layer, assetID, 0.0)
-            default:
-                return nil
-            }
-        }
+        let audioBearingLayers = AudioLayerPath.collect(composition, in: allCompositions)
         guard !audioBearingLayers.isEmpty else { return nil }
 
         var pcmCache: [UUID: [Float]] = [:]
@@ -1344,28 +1308,24 @@ public actor ExportBakeActor {
             let layer = item.layer
             let gain = Float(pow(10.0, item.volumeDB / 20.0))
             let sr = Double(Self.exportAudioSampleRate)
-            let startFrame = max(0, min(totalFrames, Int((layer.inPoint.seconds * sr).rounded())))
-            let endFrame = max(startFrame, min(totalFrames, Int((layer.outPoint.seconds * sr).rounded())))
+            let rootStart = item.parents.first?.start ?? layer.inPoint.seconds
+            let rootEnd = item.parents.first?.end ?? layer.outPoint.seconds
+            let startFrame = max(0, Int(ceil(rootStart * sr)))
+            let endFrame = min(totalFrames, Int(ceil(rootEnd * sr)))
             guard endFrame > startFrame else { continue }
 
-            let safeStretch = abs(layer.stretch) > 1e-4 ? abs(layer.stretch) : 1.0
-            let clipStartSec = layer.inPoint.seconds
-            let clipEndSec = layer.outPoint.seconds
-            let layerOriginSec = layer.startTime.seconds
-
+            // Reuse the same Simpson lookup tables across the entire 48 kHz stream.
+            let map = ClipTimeMap(layer, duration: Double(srcFrames - 1) / sr)
+            let first = max(0, Int(ceil(map.head * sr - 1e-7)))
+            let last = min(srcFrames - 1, Int(floor(map.tail * sr + 1e-7)))
+            guard first <= last else { continue }
             didMixAny = true
             for outFrame in startFrame..<endFrame {
-                let timelineSec = Double(outFrame) / sr
-                let effectiveSec = layer.isReversed
-                    ? (clipStartSec + clipEndSec - timelineSec)
-                    : timelineSec
-                let localSec = effectiveSec - layerOriginSec
-                let srcSec = localSec / safeStretch
-                let exactSrcFrame = srcSec * sr
-                guard exactSrcFrame >= 0.0 && exactSrcFrame < Double(srcFrames) else { continue }
-
+                if outFrame % 8192 == 0 && Task.isCancelled { throw ExportError.cancelled }
+                guard let t = item.localTime(at: Double(outFrame) / sr) else { continue }
+                let exactSrcFrame = (map.source(at: t) * sr).clamped(to: Double(first)...Double(last))
                 let f0 = Int(floor(exactSrcFrame))
-                let f1 = min(srcFrames - 1, f0 + 1)
+                let f1 = min(last, f0 + 1)
                 let frac = Float(exactSrcFrame - Double(f0))
 
                 let s0 = f0 * Self.exportAudioChannels

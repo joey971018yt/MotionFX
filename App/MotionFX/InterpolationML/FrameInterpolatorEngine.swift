@@ -32,6 +32,8 @@ public struct BakeCacheKeyInput: Sendable, Equatable {
     public let variant: RIFEModelVariant
     public let sceneCutThreshold: Double
     public let isReversed: Bool
+    public let stretch: Double
+    public let startTime: RationalTime
 
     public init(
         assetID: UUID,
@@ -40,7 +42,9 @@ public struct BakeCacheKeyInput: Sendable, Equatable {
         mode: FrameInterpolationMode,
         variant: RIFEModelVariant,
         sceneCutThreshold: Double = SceneCutDetector.defaultThreshold,
-        isReversed: Bool = false
+        isReversed: Bool = false,
+        stretch: Double = 1,
+        startTime: RationalTime = .zero
     ) {
         self.assetID = assetID
         self.timeRange = timeRange
@@ -49,6 +53,8 @@ public struct BakeCacheKeyInput: Sendable, Equatable {
         self.variant = variant
         self.sceneCutThreshold = sceneCutThreshold
         self.isReversed = isReversed
+        self.stretch = stretch
+        self.startTime = startTime
     }
 
     /// 以 `ArchiveHasher.sha256Hex` 計算確定性內容雜湊（含資產 ID、時間範圍、變速曲線、插補模式、模型變體、切鏡門檻與倒放狀態）。
@@ -78,6 +84,8 @@ public struct BakeCacheKeyInput: Sendable, Equatable {
             "mode=\(mode.rawValue)",
             "variant=\(variant.rawValue)",
             "threshold=\(thresholdFormatted)",
+            "stretch=\(stretch.bitPattern)",
+            "origin=\(startTime.seconds.bitPattern)",
             "rev=\(isReversed ? 1 : 0)"
         ].joined(separator: "|")
 
@@ -129,7 +137,9 @@ public actor BakeCacheManager {
         mode: FrameInterpolationMode,
         variant: RIFEModelVariant,
         sceneCutThreshold: Double = SceneCutDetector.defaultThreshold,
-        isReversed: Bool = false
+        isReversed: Bool = false,
+        stretch: Double = 1,
+        startTime: RationalTime = .zero
     ) -> String {
         BakeCacheKeyInput(
             assetID: assetID,
@@ -138,7 +148,7 @@ public actor BakeCacheManager {
             mode: mode,
             variant: variant,
             sceneCutThreshold: sceneCutThreshold,
-            isReversed: isReversed
+            isReversed: isReversed, stretch: stretch, startTime: startTime
         ).computeHash()
     }
 

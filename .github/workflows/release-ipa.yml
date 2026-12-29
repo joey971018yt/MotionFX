@@ -132,6 +132,7 @@ jobs:
             "Direct unsigned \`.ipa\` build **v${APP_VERSION}** (build \`${APP_BUILD}\`) from verified Xcode 26 (Apple Silicon) CI Run ${RUN_ID} (commit \`${SHORT_SHA}\`)." \
             "" \
             "- \`MotionFX-unsigned.ipa\`: built with Xcode 26 on Apple Silicon arm64 (compatible with iOS/iPadOS 26.0+ and 27)" \
+            "- 變速專欄支援線性倍率、七組簡易曲線與專業時間重映射。新增裁切區間倒放、多選建立複合片段及巢狀音軌匯出。" \
             "- SHA-256: \`${IPA_SHA256}\`" \
             "- BariStore / AltStore / SideStore auto-update source: \`https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/altsource/apps.json\`" \
             "" \
@@ -269,7 +270,7 @@ jobs:
                       "bundleIdentifier": bundle_id,
                       "developerName": owner,
                       "subtitle": "iOS 26/27 AE 級短影音曲線動效與超分剪輯軟體",
-                      "localizedDescription": "專為 iPhone 與 iPad 打造的 AE 級短影音剪輯與動態圖形軟體：支援任意畫布像素長寬與比例、Value/Speed 貝茲曲線、曲線變速、AMD FSR 1.0 與 Apple MetalFX 雙超分對比、可選 RIFE 光流補幀、29 種 FP16 Metal 特效與 .mfxpreset.zip 分享。",
+                      "localizedDescription": "專為 iPhone 與 iPad 打造的 AE 級短影音剪輯與動態圖形軟體：支援任意畫布像素長寬與比例、Value/Speed 貝茲曲線、曲線變速、AMD FSR 1.0 與 Apple MetalFX 雙超分對比、可選 RIFE 光流補幀、45 款特效與 .mfxpreset.zip 分享。",
                       "iconURL": icon_url,
                       "tintColor": "#00D4FF",
                       "category": "utilities",
@@ -278,7 +279,7 @@ jobs:
                               "version": version,
                               "buildVersion": build,
                               "date": now_iso,
-                              "localizedDescription": f"Xcode 26 (Apple Silicon) 自動建置更新 v{version}（build {build}，commit {short_sha}，CI Run {run_id}）。",
+                              "localizedDescription": f"新增線性與雙模式曲線變速、裁切區間倒放和複合片段。Xcode 26 (Apple Silicon) 自動建置更新 v{version}（build {build}，commit {short_sha}，CI Run {run_id}）。",
                               "downloadURL": download_url,
                               "size": size,
                               "sha256": sha256,

@@ -311,15 +311,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                     guard let subComp = allCompositions.first(where: { $0.id == compositionID }) else {
                         continue
                     }
-                    let effectiveEval = layer.isReversed
-                        ? RationalTime.fromSeconds(
-                            (layer.inPoint.seconds + layer.outPoint.seconds - compTime.seconds)
-                                .clamped(to: layer.inPoint.seconds...max(layer.inPoint.seconds, layer.outPoint.seconds))
-                        )
-                        : compTime
-                    let localSeconds = max(0.0, (effectiveEval - layer.startTime).seconds)
-                    let stretchFactor = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
-                    let subTime = RationalTime.fromSeconds(localSeconds / abs(stretchFactor))
+                    let subTime = ClipTimeMap(layer, duration: subComp.duration.seconds).childTime(at: compTime)
                     await collectResources(
                         for: subComp,
                         at: subTime,

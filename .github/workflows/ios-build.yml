@@ -66,6 +66,7 @@ jobs:
             sudo xcode-select -s "$FOUND_XCODE"
           fi
           xcodebuild -version
+          xcodebuild -version | grep -Eq '^Xcode 26([.]|$)'
           xcrun --sdk iphoneos --show-sdk-version
           swift --version
           xcodebuild -showsdks
