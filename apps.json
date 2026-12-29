@@ -21,13 +21,13 @@
       "category": "utilities",
       "versions": [
         {
-          "version": "1.0.29",
-          "buildVersion": "29",
-          "date": "2026-12-29T11:38:16Z",
-          "localizedDescription": "Xcode 26 (Apple Silicon) 自動建置更新 v1.0.29（build 29，commit 7378fd4，CI Run 52511466567）。",
+          "version": "1.0.32",
+          "buildVersion": "32",
+          "date": "2026-12-29T12:54:07Z",
+          "localizedDescription": "Xcode 26 (Apple Silicon) 自動建置更新 v1.0.32（build 32，commit af940b6，CI Run 52523671156）。",
           "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/latest/MotionFX-unsigned.ipa",
-          "size": 4739479,
-          "sha256": "886663ae88ae61efa05d4e728a376ec2b620f2d6219ed5e7cffaf73475b0f466",
+          "size": 4750551,
+          "sha256": "ea723791cad245976bcec30718607c58c5a5ea6602d5da58edaf5775b8ef6e17",
           "minOSVersion": "26.0"
         }
       ],
@@ -39,10 +39,10 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.29 已發布",
-      "identifier": "motionfx-1.0.29-7378fd4",
-      "caption": "Xcode 26 (Apple Silicon) 自動建置（commit 7378fd4），支援 BariStore 一鍵更新。",
-      "date": "2026-12-29T11:38:16Z",
+      "title": "MotionFX v1.0.32 已發布",
+      "identifier": "motionfx-1.0.32-af940b6",
+      "caption": "Xcode 26 (Apple Silicon) 自動建置（commit af940b6），支援 BariStore 一鍵更新。",
+      "date": "2026-12-29T12:54:07Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
       "url": "https://github.com/joey971018yt/MotionFX/releases/tag/latest",
