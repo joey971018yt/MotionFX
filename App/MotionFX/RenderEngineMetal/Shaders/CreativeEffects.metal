@@ -9,7 +9,7 @@ inline float3 straightRGB(float4 c) {
 }
 
 inline half4 graded(float4 src, float3 rgb, float blend) {
-    return half4(mix(src.rgb, rgb * src.a, blend), src.a);
+    return half4(float4(mix(src.rgb, rgb * src.a, blend), src.a));
 }
 
 struct Wave {
@@ -203,7 +203,7 @@ kernel void star_glint_kernel(
         }
     }
     float gain = p.brightness * min(p.size, 1.0f) / (3.0f * float(p.points));
-    dst.write(half4(c.rgb + light * gain * c.a, c.a), gid);
+    dst.write(half4(float4(c.rgb + light * gain * c.a, c.a)), gid);
 }
 
 struct Rays {
@@ -232,7 +232,7 @@ kernel void volumetric_rays_kernel(
         weight *= decay;
     }
     float gain = p.brightness * p.tint.a * p.length * (4.0f / 32.0f);
-    dst.write(half4(c.rgb + light * p.tint.rgb * gain * c.a, c.a), gid);
+    dst.write(half4(float4(c.rgb + light * p.tint.rgb * gain * c.a, c.a)), gid);
 }
 
 struct Scanlines {
@@ -249,7 +249,7 @@ kernel void crt_scanlines_kernel(
     float softness = mix(0.45f, 0.01f, p.sharpness);
     float line = 1.0f - smoothstep(p.thickness - softness, p.thickness + softness, d);
     if (p.thickness <= 0.0f || p.thickness >= 1.0f) line = p.thickness;
-    dst.write(half4(c.rgb * (1.0f - line * p.opacity), c.a), gid);
+    dst.write(half4(float4(c.rgb * (1.0f - line * p.opacity), c.a)), gid);
 }
 
 struct Glitch {
@@ -333,7 +333,7 @@ kernel void film_scatter_kernel(
     }
     if (film) {
         float3 halo = max(sum.rgb / 12.0f - brightPass(c, p.threshold), 0.0f);
-        dst.write(half4(c.rgb + halo * p.tint.rgb * (p.tint.a * p.strength * c.a), c.a), gid);
+        dst.write(half4(float4(c.rgb + halo * p.tint.rgb * (p.tint.a * p.strength * c.a), c.a)), gid);
     } else {
         float3 diffuse = straightRGB(sum) * (1.0f + p.warmth * float3(0.25f, 0.0f, -0.25f));
         diffuse += p.shadowLift * (1.0f - saturate(luminance(diffuse)));
