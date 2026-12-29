@@ -115,72 +115,17 @@ public struct TimelineView: View {
             }
 
             // 時間軸磁吸開關（永遠顯示膠囊外框與文字，避免關閉狀態不可見）
-            Button {
+            TimelineSnapToggleButton(isEnabled: store.isTimelineSnapEnabled) {
                 store.isTimelineSnapEnabled.toggle()
                 triggerLightHaptic()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "scope")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("磁吸")
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(store.isTimelineSnapEnabled ? Color.cyan : Color.white.opacity(0.68))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(
-                    store.isTimelineSnapEnabled ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08),
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule().stroke(
-                        store.isTimelineSnapEnabled ? Color.cyan.opacity(0.6) : Color.white.opacity(0.20),
-                        lineWidth: 0.75
-                    )
-                )
             }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .accessibilityLabel(store.isTimelineSnapEnabled ? "關閉時間軸磁吸" : "開啟時間軸磁吸")
-            .help("時間軸磁吸")
 
             Divider()
                 .frame(height: 16)
                 .overlay(Color.white.opacity(0.14))
 
             // 縮放控制（加寬滑桿與放大按鈕點擊區域）
-            HStack(spacing: 6) {
-                Button {
-                    pixelsPerSecond = max(28, pixelsPerSecond * 0.8)
-                } label: {
-                    Image(systemName: "minus.magnifyingglass")
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(width: 28, height: 26)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("縮小時間軸")
-
-                Slider(value: $pixelsPerSecond, in: 28...260)
-                    .frame(minWidth: 116, idealWidth: 156, maxWidth: 180)
-                    .controlSize(.small)
-                    .tint(.cyan)
-                    .accessibilityLabel("時間軸縮放")
-
-                Button {
-                    pixelsPerSecond = min(260, pixelsPerSecond * 1.25)
-                } label: {
-                    Image(systemName: "plus.magnifyingglass")
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(width: 28, height: 26)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("放大時間軸")
-            }
+            TimelineZoomControl(pixelsPerSecond: $pixelsPerSecond)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -826,6 +771,78 @@ public struct TimelineView: View {
     }
 }
 
+// MARK: - 子元件：時間軸磁吸開關與縮放控制（非泛型獨立 View 防火牆）
+
+@MainActor
+private struct TimelineSnapToggleButton: View {
+    let isEnabled: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        let fgColor: Color = isEnabled ? .cyan : Color.white.opacity(0.68)
+        let bgColor: Color = isEnabled ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08)
+        let borderColor: Color = isEnabled ? Color.cyan.opacity(0.6) : Color.white.opacity(0.20)
+        let labelText: String = isEnabled ? "關閉時間軸磁吸" : "開啟時間軸磁吸"
+
+        Button(action: onToggle) {
+            HStack(spacing: 4) {
+                Image(systemName: "scope")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("磁吸")
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(fgColor)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(bgColor, in: Capsule())
+            .overlay(Capsule().stroke(borderColor, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel(labelText)
+        .help("時間軸磁吸")
+    }
+}
+
+@MainActor
+private struct TimelineZoomControl: View {
+    @Binding var pixelsPerSecond: CGFloat
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                pixelsPerSecond = max(28, pixelsPerSecond * 0.8)
+            } label: {
+                Image(systemName: "minus.magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 28, height: 26)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("縮小時間軸")
+
+            Slider(value: $pixelsPerSecond, in: 28...260)
+                .frame(minWidth: 116, idealWidth: 156, maxWidth: 180)
+                .controlSize(.small)
+                .tint(.cyan)
+                .accessibilityLabel("時間軸縮放")
+
+            Button {
+                pixelsPerSecond = min(260, pixelsPerSecond * 1.25)
+            } label: {
+                Image(systemName: "plus.magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 28, height: 26)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("放大時間軸")
+        }
+    }
+}
 
 // MARK: - 子元件：時間軸上方已選素材快速動作欄（非泛型獨立 View 防火牆）
 
