@@ -56,8 +56,12 @@ public struct TransformState: Codable, Sendable, Equatable {
     public var positionX: AnimatableProperty<Double>
     public var positionY: AnimatableProperty<Double>
     public var anchorPoint: AnimatableProperty<Vec2>
+    /// 為 true 時，Scale 改讀 scaleX / scaleY，方便分別調整與繪製 X/Y 縮放速度曲線。
+    public var separateScaleDimensions: Bool
     /// 縮放百分比（預設 100%, 100%）
     public var scale: AnimatableProperty<Vec2>
+    public var scaleX: AnimatableProperty<Double>
+    public var scaleY: AnimatableProperty<Double>
     public var uniformScaleLocked: Bool
     /// 旋轉角度（Degrees）
     public var rotation: AnimatableProperty<Double>
@@ -74,7 +78,10 @@ public struct TransformState: Codable, Sendable, Equatable {
         positionX: AnimatableProperty<Double> = AnimatableProperty(staticValue: 0),
         positionY: AnimatableProperty<Double> = AnimatableProperty(staticValue: 0),
         anchorPoint: AnimatableProperty<Vec2> = AnimatableProperty(staticValue: Vec2(x: 0, y: 0)),
+        separateScaleDimensions: Bool = false,
         scale: AnimatableProperty<Vec2> = AnimatableProperty(staticValue: Vec2(x: 100, y: 100)),
+        scaleX: AnimatableProperty<Double> = AnimatableProperty(staticValue: 100),
+        scaleY: AnimatableProperty<Double> = AnimatableProperty(staticValue: 100),
         uniformScaleLocked: Bool = true,
         rotation: AnimatableProperty<Double> = AnimatableProperty(staticValue: 0),
         opacity: AnimatableProperty<Double> = AnimatableProperty(staticValue: 100),
@@ -88,7 +95,10 @@ public struct TransformState: Codable, Sendable, Equatable {
         self.positionX = positionX
         self.positionY = positionY
         self.anchorPoint = anchorPoint
+        self.separateScaleDimensions = separateScaleDimensions
         self.scale = scale
+        self.scaleX = scaleX
+        self.scaleY = scaleY
         self.uniformScaleLocked = uniformScaleLocked
         self.rotation = rotation
         self.opacity = opacity
@@ -104,7 +114,10 @@ public struct TransformState: Codable, Sendable, Equatable {
         case positionX
         case positionY
         case anchorPoint
+        case separateScaleDimensions
         case scale
+        case scaleX
+        case scaleY
         case uniformScaleLocked
         case rotation
         case opacity
@@ -121,7 +134,13 @@ public struct TransformState: Codable, Sendable, Equatable {
         self.positionX = try container.decode(AnimatableProperty<Double>.self, forKey: .positionX)
         self.positionY = try container.decode(AnimatableProperty<Double>.self, forKey: .positionY)
         self.anchorPoint = try container.decode(AnimatableProperty<Vec2>.self, forKey: .anchorPoint)
-        self.scale = try container.decode(AnimatableProperty<Vec2>.self, forKey: .scale)
+        let decodedScale = try container.decode(AnimatableProperty<Vec2>.self, forKey: .scale)
+        self.scale = decodedScale
+        self.separateScaleDimensions = try container.decodeIfPresent(Bool.self, forKey: .separateScaleDimensions) ?? false
+        self.scaleX = try container.decodeIfPresent(AnimatableProperty<Double>.self, forKey: .scaleX)
+            ?? AnimatableProperty(staticValue: decodedScale.staticValue.x)
+        self.scaleY = try container.decodeIfPresent(AnimatableProperty<Double>.self, forKey: .scaleY)
+            ?? AnimatableProperty(staticValue: decodedScale.staticValue.y)
         self.uniformScaleLocked = try container.decode(Bool.self, forKey: .uniformScaleLocked)
         self.rotation = try container.decode(AnimatableProperty<Double>.self, forKey: .rotation)
         self.opacity = try container.decode(AnimatableProperty<Double>.self, forKey: .opacity)
@@ -136,6 +155,13 @@ public struct TransformState: Codable, Sendable, Equatable {
             return Vec2(x: positionX.evaluate(at: time), y: positionY.evaluate(at: time))
         }
         return position.evaluate(at: time)
+    }
+
+    public func evaluatedScale(at time: RationalTime) -> Vec2 {
+        if separateScaleDimensions {
+            return Vec2(x: scaleX.evaluate(at: time), y: scaleY.evaluate(at: time))
+        }
+        return scale.evaluate(at: time)
     }
 
     /// 切換 X/Y 分離時自動同步既有關鍵幀，避免遺失動畫。
@@ -184,6 +210,62 @@ public struct TransformState: Codable, Sendable, Equatable {
             )
         }
         separateDimensions = separate
+    }
+
+    /// 切換縮放 X/Y 分離時自動同步既有關鍵幀，避免遺失動畫。
+    public mutating func setSeparateScaleDimensions(_ separate: Bool) {
+        guard separate != separateScaleDimensions else { return }
+        if separate {
+            scaleX = AnimatableProperty(
+                staticValue: scale.staticValue.x,
+                keyframes: scale.keyframes.map {
+                    Keyframe(
+                        id: UUID(),
+                        time: $0.time,
+                        value: $0.value.x,
+                        interpolation: $0.interpolation,
+                        handleLock: $0.handleLock,
+                        inInfluence: $0.inInfluence,
+                        outInfluence: $0.outInfluence
+                    )
+                }
+            )
+            scaleY = AnimatableProperty(
+                staticValue: scale.staticValue.y,
+                keyframes: scale.keyframes.map {
+                    Keyframe(
+                        id: UUID(),
+                        time: $0.time,
+                        value: $0.value.y,
+                        interpolation: $0.interpolation,
+                        handleLock: $0.handleLock,
+                        inInfluence: $0.inInfluence,
+                        outInfluence: $0.outInfluence
+                    )
+                }
+            )
+            uniformScaleLocked = false
+        } else {
+            let xByTime = Dictionary(scaleX.keyframes.map { ($0.time, $0) }, uniquingKeysWith: { first, _ in first })
+            let yByTime = Dictionary(scaleY.keyframes.map { ($0.time, $0) }, uniquingKeysWith: { first, _ in first })
+            let allTimes = Set(scaleX.keyframes.map(\.time) + scaleY.keyframes.map(\.time)).sorted()
+            let merged = allTimes.map { t -> Keyframe<Vec2> in
+                let source = xByTime[t] ?? yByTime[t]
+                return Keyframe(
+                    time: t,
+                    value: Vec2(x: scaleX.evaluate(at: t), y: scaleY.evaluate(at: t)),
+                    interpolation: source?.interpolation ?? .bezier,
+                    handleLock: source?.handleLock ?? .smooth,
+                    inInfluence: source?.inInfluence ?? Vec2(x: 0.33, y: 1.0),
+                    outInfluence: source?.outInfluence ?? Vec2(x: 0.33, y: 0.0)
+                )
+            }
+            scale = AnimatableProperty(
+                staticValue: Vec2(x: scaleX.staticValue, y: scaleY.staticValue),
+                keyframes: merged
+            )
+        }
+        separateScaleDimensions = separate
     }
 }
 

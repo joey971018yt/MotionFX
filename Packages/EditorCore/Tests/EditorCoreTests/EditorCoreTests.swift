@@ -324,4 +324,288 @@ final class EditorCoreTests: XCTestCase {
         XCTAssertFalse(decodedLayer.transform.flipVertical)
         XCTAssertTrue(decodedLayer.transform.crop.isZero)
     }
+
+    func testVideoAndImageAutoFitContentToWorldMatrixAndBounds() {
+        // 1. 16-aligned 16:9 video (1456x816) in 1920x1080 comp -> fills canvas with no hairlines
+        let videoAssetID = UUID()
+        let videoAsset = AssetReference(
+            id: videoAssetID,
+            kind: .video,
+            originalFilename: "clip.mp4",
+            relativePath: "media/clip.mp4",
+            width: 1456,
+            height: 816
+        )
+        let videoLayer = Layer(
+            name: "Clip16x9",
+            type: .video,
+            payload: .video(assetID: videoAssetID, sourceDuration: .fromSeconds(5.0))
+        )
+        let videoComp = Composition(width: 1920, height: 1080, layers: [videoLayer])
+        let videoAssets = [videoAssetID: videoAsset]
+
+        let videoFit = LayerTransformResolver.baseFitParams(
+            for: videoLayer,
+            in: videoComp,
+            sourceSize: Vec2(x: 1456, y: 816)
+        )
+        let expectedVideoScale = max(1920.0 / 1456.0, 1080.0 / 816.0)
+        XCTAssertTrue(videoFit.usesAutoFit)
+        XCTAssertEqual(videoFit.scale, expectedVideoScale, accuracy: 1e-6)
+        XCTAssertEqual(videoFit.fittedSize.x, 1456.0 * expectedVideoScale, accuracy: 1e-6)
+        XCTAssertEqual(videoFit.fittedSize.y, 1080.0, accuracy: 1e-6)
+        XCTAssertEqual(videoFit.offsetY, 0.0, accuracy: 1e-6)
+
+        let videoFittedSize = LayerTransformResolver.baseFittedSize(
+            for: videoLayer,
+            in: videoComp,
+            assetsByID: videoAssets
+        )
+        XCTAssertEqual(videoFittedSize.x, videoFit.fittedSize.x, accuracy: 1e-6)
+        XCTAssertEqual(videoFittedSize.y, videoFit.fittedSize.y, accuracy: 1e-6)
+
+        let videoBounds = LayerTransformResolver.worldBounds(
+            for: videoLayer,
+            in: videoComp,
+            assetsByID: videoAssets,
+            at: .zero
+        )
+        XCTAssertLessThanOrEqual(videoBounds.minX, 0.0)
+        XCTAssertGreaterThanOrEqual(videoBounds.maxX, 1920.0)
+        XCTAssertEqual(videoBounds.minY, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(videoBounds.maxY, 1080.0, accuracy: 1e-6)
+        XCTAssertEqual(videoBounds.centerX, 960.0, accuracy: 1e-6)
+        XCTAssertEqual(videoBounds.centerY, 540.0, accuracy: 1e-6)
+
+        let videoMatrix = LayerTransformResolver.contentToWorldMatrix(
+            for: videoLayer,
+            in: videoComp,
+            sourceSize: Vec2(x: 1456, y: 816),
+            at: .zero
+        )
+        let mappedCenter = videoMatrix.transformPoint(Vec2(x: 728, y: 408))
+        XCTAssertEqual(mappedCenter.x, 960.0, accuracy: 1e-6)
+        XCTAssertEqual(mappedCenter.y, 540.0, accuracy: 1e-6)
+
+        // 2. 9:16 portrait image (1080x1920) in 1920x1080 comp -> centered strict Aspect Fit
+        let imageAssetID = UUID()
+        let imageAsset = AssetReference(
+            id: imageAssetID,
+            kind: .image,
+            originalFilename: "portrait.png",
+            relativePath: "media/portrait.png",
+            width: 1080,
+            height: 1920
+        )
+        let imageLayer = Layer(
+            name: "PortraitImg",
+            type: .image,
+            payload: .image(assetID: imageAssetID)
+        )
+        let imageComp = Composition(width: 1920, height: 1080, layers: [imageLayer])
+        let imageAssets = [imageAssetID: imageAsset]
+
+        let imageFit = LayerTransformResolver.baseFitParams(
+            for: imageLayer,
+            in: imageComp,
+            sourceSize: Vec2(x: 1080, y: 1920)
+        )
+        XCTAssertTrue(imageFit.usesAutoFit)
+        XCTAssertEqual(imageFit.scale, 1080.0 / 1920.0, accuracy: 1e-6)
+        XCTAssertEqual(imageFit.fittedSize.x, 607.5, accuracy: 1e-6)
+        XCTAssertEqual(imageFit.fittedSize.y, 1080.0, accuracy: 1e-6)
+        XCTAssertEqual(imageFit.offsetX, 656.25, accuracy: 1e-6)
+        XCTAssertEqual(imageFit.offsetY, 0.0, accuracy: 1e-6)
+
+        let imageBounds = LayerTransformResolver.worldBounds(
+            for: imageLayer,
+            in: imageComp,
+            assetsByID: imageAssets,
+            at: .zero
+        )
+        XCTAssertEqual(imageBounds.minX, 656.25, accuracy: 1e-6)
+        XCTAssertEqual(imageBounds.maxX, 1263.75, accuracy: 1e-6)
+        XCTAssertEqual(imageBounds.minY, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(imageBounds.maxY, 1080.0, accuracy: 1e-6)
+        XCTAssertEqual(imageBounds.centerX, 960.0, accuracy: 1e-6)
+        XCTAssertEqual(imageBounds.centerY, 540.0, accuracy: 1e-6)
+
+        // 3. Center-pivot scaling and rotation keep canvas center fixed
+        let transformedImage = Layer(
+            name: "TransformedPortrait",
+            type: .image,
+            transform: TransformState(
+                scale: AnimatableProperty(staticValue: Vec2(x: 50, y: 50)),
+                rotation: AnimatableProperty(staticValue: 90)
+            ),
+            payload: .image(assetID: imageAssetID)
+        )
+        let transformedComp = Composition(width: 1920, height: 1080, layers: [transformedImage])
+        let transformedBounds = LayerTransformResolver.worldBounds(
+            for: transformedImage,
+            in: transformedComp,
+            assetsByID: imageAssets,
+            at: .zero
+        )
+        XCTAssertEqual(transformedBounds.centerX, 960.0, accuracy: 1e-6)
+        XCTAssertEqual(transformedBounds.centerY, 540.0, accuracy: 1e-6)
+        XCTAssertEqual(transformedBounds.width, 540.0, accuracy: 1e-5)
+        XCTAssertEqual(transformedBounds.height, 303.75, accuracy: 1e-5)
+
+        // 4. Solid layers stay in raw pixel coordinates (usesAutoFit == false)
+        let solidLayer = Layer(
+            name: "RawSolid",
+            type: .solid,
+            payload: .solid(color: .white, width: 640, height: 360)
+        )
+        let solidComp = Composition(width: 1920, height: 1080, layers: [solidLayer])
+        let solidFit = LayerTransformResolver.baseFitParams(
+            for: solidLayer,
+            in: solidComp,
+            sourceSize: Vec2(x: 640, y: 360)
+        )
+        XCTAssertFalse(solidFit.usesAutoFit)
+        XCTAssertEqual(solidFit.scale, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(solidFit.offsetX, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(solidFit.offsetY, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(solidFit.fittedSize, Vec2(x: 640, y: 360))
+
+        let solidWorld = LayerTransformResolver.worldMatrix(for: solidLayer.id, in: solidComp.layers, at: .zero)
+        let solidContent = LayerTransformResolver.contentToWorldMatrix(
+            for: solidLayer,
+            in: solidComp,
+            sourceSize: Vec2(x: 640, y: 360),
+            at: .zero
+        )
+        XCTAssertEqual(solidContent, solidWorld)
+
+        let solidBounds = LayerTransformResolver.worldBounds(
+            for: solidLayer,
+            in: solidComp,
+            assetsByID: [:],
+            at: .zero
+        )
+        XCTAssertEqual(solidBounds.minX, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(solidBounds.maxX, 640.0, accuracy: 1e-6)
+        XCTAssertEqual(solidBounds.minY, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(solidBounds.maxY, 360.0, accuracy: 1e-6)
+    }
+
+    func testSeparateScaleDimensionsAndLegacyDecoding() throws {
+        var transform = TransformState(
+            scale: AnimatableProperty(
+                staticValue: Vec2(x: 120, y: 80),
+                keyframes: [
+                    Keyframe(
+                        time: .zero,
+                        value: Vec2(x: 100, y: 100),
+                        interpolation: .linear,
+                        handleLock: .broken,
+                        inInfluence: Vec2(x: 0.2, y: 0.8),
+                        outInfluence: Vec2(x: 0.4, y: 0.1)
+                    ),
+                    Keyframe(
+                        time: .fromSeconds(2.0),
+                        value: Vec2(x: 200, y: 300),
+                        interpolation: .linear
+                    )
+                ]
+            )
+        )
+        XCTAssertFalse(transform.separateScaleDimensions)
+        XCTAssertTrue(transform.uniformScaleLocked)
+        let coupledMid = transform.evaluatedScale(at: .fromSeconds(1.0))
+        XCTAssertEqual(coupledMid.x, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(coupledMid.y, 200.0, accuracy: 1e-6)
+
+        // Split scale keyframes into scaleX / scaleY preserving metadata
+        transform.setSeparateScaleDimensions(true)
+        XCTAssertTrue(transform.separateScaleDimensions)
+        XCTAssertFalse(transform.uniformScaleLocked)
+        XCTAssertEqual(transform.scaleX.staticValue, 120.0, accuracy: 1e-6)
+        XCTAssertEqual(transform.scaleY.staticValue, 80.0, accuracy: 1e-6)
+        XCTAssertEqual(transform.scaleX.keyframes.count, 2)
+        XCTAssertEqual(transform.scaleY.keyframes.count, 2)
+        XCTAssertEqual(transform.scaleX.keyframes[0].interpolation, .linear)
+        XCTAssertEqual(transform.scaleX.keyframes[0].handleLock, .broken)
+        XCTAssertEqual(transform.scaleX.keyframes[0].inInfluence, Vec2(x: 0.2, y: 0.8))
+        XCTAssertEqual(transform.scaleX.keyframes[0].outInfluence, Vec2(x: 0.4, y: 0.1))
+        XCTAssertEqual(transform.scaleY.keyframes[0].interpolation, .linear)
+        XCTAssertEqual(transform.scaleY.keyframes[0].handleLock, .broken)
+        XCTAssertEqual(transform.scaleY.keyframes[0].inInfluence, Vec2(x: 0.2, y: 0.8))
+        XCTAssertEqual(transform.scaleY.keyframes[0].outInfluence, Vec2(x: 0.4, y: 0.1))
+
+        // Divergent X/Y keyframe evaluated via evaluatedScale and localMatrix
+        transform.scaleY.upsertKeyframe(
+            Keyframe(time: .fromSeconds(1.0), value: 400.0, interpolation: .linear)
+        )
+        let diverged = transform.evaluatedScale(at: .fromSeconds(1.0))
+        XCTAssertEqual(diverged.x, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(diverged.y, 400.0, accuracy: 1e-6)
+
+        let scaledLayer = Layer(
+            name: "ScaleXYLayer",
+            type: .solid,
+            transform: transform,
+            payload: .solid(color: .white, width: 100, height: 100)
+        )
+        let localMat = LayerTransformResolver.localMatrix(for: scaledLayer, at: .fromSeconds(1.0))
+        let mapped = localMat.transformPoint(Vec2(x: 100, y: 100))
+        XCTAssertEqual(mapped.x, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(mapped.y, 400.0, accuracy: 1e-6)
+
+        // Merge scaleX / scaleY keyframes back into coupled scale
+        transform.setSeparateScaleDimensions(false)
+        XCTAssertFalse(transform.separateScaleDimensions)
+        XCTAssertEqual(transform.scale.staticValue, Vec2(x: 120, y: 80))
+        XCTAssertEqual(transform.scale.keyframes.count, 3)
+        let mergedMid = transform.evaluatedScale(at: .fromSeconds(1.0))
+        XCTAssertEqual(mergedMid.x, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(mergedMid.y, 400.0, accuracy: 1e-6)
+        let mergedEnd = transform.evaluatedScale(at: .fromSeconds(2.0))
+        XCTAssertEqual(mergedEnd.x, 200.0, accuracy: 1e-6)
+        XCTAssertEqual(mergedEnd.y, 300.0, accuracy: 1e-6)
+
+        // Round-trip JSON encoding with separateScaleDimensions = true
+        let separatedLayer = Layer(
+            name: "SeparatedScale",
+            type: .solid,
+            transform: TransformState(
+                separateScaleDimensions: true,
+                scaleX: AnimatableProperty(staticValue: 160),
+                scaleY: AnimatableProperty(staticValue: 75),
+                uniformScaleLocked: false
+            ),
+            payload: .solid(color: .white, width: 100, height: 100)
+        )
+        let sepEncoded = try JSONEncoder().encode(separatedLayer)
+        let sepDecoded = try JSONDecoder().decode(Layer.self, from: sepEncoded)
+        XCTAssertTrue(sepDecoded.transform.separateScaleDimensions)
+        XCTAssertEqual(sepDecoded.transform.scaleX.staticValue, 160.0, accuracy: 1e-6)
+        XCTAssertEqual(sepDecoded.transform.scaleY.staticValue, 75.0, accuracy: 1e-6)
+        XCTAssertEqual(sepDecoded.transform.evaluatedScale(at: .zero), Vec2(x: 160, y: 75))
+
+        // Legacy JSON decoding without separateScaleDimensions / scaleX / scaleY
+        let legacyLayer = Layer(
+            name: "LegacyScale",
+            type: .solid,
+            transform: TransformState(
+                scale: AnimatableProperty(staticValue: Vec2(x: 135, y: 85))
+            ),
+            payload: .solid(color: .white, width: 100, height: 100)
+        )
+        let encoded = try JSONEncoder().encode(legacyLayer)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var transformJSON = try XCTUnwrap(json["transform"] as? [String: Any])
+        transformJSON.removeValue(forKey: "separateScaleDimensions")
+        transformJSON.removeValue(forKey: "scaleX")
+        transformJSON.removeValue(forKey: "scaleY")
+        json["transform"] = transformJSON
+        let strippedData = try JSONSerialization.data(withJSONObject: json)
+        let decodedLegacy = try JSONDecoder().decode(Layer.self, from: strippedData)
+        XCTAssertFalse(decodedLegacy.transform.separateScaleDimensions)
+        XCTAssertEqual(decodedLegacy.transform.scale.staticValue, Vec2(x: 135, y: 85))
+        XCTAssertEqual(decodedLegacy.transform.scaleX.staticValue, 135.0, accuracy: 1e-6)
+        XCTAssertEqual(decodedLegacy.transform.scaleY.staticValue, 85.0, accuracy: 1e-6)
+    }
 }

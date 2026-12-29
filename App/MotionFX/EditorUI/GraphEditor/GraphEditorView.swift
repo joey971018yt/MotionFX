@@ -17,6 +17,8 @@ public struct GraphEditorView: View {
         case positionX = "位置 X"
         case positionY = "位置 Y"
         case scale = "縮放"
+        case scaleX = "縮放 X"
+        case scaleY = "縮放 Y"
         case rotation = "旋轉"
         case opacity = "不透明度"
         public var id: String { rawValue }
@@ -59,6 +61,10 @@ public struct GraphEditorView: View {
 
     private var currentLayer: Layer? { store.selectedLayer }
 
+    private var isScaleTarget: Bool {
+        selectedTarget == .scale || selectedTarget == .scaleX || selectedTarget == .scaleY
+    }
+
     private var currentSegmentInfo: (count: Int, dt: Double, dv: Double)? {
         guard let layer = currentLayer else { return nil }
         switch selectedTarget {
@@ -77,6 +83,16 @@ public struct GraphEditorView: View {
             guard kfs.count >= 2 else { return nil }
             let idx = min(max(0, segmentIndex), kfs.count - 2)
             return (kfs.count - 1, max(0.01, kfs[idx + 1].time.seconds - kfs[idx].time.seconds), kfs[idx + 1].value.x - kfs[idx].value.x)
+        case .scaleX:
+            let kfs = layer.transform.scaleX.keyframes
+            guard kfs.count >= 2 else { return nil }
+            let idx = min(max(0, segmentIndex), kfs.count - 2)
+            return (kfs.count - 1, max(0.01, kfs[idx + 1].time.seconds - kfs[idx].time.seconds), kfs[idx + 1].value - kfs[idx].value)
+        case .scaleY:
+            let kfs = layer.transform.scaleY.keyframes
+            guard kfs.count >= 2 else { return nil }
+            let idx = min(max(0, segmentIndex), kfs.count - 2)
+            return (kfs.count - 1, max(0.01, kfs[idx + 1].time.seconds - kfs[idx].time.seconds), kfs[idx + 1].value - kfs[idx].value)
         case .rotation:
             let kfs = layer.transform.rotation.keyframes
             guard kfs.count >= 2 else { return nil }
@@ -192,18 +208,37 @@ public struct GraphEditorView: View {
 
                 Spacer()
 
-                // X / Y 分離按鈕
+                // X / Y 分離按鈕（依目前曲線目標切換縮放或位置 X/Y 分離）
                 if let layer = currentLayer {
-                    Toggle(isOn: Binding(
-                        get: { layer.transform.separateDimensions },
-                        set: { store.setSeparateDimensions(layerID: layer.id, enabled: $0) }
-                    )) {
-                        Text("X/Y 分離")
-                            .font(.caption.weight(.semibold))
+                    if isScaleTarget {
+                        Toggle(isOn: Binding(
+                            get: { layer.transform.separateScaleDimensions },
+                            set: { enabled in
+                                store.setSeparateScaleDimensions(layerID: layer.id, enabled: enabled)
+                                loadCurveFromSelection()
+                            }
+                        )) {
+                            Text("縮放 X/Y 分離")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+                        .tint(layer.transform.separateScaleDimensions ? .cyan : .gray)
+                    } else {
+                        Toggle(isOn: Binding(
+                            get: { layer.transform.separateDimensions },
+                            set: { enabled in
+                                store.setSeparateDimensions(layerID: layer.id, enabled: enabled)
+                                loadCurveFromSelection()
+                            }
+                        )) {
+                            Text("位置 X/Y 分離")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+                        .tint(layer.transform.separateDimensions ? .cyan : .gray)
                     }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .tint(layer.transform.separateDimensions ? .cyan : .gray)
                 }
             }
         }
@@ -625,6 +660,22 @@ public struct GraphEditorView: View {
                 workingCurve = .fromInfluences(outInfluence: k0.outInfluence, inInfluence: k1.inInfluence)
                 handleLock = k0.handleLock
             }
+        case .scaleX:
+            if layer.transform.scaleX.keyframes.count >= 2 {
+                let idx = min(max(0, segmentIndex), layer.transform.scaleX.keyframes.count - 2)
+                let k0 = layer.transform.scaleX.keyframes[idx]
+                let k1 = layer.transform.scaleX.keyframes[idx + 1]
+                workingCurve = .fromInfluences(outInfluence: k0.outInfluence, inInfluence: k1.inInfluence)
+                handleLock = k0.handleLock
+            }
+        case .scaleY:
+            if layer.transform.scaleY.keyframes.count >= 2 {
+                let idx = min(max(0, segmentIndex), layer.transform.scaleY.keyframes.count - 2)
+                let k0 = layer.transform.scaleY.keyframes[idx]
+                let k1 = layer.transform.scaleY.keyframes[idx + 1]
+                workingCurve = .fromInfluences(outInfluence: k0.outInfluence, inInfluence: k1.inInfluence)
+                handleLock = k0.handleLock
+            }
         case .rotation:
             if layer.transform.rotation.keyframes.count >= 2 {
                 let idx = min(max(0, segmentIndex), layer.transform.rotation.keyframes.count - 2)
@@ -691,6 +742,22 @@ public struct GraphEditorView: View {
                 proj.compositions[cIdx].layers[lIdx].transform.scale.keyframes[idx + 1].inInfluence = inInf
                 proj.compositions[cIdx].layers[lIdx].transform.scale.keyframes[idx].handleLock = handleLock
             }
+        case .scaleX:
+            if proj.compositions[cIdx].layers[lIdx].transform.scaleX.keyframes.count >= 2 {
+                let idx = min(max(0, segmentIndex), proj.compositions[cIdx].layers[lIdx].transform.scaleX.keyframes.count - 2)
+                proj.compositions[cIdx].layers[lIdx].transform.scaleX.keyframes[idx].interpolation = .bezier
+                proj.compositions[cIdx].layers[lIdx].transform.scaleX.keyframes[idx].outInfluence = outInf
+                proj.compositions[cIdx].layers[lIdx].transform.scaleX.keyframes[idx + 1].inInfluence = inInf
+                proj.compositions[cIdx].layers[lIdx].transform.scaleX.keyframes[idx].handleLock = handleLock
+            }
+        case .scaleY:
+            if proj.compositions[cIdx].layers[lIdx].transform.scaleY.keyframes.count >= 2 {
+                let idx = min(max(0, segmentIndex), proj.compositions[cIdx].layers[lIdx].transform.scaleY.keyframes.count - 2)
+                proj.compositions[cIdx].layers[lIdx].transform.scaleY.keyframes[idx].interpolation = .bezier
+                proj.compositions[cIdx].layers[lIdx].transform.scaleY.keyframes[idx].outInfluence = outInf
+                proj.compositions[cIdx].layers[lIdx].transform.scaleY.keyframes[idx + 1].inInfluence = inInf
+                proj.compositions[cIdx].layers[lIdx].transform.scaleY.keyframes[idx].handleLock = handleLock
+            }
         case .rotation:
             if proj.compositions[cIdx].layers[lIdx].transform.rotation.keyframes.count >= 2 {
                 let idx = min(max(0, segmentIndex), proj.compositions[cIdx].layers[lIdx].transform.rotation.keyframes.count - 2)
@@ -723,6 +790,8 @@ public struct GraphEditorView: View {
         guard let layer = currentLayer else { return }
         if selectedTarget == .positionX || selectedTarget == .positionY {
             store.setSeparateDimensions(layerID: layer.id, enabled: true)
+        } else if selectedTarget == .scaleX || selectedTarget == .scaleY {
+            store.setSeparateScaleDimensions(layerID: layer.id, enabled: true)
         }
         let t0 = layer.inPoint
         let t1 = RationalTime.fromSeconds(min(layer.outPoint.seconds, layer.inPoint.seconds + 1.0))
@@ -746,6 +815,16 @@ public struct GraphEditorView: View {
                 proj.compositions[cIdx].layers[lIdx].transform.scale.keyframes = [
                     Keyframe(time: t0, value: Vec2(x: 100, y: 100), interpolation: .bezier, handleLock: handleLock, outInfluence: outInf),
                     Keyframe(time: t1, value: Vec2(x: 140, y: 140), interpolation: .bezier, handleLock: handleLock, inInfluence: inInf)
+                ]
+            case .scaleX:
+                proj.compositions[cIdx].layers[lIdx].transform.scaleX.keyframes = [
+                    Keyframe(time: t0, value: 100.0, interpolation: .bezier, handleLock: handleLock, outInfluence: outInf),
+                    Keyframe(time: t1, value: 140.0, interpolation: .bezier, handleLock: handleLock, inInfluence: inInf)
+                ]
+            case .scaleY:
+                proj.compositions[cIdx].layers[lIdx].transform.scaleY.keyframes = [
+                    Keyframe(time: t0, value: 100.0, interpolation: .bezier, handleLock: handleLock, outInfluence: outInf),
+                    Keyframe(time: t1, value: 140.0, interpolation: .bezier, handleLock: handleLock, inInfluence: inInf)
                 ]
             case .rotation:
                 proj.compositions[cIdx].layers[lIdx].transform.rotation.keyframes = [

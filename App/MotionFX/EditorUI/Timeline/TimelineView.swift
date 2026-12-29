@@ -13,6 +13,11 @@ import UIKit
 public struct TimelineView: View {
     @Bindable private var store: EditorStore
 
+    private enum TrimEdge: Equatable, Sendable {
+        case leading
+        case trailing
+    }
+
     @State private var pixelsPerSecond: CGFloat = 96
     @State private var snapToBeats: Bool = true
     @State private var lastSnappedBeatID: UUID?
@@ -22,6 +27,13 @@ public struct TimelineView: View {
     @State private var dragOriginStartTime: Double = 0
     @State private var dragRowOffset: CGFloat = 0
     @State private var lastDragSnapTarget: Double?
+    @State private var trimmingLayerID: UUID?
+    @State private var trimmingEdge: TrimEdge?
+    @State private var trimOriginInPoint: Double = 0
+    @State private var trimOriginOutPoint: Double = 0
+    @State private var trimOriginCompositionDuration: Double = 0
+    @State private var activeTrimSnapLineTime: Double?
+    @State private var lastTrimSnapTarget: Double?
 
     private let headerWidth: CGFloat = 112
     private let rulerHeight: CGFloat = 28
@@ -37,7 +49,7 @@ public struct TimelineView: View {
     }
 
     private var contentWidth: CGFloat {
-        max(420, CGFloat(compositionDuration) * pixelsPerSecond + 64)
+        max(420, CGFloat(compositionDuration) * pixelsPerSecond + max(120, pixelsPerSecond * 2.0))
     }
 
     private var sortedBeats: [BeatMarker] {
@@ -52,6 +64,15 @@ public struct TimelineView: View {
         }
         .background(Color(red: 0.08, green: 0.08, blue: 0.10))
         .foregroundStyle(.white)
+        .onDisappear {
+            if let activeID = trimmingLayerID {
+                store.endLayerTrim(layerID: activeID)
+                trimmingLayerID = nil
+                trimmingEdge = nil
+                activeTrimSnapLineTime = nil
+                lastTrimSnapTarget = nil
+            }
+        }
     }
 
     // MARK: - 頂部工具列
@@ -242,14 +263,19 @@ public struct TimelineView: View {
 
                         ForEach(store.activeComposition.layers) { layer in
                             let isDragging = (draggingLayerID == layer.id)
+                            let isTrimming = (trimmingLayerID == layer.id)
+                            let activeEdge = isTrimming ? trimmingEdge : nil
                             TimelineTrackRowView(
                                 layer: layer,
                                 isSelected: store.selectedLayerID == layer.id,
                                 isDragging: isDragging,
+                                isTrimming: isTrimming,
+                                isTrimmingTrailing: activeEdge == .trailing,
                                 dragVerticalOffset: isDragging ? dragRowOffset : 0,
                                 draggingTimeLabel: isDragging
                                     ? "\(formatTimecode(layer.inPoint.seconds)) – \(formatTimecode(layer.outPoint.seconds))"
                                     : nil,
+                                trimmingTimeLabel: activeEdge.map { trimHUDLabel(for: layer, edge: $0) },
                                 pixelsPerSecond: pixelsPerSecond,
                                 contentWidth: contentWidth,
                                 rowHeight: trackHeight,
@@ -262,9 +288,21 @@ public struct TimelineView: View {
                                 },
                                 onLongPressDragEnded: { translation in
                                     handleClipDragEnded(layer: layer, translation: translation)
+                                },
+                                onLeadingTrimChanged: { translationX in
+                                    handleTrimChanged(layer: layer, edge: .leading, translationX: translationX)
+                                },
+                                onLeadingTrimEnded: {
+                                    handleTrimEnded(layer: layer)
+                                },
+                                onTrailingTrimChanged: { translationX in
+                                    handleTrimChanged(layer: layer, edge: .trailing, translationX: translationX)
+                                },
+                                onTrailingTrimEnded: {
+                                    handleTrimEnded(layer: layer)
                                 }
                             )
-                            .zIndex(isDragging ? 10 : 0)
+                            .zIndex((isDragging || isTrimming) ? 10 : 0)
                             Divider().overlay(Color.white.opacity(0.06))
                         }
 
@@ -284,6 +322,19 @@ public struct TimelineView: View {
                             .fill(parseHexColor(marker.colorHex).opacity(0.28))
                             .frame(width: 1)
                             .offset(x: CGFloat(marker.time.seconds) * pixelsPerSecond, y: rulerHeight)
+                            .allowsHitTesting(false)
+                    }
+
+                    // 修剪磁吸垂直輔助線
+                    if let snapTime = activeTrimSnapLineTime {
+                        let totalHeight = rulerHeight
+                            + CGFloat(store.activeComposition.layers.count) * (trackHeight + 1)
+                            + waveformHeight
+                        Rectangle()
+                            .fill(Color.cyan)
+                            .frame(width: 1.5, height: max(80, totalHeight))
+                            .shadow(color: Color.cyan.opacity(0.85), radius: 3)
+                            .offset(x: CGFloat(max(0, snapTime)) * pixelsPerSecond - 0.75, y: 0)
                             .allowsHitTesting(false)
                     }
 
@@ -501,7 +552,7 @@ public struct TimelineView: View {
     // MARK: - 長按拖曳片段時間與軌道
 
     private func handleClipDragChanged(layer: Layer, translation: CGSize) {
-        guard !layer.isLocked else { return }
+        guard !layer.isLocked, trimmingLayerID == nil else { return }
         if draggingLayerID != layer.id {
             store.selectedLayerID = layer.id
             draggingLayerID = layer.id
@@ -539,6 +590,143 @@ public struct TimelineView: View {
         draggingLayerID = nil
         dragRowOffset = 0
         lastDragSnapTarget = nil
+    }
+
+    // MARK: - 片段左右邊緣拖曳修剪（Trim Handles）
+
+    private func handleTrimChanged(layer: Layer, edge: TrimEdge, translationX: CGFloat) {
+        let liveLayer = store.activeComposition.layers.first(where: { $0.id == layer.id }) ?? layer
+        guard !liveLayer.isLocked, draggingLayerID == nil else { return }
+
+        if trimmingLayerID != liveLayer.id || trimmingEdge != edge {
+            if let previousID = trimmingLayerID {
+                store.endLayerTrim(layerID: previousID)
+            }
+            store.selectedLayerID = liveLayer.id
+            trimmingLayerID = liveLayer.id
+            trimmingEdge = edge
+            trimOriginInPoint = liveLayer.inPoint.seconds
+            trimOriginOutPoint = liveLayer.outPoint.seconds
+            trimOriginCompositionDuration = compositionDuration
+            activeTrimSnapLineTime = nil
+            lastTrimSnapTarget = nil
+            store.beginLayerTrim(layerID: liveLayer.id)
+            triggerLightHaptic()
+        }
+
+        let deltaSec = Double(translationX) / Double(max(1, pixelsPerSecond))
+        let minDuration = max(0.05, 1.0 / max(1.0, store.activeComposition.fps))
+        let bounds = store.trimBounds(for: liveLayer)
+
+        let newInSec: Double
+        let newOutSec: Double
+        let hitTarget: Double?
+
+        switch edge {
+        case .leading:
+            let maxIn = max(0.0, trimOriginOutPoint - minDuration)
+            let minIn = min(bounds.minIn, maxIn)
+            let rawIn = trimOriginInPoint + deltaSec
+            let snap = snappedTrimTime(
+                rawTime: rawIn,
+                excludingLayerID: liveLayer.id,
+                minTime: minIn,
+                maxTime: maxIn
+            )
+            newInSec = min(max(snap.time, minIn), maxIn)
+            newOutSec = trimOriginOutPoint
+            hitTarget = snap.snappedTarget
+
+        case .trailing:
+            let minOut = trimOriginInPoint + minDuration
+            let maxOut = max(minOut, bounds.maxOut ?? 600.0)
+            let rawOut = trimOriginOutPoint + deltaSec
+            let snap = snappedTrimTime(
+                rawTime: rawOut,
+                excludingLayerID: liveLayer.id,
+                minTime: minOut,
+                maxTime: maxOut
+            )
+            newInSec = trimOriginInPoint
+            newOutSec = min(max(snap.time, minOut), maxOut)
+            hitTarget = snap.snappedTarget
+        }
+
+        if let hitTarget {
+            activeTrimSnapLineTime = hitTarget
+            if lastTrimSnapTarget == nil || abs((lastTrimSnapTarget ?? -1) - hitTarget) > 1e-4 {
+                lastTrimSnapTarget = hitTarget
+                triggerLightHaptic()
+            }
+        } else {
+            activeTrimSnapLineTime = nil
+            lastTrimSnapTarget = nil
+        }
+
+        store.updateLayerTrimDuringDrag(
+            layerID: liveLayer.id,
+            inPoint: .fromSeconds(newInSec),
+            outPoint: .fromSeconds(newOutSec),
+            allowExtendComposition: true
+        )
+    }
+
+    private func handleTrimEnded(layer: Layer) {
+        guard trimmingLayerID == layer.id else { return }
+        store.endLayerTrim(layerID: layer.id)
+        trimmingLayerID = nil
+        trimmingEdge = nil
+        activeTrimSnapLineTime = nil
+        lastTrimSnapTarget = nil
+    }
+
+    private func snappedTrimTime(
+        rawTime: Double,
+        excludingLayerID: UUID,
+        minTime: Double,
+        maxTime: Double
+    ) -> (time: Double, snappedTarget: Double?) {
+        guard snapToBeats else {
+            return (rawTime, nil)
+        }
+        let threshold = Double(10.0 / max(1, pixelsPerSecond))
+        var targets: [Double] = [
+            0.0,
+            trimOriginCompositionDuration,
+            store.playheadTime.seconds
+        ]
+        targets.append(contentsOf: sortedBeats.map { $0.time.seconds })
+        for other in store.activeComposition.layers where other.id != excludingLayerID {
+            targets.append(other.inPoint.seconds)
+            targets.append(other.outPoint.seconds)
+        }
+
+        var bestTime = rawTime
+        var bestDist = threshold + 1e-9
+        var hitTarget: Double?
+
+        for target in targets {
+            guard target >= minTime - 1e-6 && target <= maxTime + 1e-6 else { continue }
+            let dist = abs(rawTime - target)
+            if dist <= threshold && dist < bestDist {
+                bestDist = dist
+                bestTime = min(max(target, minTime), maxTime)
+                hitTarget = bestTime
+            }
+        }
+
+        return (bestTime, hitTarget)
+    }
+
+    private func trimHUDLabel(for layer: Layer, edge: TrimEdge) -> String {
+        let durationSec = max(0, layer.outPoint.seconds - layer.inPoint.seconds)
+        let durationText = String(format: "%05.2fs", durationSec)
+        switch edge {
+        case .leading:
+            return "入點 \(formatTimecode(layer.inPoint.seconds)) · 時長 \(durationText)"
+        case .trailing:
+            return "出點 \(formatTimecode(layer.outPoint.seconds)) · 時長 \(durationText)"
+        }
     }
 
     private func snappedClipInPoint(rawIn: Double, duration: Double) -> Double {
@@ -767,8 +955,11 @@ private struct TimelineTrackRowView: View {
     let layer: Layer
     let isSelected: Bool
     let isDragging: Bool
+    let isTrimming: Bool
+    let isTrimmingTrailing: Bool
     let dragVerticalOffset: CGFloat
     let draggingTimeLabel: String?
+    let trimmingTimeLabel: String?
     let pixelsPerSecond: CGFloat
     let contentWidth: CGFloat
     let rowHeight: CGFloat
@@ -776,6 +967,10 @@ private struct TimelineTrackRowView: View {
     let onTap: () -> Void
     let onLongPressDragChanged: (CGSize) -> Void
     let onLongPressDragEnded: (CGSize) -> Void
+    let onLeadingTrimChanged: (CGFloat) -> Void
+    let onLeadingTrimEnded: () -> Void
+    let onTrailingTrimChanged: (CGFloat) -> Void
+    let onTrailingTrimEnded: () -> Void
 
     private var keyframeTimes: [Double] {
         var times: [Double] = []
@@ -783,6 +978,8 @@ private struct TimelineTrackRowView: View {
         times.append(contentsOf: layer.transform.positionX.keyframes.map { $0.time.seconds })
         times.append(contentsOf: layer.transform.positionY.keyframes.map { $0.time.seconds })
         times.append(contentsOf: layer.transform.scale.keyframes.map { $0.time.seconds })
+        times.append(contentsOf: layer.transform.scaleX.keyframes.map { $0.time.seconds })
+        times.append(contentsOf: layer.transform.scaleY.keyframes.map { $0.time.seconds })
         times.append(contentsOf: layer.transform.rotation.keyframes.map { $0.time.seconds })
         times.append(contentsOf: layer.transform.opacity.keyframes.map { $0.time.seconds })
         if let remap = layer.timeRemap {
@@ -811,11 +1008,17 @@ private struct TimelineTrackRowView: View {
     var body: some View {
         let startX = CGFloat(max(0, layer.inPoint.seconds)) * pixelsPerSecond
         let durationWidth = max(18, CGFloat(max(0, layer.outPoint.seconds - layer.inPoint.seconds)) * pixelsPerSecond)
+        let trimHandleWidth = min(18, max(12, durationWidth * 0.30))
         let barColor = trackColor(for: layer.type)
         let clampedOffsetY = max(-rowHeight * 2, min(rowHeight * 2, dragVerticalOffset))
+        let isActiveClip = isDragging || isTrimming
+        let trimHUDAlignment: Alignment = (isTrimmingTrailing && (startX + durationWidth) >= 180)
+            ? .topTrailing
+            : .topLeading
         let longPressDrag = LongPressGesture(minimumDuration: 0.25)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTracks")))
             .onChanged { value in
+                guard !isTrimming else { return }
                 switch value {
                 case .second(true, let drag):
                     onLongPressDragChanged(drag?.translation ?? .zero)
@@ -824,6 +1027,7 @@ private struct TimelineTrackRowView: View {
                 }
             }
             .onEnded { value in
+                guard !isTrimming else { return }
                 switch value {
                 case .second(true, let drag):
                     onLongPressDragEnded(drag?.translation ?? .zero)
@@ -840,12 +1044,12 @@ private struct TimelineTrackRowView: View {
             // 片段條
             ZStack(alignment: .bottomLeading) {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(barColor.opacity(isDragging ? 0.56 : (layer.isEnabled ? 0.34 : 0.14)))
+                    .fill(barColor.opacity(isActiveClip ? 0.56 : (layer.isEnabled ? 0.34 : 0.14)))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(
-                                isDragging ? Color.cyan : (isSelected ? Color.white : barColor.opacity(0.75)),
-                                lineWidth: isDragging ? 2.2 : (isSelected ? 1.5 : 1)
+                                isActiveClip ? Color.cyan : (isSelected ? Color.white : barColor.opacity(0.75)),
+                                lineWidth: isActiveClip ? 2.2 : (isSelected ? 1.5 : 1)
                             )
                     )
 
@@ -900,7 +1104,7 @@ private struct TimelineTrackRowView: View {
                     }
                     Spacer(minLength: 4)
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, (!layer.isLocked && (isSelected || isTrimming)) ? 12 : 8)
                 .frame(maxHeight: .infinity, alignment: .center)
 
                 // 綠色 RIFE 預烘焙快取進度條
@@ -919,8 +1123,21 @@ private struct TimelineTrackRowView: View {
                 }
             }
             .frame(width: durationWidth, height: rowHeight - 8)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .gesture(longPressDrag)
+            .overlay(alignment: .leading) {
+                if !layer.isLocked {
+                    trimHandle(isLeading: true, hitWidth: trimHandleWidth)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if !layer.isLocked {
+                    trimHandle(isLeading: false, hitWidth: trimHandleWidth)
+                }
+            }
             .scaleEffect(isDragging ? 1.02 : 1.0)
-            .shadow(color: isDragging ? Color.cyan.opacity(0.45) : .clear, radius: isDragging ? 8 : 0)
+            .shadow(color: isActiveClip ? Color.cyan.opacity(0.45) : .clear, radius: isDragging ? 8 : (isTrimming ? 6 : 0))
             .overlay(alignment: .topLeading) {
                 if isDragging, let label = draggingTimeLabel {
                     Text(label)
@@ -934,10 +1151,21 @@ private struct TimelineTrackRowView: View {
                         .allowsHitTesting(false)
                 }
             }
+            .overlay(alignment: trimHUDAlignment) {
+                if isTrimming, let label = trimmingTimeLabel {
+                    Text(label)
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color.cyan, in: Capsule())
+                        .shadow(color: Color.black.opacity(0.45), radius: 3, y: 1)
+                        .offset(y: -20)
+                        .fixedSize()
+                        .allowsHitTesting(false)
+                }
+            }
             .offset(x: startX, y: isDragging ? clampedOffsetY : 0)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onTap)
-            .gesture(longPressDrag)
 
             // 關鍵幀菱形
             ForEach(Array(keyframeTimes.enumerated()), id: \.offset) { _, timeSec in
@@ -952,6 +1180,62 @@ private struct TimelineTrackRowView: View {
         }
         .frame(width: contentWidth, height: rowHeight)
         .background(isSelected ? Color.white.opacity(0.04) : Color.clear)
+    }
+
+    @ViewBuilder
+    private func trimHandle(isLeading: Bool, hitWidth: CGFloat) -> some View {
+        let isActiveEdge = isTrimming && (isLeading ? !isTrimmingTrailing : isTrimmingTrailing)
+        let isHighlighted = isSelected || isTrimming
+        let bracketWidth: CGFloat = isActiveEdge ? 9 : (isHighlighted ? 7 : 4)
+        let bracketFill: Color = isActiveEdge
+            ? Color.cyan
+            : (isHighlighted ? Color.white.opacity(0.92) : Color.white.opacity(0.28))
+        let gripColor: Color = isActiveEdge
+            ? Color.black.opacity(0.85)
+            : (isHighlighted ? Color.black.opacity(0.65) : Color.white.opacity(0.70))
+
+        ZStack(alignment: isLeading ? .leading : .trailing) {
+            Color.clear
+            UnevenRoundedRectangle(
+                topLeadingRadius: isLeading ? 6 : 1.5,
+                bottomLeadingRadius: isLeading ? 6 : 1.5,
+                bottomTrailingRadius: isLeading ? 1.5 : 6,
+                topTrailingRadius: isLeading ? 1.5 : 6,
+                style: .continuous
+            )
+            .fill(bracketFill)
+            .frame(width: bracketWidth, height: rowHeight - 8)
+            .overlay {
+                Capsule()
+                    .fill(gripColor)
+                    .frame(width: isHighlighted ? 2 : 1.5, height: isActiveEdge ? 16 : (isHighlighted ? 14 : 10))
+            }
+            .shadow(color: isActiveEdge ? Color.cyan.opacity(0.65) : .clear, radius: isActiveEdge ? 4 : 0)
+        }
+        .frame(width: hitWidth, height: rowHeight - 8)
+        .contentShape(Rectangle())
+        .opacity(isDragging ? 0 : 1)
+        .allowsHitTesting(!isDragging)
+        .onTapGesture(perform: onTap)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 2, coordinateSpace: .named("timelineTracks"))
+                .onChanged { value in
+                    guard !isDragging else { return }
+                    if isLeading {
+                        onLeadingTrimChanged(value.translation.width)
+                    } else {
+                        onTrailingTrimChanged(value.translation.width)
+                    }
+                }
+                .onEnded { _ in
+                    if isLeading {
+                        onLeadingTrimEnded()
+                    } else {
+                        onTrailingTrimEnded()
+                    }
+                }
+        )
+        .accessibilityLabel(isLeading ? "修剪片段入點" : "修剪片段出點")
     }
 
     private func trackColor(for type: LayerType) -> Color {

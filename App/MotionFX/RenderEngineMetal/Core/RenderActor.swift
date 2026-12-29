@@ -369,13 +369,32 @@ public actor RenderActor {
     ) throws -> any MTLTexture {
         let shutterAngle = layer.transform.shutterAngleOverride ?? comp.shutterAngle
         let shutterDurationSec = max(0.0, shutterAngle / 360.0) / max(comp.fps, 1.0)
+        let srcSize = Vec2(
+            x: Double(max(1, logicalLayerSize.width)),
+            y: Double(max(1, logicalLayerSize.height))
+        )
 
-        let mCenter = LayerTransformResolver.worldMatrix(for: layer.id, in: comp.layers, at: evaluationTime)
+        let mCenter = LayerTransformResolver.contentToWorldMatrix(
+            for: layer,
+            in: comp,
+            sourceSize: srcSize,
+            at: evaluationTime
+        )
         var effectiveSamples = 1
         if requestedSamples > 1 && shutterDurationSec > 1e-6 {
             let halfShutter = RationalTime.fromSeconds(shutterDurationSec * 0.5)
-            let mStart = LayerTransformResolver.worldMatrix(for: layer.id, in: comp.layers, at: evaluationTime - halfShutter)
-            let mEnd = LayerTransformResolver.worldMatrix(for: layer.id, in: comp.layers, at: evaluationTime + halfShutter)
+            let mStart = LayerTransformResolver.contentToWorldMatrix(
+                for: layer,
+                in: comp,
+                sourceSize: srcSize,
+                at: evaluationTime - halfShutter
+            )
+            let mEnd = LayerTransformResolver.contentToWorldMatrix(
+                for: layer,
+                in: comp,
+                sourceSize: srcSize,
+                at: evaluationTime + halfShutter
+            )
             let disp = maxCornerDisplacement(
                 from: mStart,
                 mid: mCenter,
@@ -419,7 +438,12 @@ public actor RenderActor {
             let frac = Double(i) / Double(effectiveSamples - 1) - 0.5
             let subTime = evaluationTime + RationalTime.fromSeconds(frac * shutterDurationSec)
             let subLocalTime = subTime - layer.startTime
-            let subMatrix = LayerTransformResolver.worldMatrix(for: layer.id, in: comp.layers, at: subTime)
+            let subMatrix = LayerTransformResolver.contentToWorldMatrix(
+                for: layer,
+                in: comp,
+                sourceSize: srcSize,
+                at: subTime
+            )
             let subOpacity = Float(layer.transform.opacity.evaluate(at: subLocalTime) / 100.0)
 
             try encodeCompositePass(
