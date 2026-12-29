@@ -609,6 +609,10 @@ public struct GraphEditorView: View {
         let clipDuration = max(0.1, clipEnd - clipStart)
         let chips = activeKeyframeChips
         let clampedSegIdx = chips.count >= 2 ? min(max(0, segmentIndex), chips.count - 2) : 0
+        let snapEnabled = store.isTimelineSnapEnabled
+        let snapFill: Color = snapEnabled ? Color.cyan.opacity(0.20) : Color.white.opacity(0.07)
+        let snapFg: Color = snapEnabled ? Color.cyan : Color.secondary
+        let footerHint: String = chips.isEmpty ? "拖曳白色指針移動播放頭" : "點擊兩點之間可切換編輯區段"
 
         return VStack(spacing: 6) {
             HStack(spacing: 6) {
@@ -651,11 +655,8 @@ public struct GraphEditorView: View {
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(
-                        store.isTimelineSnapEnabled ? Color.cyan.opacity(0.20) : Color.white.opacity(0.07),
-                        in: Capsule()
-                    )
-                    .foregroundStyle(store.isTimelineSnapEnabled ? Color.cyan : Color.secondary)
+                    .background(snapFill, in: Capsule())
+                    .foregroundStyle(snapFg)
                 }
                 .buttonStyle(.plain)
             }
@@ -677,7 +678,7 @@ public struct GraphEditorView: View {
 
                 Spacer()
 
-                Text(chips.isEmpty ? "拖曳白色指針移動播放頭" : "點擊兩點之間可切換編輯區段")
+                Text(footerHint)
                     .font(.system(size: 9.5))
                     .foregroundStyle(Color.secondary.opacity(0.85))
                     .lineLimit(1)
@@ -721,65 +722,16 @@ public struct GraphEditorView: View {
 
             ZStack(alignment: .topLeading) {
                 Canvas { context, _ in
-                    // 背景軌道條
-                    let trackRect = CGRect(x: trackMinX, y: trackCenterY - 11, width: trackWidth, height: 22)
-                    let trackPath = Path(roundedRect: trackRect, cornerRadius: 6)
-                    context.fill(trackPath, with: .color(.black.opacity(0.48)))
-                    context.stroke(trackPath, with: .color(.white.opacity(0.14)), lineWidth: 1)
-
-                    // 四等分刻度線
-                    for tick in 1...3 {
-                        let tx = trackMinX + trackWidth * (CGFloat(tick) / 4.0)
-                        var tickPath = Path()
-                        tickPath.move(to: CGPoint(x: tx, y: trackRect.minY + 4))
-                        tickPath.addLine(to: CGPoint(x: tx, y: trackRect.maxY - 4))
-                        context.stroke(tickPath, with: .color(.white.opacity(0.10)), lineWidth: 1)
-                    }
-
-                    // 區段高亮條（青色標示目前編輯的 [segmentIndex -> segmentIndex + 1]）
-                    if chips.count >= 2 {
-                        for idx in 0..<(chips.count - 1) {
-                            let t0 = layer.startTime.seconds + chips[idx].time.seconds
-                            let t1 = layer.startTime.seconds + chips[idx + 1].time.seconds
-                            let x0 = xForCompTime(t0)
-                            let x1 = xForCompTime(t1)
-                            let spanRect = CGRect(
-                                x: min(x0, x1),
-                                y: trackCenterY - 10,
-                                width: max(2, abs(x1 - x0)),
-                                height: 20
-                            )
-                            let spanPath = Path(roundedRect: spanRect, cornerRadius: 4)
-                            if idx == clampedSegIdx {
-                                context.fill(spanPath, with: .color(.cyan.opacity(0.32)))
-                                context.stroke(spanPath, with: .color(.cyan), lineWidth: 1.5)
-                                var centerLine = Path()
-                                centerLine.move(to: CGPoint(x: x0, y: trackCenterY))
-                                centerLine.addLine(to: CGPoint(x: x1, y: trackCenterY))
-                                context.stroke(centerLine, with: .color(.cyan.opacity(0.85)), lineWidth: 2)
-                            } else {
-                                context.fill(spanPath, with: .color(.white.opacity(0.08)))
-                                var centerLine = Path()
-                                centerLine.move(to: CGPoint(x: x0, y: trackCenterY))
-                                centerLine.addLine(to: CGPoint(x: x1, y: trackCenterY))
-                                context.stroke(centerLine, with: .color(.white.opacity(0.24)), lineWidth: 1)
-                            }
-                        }
-                    }
-
-                    // 磁吸輔助光暈線
-                    if let snapSec = miniTimelineSnapTime {
-                        let sx = xForCompTime(snapSec)
-                        var halo = Path()
-                        halo.move(to: CGPoint(x: sx, y: 2))
-                        halo.addLine(to: CGPoint(x: sx, y: 46))
-                        context.stroke(halo, with: .color(.cyan.opacity(0.30)), lineWidth: 6)
-
-                        var snapLine = Path()
-                        snapLine.move(to: CGPoint(x: sx, y: 2))
-                        snapLine.addLine(to: CGPoint(x: sx, y: 46))
-                        context.stroke(snapLine, with: .color(.cyan), lineWidth: 1.6)
-                    }
+                    drawMiniTimelineCanvas(
+                        context: &context,
+                        layer: layer,
+                        trackMinX: trackMinX,
+                        trackWidth: trackWidth,
+                        trackCenterY: trackCenterY,
+                        chips: chips,
+                        clampedSegIdx: clampedSegIdx,
+                        xForCompTime: xForCompTime
+                    )
                 }
                 .contentShape(Rectangle())
                 .highPriorityGesture(
@@ -816,67 +768,164 @@ public struct GraphEditorView: View {
                 ForEach(chips) { chip in
                     let compSec = layer.startTime.seconds + chip.time.seconds
                     let dx = xForCompTime(compSec)
-                    let isEndpoint = chips.count >= 2 && (chip.index == clampedSegIdx || chip.index == clampedSegIdx + 1)
-                    let isAtPlayhead = abs(compSec - store.playheadTime.seconds) < 0.015
-
-                    Button {
-                        store.playheadTime = max(.zero, layer.startTime + chip.time)
-                        if chips.count >= 2 {
-                            segmentIndex = min(chip.index, chips.count - 2)
-                            loadCurveFromSelection()
-                        }
-                        triggerLightHaptic()
-                    } label: {
-                        ZStack {
-                            if isEndpoint {
-                                Rectangle()
-                                    .fill(Color.cyan.opacity(0.35))
-                                    .frame(width: 15, height: 15)
-                                    .rotationEffect(.degrees(45))
-                            }
-                            Rectangle()
-                                .fill(Color.yellow)
-                                .frame(width: isEndpoint ? 11 : 9, height: isEndpoint ? 11 : 9)
-                                .overlay(
-                                    Rectangle()
-                                        .stroke(
-                                            isEndpoint ? Color.cyan : (isAtPlayhead ? Color.white : Color.black.opacity(0.7)),
-                                            lineWidth: isEndpoint ? 2.0 : 1.2
-                                        )
-                                )
-                                .rotationEffect(.degrees(45))
-                                .shadow(color: isEndpoint ? Color.cyan.opacity(0.75) : Color.black.opacity(0.5), radius: isEndpoint ? 4 : 2)
-                        }
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .position(x: dx, y: trackCenterY)
-                    .accessibilityLabel("關鍵幀 \(chip.index + 1)")
+                    miniTimelineDiamondButton(
+                        chip: chip,
+                        layer: layer,
+                        compSec: compSec,
+                        dx: dx,
+                        trackCenterY: trackCenterY,
+                        chipsCount: chips.count,
+                        clampedSegIdx: clampedSegIdx
+                    )
                 }
 
                 // 可拖曳播放頭指針（白色垂直線＋頂部把手；不攔截下方菱形點擊，頂部把手區域直接由軌道拖曳手勢承接）
-                ZStack(alignment: .top) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(isSnapped ? Color.cyan : Color.white)
-                        .frame(width: 14, height: 11)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 3)
-                                .stroke(Color.black.opacity(0.45), lineWidth: 0.8)
-                        )
-                        .shadow(color: (isSnapped ? Color.cyan : Color.white).opacity(0.45), radius: 3)
-
-                    Rectangle()
-                        .fill(isSnapped ? Color.cyan : Color.white)
-                        .frame(width: 2, height: 35)
-                        .offset(y: 10)
-                }
-                .frame(width: 16, height: 46, alignment: .top)
-                .position(x: playheadX, y: 23)
-                .allowsHitTesting(false)
+                miniTimelinePlayheadNeedle(playheadX: playheadX, isSnapped: isSnapped)
             }
         }
         .frame(height: 46)
+    }
+
+    private func drawMiniTimelineCanvas(
+        context: inout GraphicsContext,
+        layer: Layer,
+        trackMinX: CGFloat,
+        trackWidth: CGFloat,
+        trackCenterY: CGFloat,
+        chips: [KeyframeChip],
+        clampedSegIdx: Int,
+        xForCompTime: (Double) -> CGFloat
+    ) {
+        // 背景軌道條
+        let trackRect = CGRect(x: trackMinX, y: trackCenterY - 11, width: trackWidth, height: 22)
+        let trackPath = Path(roundedRect: trackRect, cornerRadius: 6)
+        context.fill(trackPath, with: .color(.black.opacity(0.48)))
+        context.stroke(trackPath, with: .color(.white.opacity(0.14)), lineWidth: 1)
+
+        // 四等分刻度線
+        for tick in 1...3 {
+            let tx = trackMinX + trackWidth * (CGFloat(tick) / 4.0)
+            var tickPath = Path()
+            tickPath.move(to: CGPoint(x: tx, y: trackRect.minY + 4))
+            tickPath.addLine(to: CGPoint(x: tx, y: trackRect.maxY - 4))
+            context.stroke(tickPath, with: .color(.white.opacity(0.10)), lineWidth: 1)
+        }
+
+        // 區段高亮條（青色標示目前編輯的 [segmentIndex -> segmentIndex + 1]）
+        if chips.count >= 2 {
+            for idx in 0..<(chips.count - 1) {
+                let t0 = layer.startTime.seconds + chips[idx].time.seconds
+                let t1 = layer.startTime.seconds + chips[idx + 1].time.seconds
+                let x0 = xForCompTime(t0)
+                let x1 = xForCompTime(t1)
+                let spanRect = CGRect(
+                    x: min(x0, x1),
+                    y: trackCenterY - 10,
+                    width: max(2, abs(x1 - x0)),
+                    height: 20
+                )
+                let spanPath = Path(roundedRect: spanRect, cornerRadius: 4)
+                if idx == clampedSegIdx {
+                    context.fill(spanPath, with: .color(.cyan.opacity(0.32)))
+                    context.stroke(spanPath, with: .color(.cyan), lineWidth: 1.5)
+                    var centerLine = Path()
+                    centerLine.move(to: CGPoint(x: x0, y: trackCenterY))
+                    centerLine.addLine(to: CGPoint(x: x1, y: trackCenterY))
+                    context.stroke(centerLine, with: .color(.cyan.opacity(0.85)), lineWidth: 2)
+                } else {
+                    context.fill(spanPath, with: .color(.white.opacity(0.08)))
+                    var centerLine = Path()
+                    centerLine.move(to: CGPoint(x: x0, y: trackCenterY))
+                    centerLine.addLine(to: CGPoint(x: x1, y: trackCenterY))
+                    context.stroke(centerLine, with: .color(.white.opacity(0.24)), lineWidth: 1)
+                }
+            }
+        }
+
+        // 磁吸輔助光暈線
+        if let snapSec = miniTimelineSnapTime {
+            let sx = xForCompTime(snapSec)
+            var halo = Path()
+            halo.move(to: CGPoint(x: sx, y: 2))
+            halo.addLine(to: CGPoint(x: sx, y: 46))
+            context.stroke(halo, with: .color(.cyan.opacity(0.30)), lineWidth: 6)
+
+            var snapLine = Path()
+            snapLine.move(to: CGPoint(x: sx, y: 2))
+            snapLine.addLine(to: CGPoint(x: sx, y: 46))
+            context.stroke(snapLine, with: .color(.cyan), lineWidth: 1.6)
+        }
+    }
+
+    private func miniTimelineDiamondButton(
+        chip: KeyframeChip,
+        layer: Layer,
+        compSec: Double,
+        dx: CGFloat,
+        trackCenterY: CGFloat,
+        chipsCount: Int,
+        clampedSegIdx: Int
+    ) -> some View {
+        let isEndpoint = chipsCount >= 2 && (chip.index == clampedSegIdx || chip.index == clampedSegIdx + 1)
+        let isAtPlayhead = abs(compSec - store.playheadTime.seconds) < 0.015
+        let diamondSize: CGFloat = isEndpoint ? 11 : 9
+        let strokeColor: Color = isEndpoint ? .cyan : (isAtPlayhead ? .white : Color.black.opacity(0.7))
+        let strokeWidth: CGFloat = isEndpoint ? 2.0 : 1.2
+        let shadowColor: Color = isEndpoint ? Color.cyan.opacity(0.75) : Color.black.opacity(0.5)
+        let shadowRadius: CGFloat = isEndpoint ? 4 : 2
+
+        return Button {
+            store.playheadTime = max(.zero, layer.startTime + chip.time)
+            if chipsCount >= 2 {
+                segmentIndex = min(chip.index, chipsCount - 2)
+                loadCurveFromSelection()
+            }
+            triggerLightHaptic()
+        } label: {
+            ZStack {
+                if isEndpoint {
+                    Rectangle()
+                        .fill(Color.cyan.opacity(0.35))
+                        .frame(width: 15, height: 15)
+                        .rotationEffect(.degrees(45))
+                }
+                Rectangle()
+                    .fill(Color.yellow)
+                    .frame(width: diamondSize, height: diamondSize)
+                    .overlay(Rectangle().stroke(strokeColor, lineWidth: strokeWidth))
+                    .rotationEffect(.degrees(45))
+                    .shadow(color: shadowColor, radius: shadowRadius)
+            }
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .position(x: dx, y: trackCenterY)
+        .accessibilityLabel("關鍵幀 \(chip.index + 1)")
+    }
+
+    private func miniTimelinePlayheadNeedle(playheadX: CGFloat, isSnapped: Bool) -> some View {
+        let needleColor: Color = isSnapped ? .cyan : .white
+        let shadowColor: Color = needleColor.opacity(0.45)
+
+        return ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(needleColor)
+                .frame(width: 14, height: 11)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3)
+                        .stroke(Color.black.opacity(0.45), lineWidth: 0.8)
+                )
+                .shadow(color: shadowColor, radius: 3)
+
+            Rectangle()
+                .fill(needleColor)
+                .frame(width: 2, height: 35)
+                .offset(y: 10)
+        }
+        .frame(width: 16, height: 46, alignment: .top)
+        .position(x: playheadX, y: 23)
+        .allowsHitTesting(false)
     }
 
     // MARK: - 即時「當前時間＆參數數值滑桿」＋白話關鍵幀動作列
@@ -892,172 +941,33 @@ public struct GraphEditorView: View {
         let localSec = max(0.0, (store.playheadTime - layer.startTime).seconds)
         let hasPrev = chips.contains { $0.time.seconds < localSec - 0.005 }
         let hasNext = chips.contains { $0.time.seconds > localSec + 0.005 }
+        let hasAnyKeyframes = !chips.isEmpty
 
         return VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Label("當前時間 \(store.currentTimecodeFormatted)", systemImage: "clock")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .lineLimit(1)
+            valueControlHeader(
+                currentVal: currentVal,
+                unit: meta.unit,
+                hasKFAtPlayhead: hasKFAtPlayhead
+            )
 
-                Spacer(minLength: 6)
+            valueControlSlider(
+                layer: layer,
+                target: target,
+                currentVal: currentVal,
+                sliderMin: sliderMin,
+                sliderMax: sliderMax,
+                hasKFAtPlayhead: hasKFAtPlayhead,
+                hasAnyKeyframes: hasAnyKeyframes
+            )
 
-                Text(Self.formattedScalarValue(currentVal, unit: meta.unit))
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(hasKFAtPlayhead ? Color.yellow : Color.cyan)
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(
-                        (hasKFAtPlayhead ? Color.yellow : Color.cyan).opacity(0.16),
-                        in: Capsule()
-                    )
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Slider(
-                    value: Binding(
-                        get: { currentVal.clamped(to: sliderMin...sliderMax) },
-                        set: { newVal in
-                            store.setScalarValue(
-                                layerID: layer.id,
-                                target: target,
-                                value: newVal,
-                                isContinuous: isValueSliderDragging
-                            )
-                        }
-                    ),
-                    in: sliderMin...sliderMax,
-                    onEditingChanged: { editing in
-                        if editing {
-                            isValueSliderDragging = true
-                            valueSliderEditingTransform = isTransformTarget
-                            if valueSliderEditingTransform {
-                                store.beginTransformSliderEdit(label: "調整\(activeTargetTitle)")
-                            } else {
-                                store.beginEffectParameterEdit(label: "調整\(activeTargetTitle)")
-                            }
-                        } else {
-                            isValueSliderDragging = false
-                            if valueSliderEditingTransform {
-                                store.endTransformSliderEdit()
-                            } else {
-                                store.endEffectParameterEdit()
-                            }
-                            clampSegmentIndexIfNeeded()
-                            loadCurveFromSelection()
-                        }
-                    }
-                )
-                .tint(hasKFAtPlayhead ? .yellow : .cyan)
-
-                HStack(spacing: 6) {
-                    Text(
-                        chips.isEmpty
-                            ? "先建立起點關鍵幀，再移至別的時間拉動滑桿即可自動插幀"
-                            : "移動播放頭後拉動此滑桿，將自動新增／更新關鍵幀"
-                    )
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
-
-                    Spacer(minLength: 4)
-
-                    Text("\(Self.formattedCompactBound(sliderMin))–\(Self.formattedCompactBound(sliderMax))")
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(Color.secondary.opacity(0.8))
-                        .lineLimit(1)
-                }
-            }
-
-            // 白話關鍵幀操作列
-            HStack(spacing: 6) {
-                Button {
-                    store.stepToKeyframe(layerID: layer.id, target: target, next: false)
-                    focusSegmentForCurrentPlayhead()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 12, weight: .bold))
-                        .frame(minWidth: 32, minHeight: 32)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(hasPrev ? Color.white : Color.white.opacity(0.3))
-                .disabled(!hasPrev)
-                .accessibilityLabel("上一個關鍵幀")
-
-                Button {
-                    store.toggleKeyframeAtPlayhead(layerID: layer.id, target: target)
-                    clampSegmentIndexIfNeeded()
-                    loadCurveFromSelection()
-                    triggerLightHaptic()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: hasKFAtPlayhead ? "trash" : "diamond.fill")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(hasKFAtPlayhead ? "刪除此關鍵幀" : "＋ 在此時間新增關鍵幀")
-                            .font(.system(size: 12, weight: .bold))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 32)
-                    .padding(.horizontal, 8)
-                    .background(
-                        (hasKFAtPlayhead ? Color.orange : Color.cyan).opacity(0.22),
-                        in: RoundedRectangle(cornerRadius: 7)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7)
-                            .stroke(
-                                hasKFAtPlayhead ? Color.orange.opacity(0.85) : Color.cyan.opacity(0.85),
-                                lineWidth: 1
-                            )
-                    )
-                    .foregroundStyle(hasKFAtPlayhead ? Color.orange : Color.cyan)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.stepToKeyframe(layerID: layer.id, target: target, next: true)
-                    focusSegmentForCurrentPlayhead()
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .bold))
-                        .frame(minWidth: 32, minHeight: 32)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(hasNext ? Color.white : Color.white.opacity(0.3))
-                .disabled(!hasNext)
-                .accessibilityLabel("下一個關鍵幀")
-
-                Button {
-                    clearAllKeyframes()
-                } label: {
-                    Text("清除")
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .frame(minWidth: 42, minHeight: 32)
-                        .padding(.horizontal, 6)
-                        .background(
-                            chips.isEmpty ? Color.white.opacity(0.04) : Color.red.opacity(0.16),
-                            in: RoundedRectangle(cornerRadius: 7)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7)
-                                .stroke(
-                                    chips.isEmpty ? Color.white.opacity(0.08) : Color.red.opacity(0.6),
-                                    lineWidth: 0.9
-                                )
-                        )
-                        .foregroundStyle(chips.isEmpty ? Color.white.opacity(0.3) : Color.red)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(chips.isEmpty)
-            }
+            keyframeActionRow(
+                layer: layer,
+                target: target,
+                hasKFAtPlayhead: hasKFAtPlayhead,
+                hasPrev: hasPrev,
+                hasNext: hasNext,
+                hasAnyKeyframes: hasAnyKeyframes
+            )
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -1066,6 +976,192 @@ public struct GraphEditorView: View {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(Color.white.opacity(0.10), lineWidth: 0.8)
         )
+    }
+
+    private func valueControlHeader(
+        currentVal: Double,
+        unit: String,
+        hasKFAtPlayhead: Bool
+    ) -> some View {
+        let accentColor: Color = hasKFAtPlayhead ? .yellow : .cyan
+        let badgeFill: Color = accentColor.opacity(0.16)
+        let formattedValue = Self.formattedScalarValue(currentVal, unit: unit)
+
+        return HStack(spacing: 8) {
+            Label("當前時間 \(store.currentTimecodeFormatted)", systemImage: "clock")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.92))
+                .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            Text(formattedValue)
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundStyle(accentColor)
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(badgeFill, in: Capsule())
+        }
+    }
+
+    private func valueControlSlider(
+        layer: Layer,
+        target: GraphCurveTarget,
+        currentVal: Double,
+        sliderMin: Double,
+        sliderMax: Double,
+        hasKFAtPlayhead: Bool,
+        hasAnyKeyframes: Bool
+    ) -> some View {
+        let tintColor: Color = hasKFAtPlayhead ? .yellow : .cyan
+        let hintText: String = hasAnyKeyframes
+            ? "移動播放頭後拉動此滑桿，將自動新增／更新關鍵幀"
+            : "先建立起點關鍵幀，再移至別的時間拉動滑桿即可自動插幀"
+        let rangeLabel = "\(Self.formattedCompactBound(sliderMin))–\(Self.formattedCompactBound(sliderMax))"
+        let sliderBinding = Binding<Double>(
+            get: { currentVal.clamped(to: sliderMin...sliderMax) },
+            set: { newVal in
+                store.setScalarValue(
+                    layerID: layer.id,
+                    target: target,
+                    value: newVal,
+                    isContinuous: isValueSliderDragging
+                )
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 3) {
+            Slider(
+                value: sliderBinding,
+                in: sliderMin...sliderMax,
+                onEditingChanged: { editing in
+                    if editing {
+                        isValueSliderDragging = true
+                        valueSliderEditingTransform = isTransformTarget
+                        if valueSliderEditingTransform {
+                            store.beginTransformSliderEdit(label: "調整\(activeTargetTitle)")
+                        } else {
+                            store.beginEffectParameterEdit(label: "調整\(activeTargetTitle)")
+                        }
+                    } else {
+                        isValueSliderDragging = false
+                        if valueSliderEditingTransform {
+                            store.endTransformSliderEdit()
+                        } else {
+                            store.endEffectParameterEdit()
+                        }
+                        clampSegmentIndexIfNeeded()
+                        loadCurveFromSelection()
+                    }
+                }
+            )
+            .tint(tintColor)
+
+            HStack(spacing: 6) {
+                Text(hintText)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text(rangeLabel)
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(Color.secondary.opacity(0.8))
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func keyframeActionRow(
+        layer: Layer,
+        target: GraphCurveTarget,
+        hasKFAtPlayhead: Bool,
+        hasPrev: Bool,
+        hasNext: Bool,
+        hasAnyKeyframes: Bool
+    ) -> some View {
+        let prevFg: Color = hasPrev ? .white : Color.white.opacity(0.3)
+        let nextFg: Color = hasNext ? .white : Color.white.opacity(0.3)
+        let primaryTint: Color = hasKFAtPlayhead ? .orange : .cyan
+        let primaryFill: Color = primaryTint.opacity(0.22)
+        let primaryStroke: Color = primaryTint.opacity(0.85)
+        let primaryIcon: String = hasKFAtPlayhead ? "trash" : "diamond.fill"
+        let primaryTitle: String = hasKFAtPlayhead ? "刪除此關鍵幀" : "＋ 在此時間新增關鍵幀"
+        let clearFill: Color = hasAnyKeyframes ? Color.red.opacity(0.16) : Color.white.opacity(0.04)
+        let clearStroke: Color = hasAnyKeyframes ? Color.red.opacity(0.6) : Color.white.opacity(0.08)
+        let clearFg: Color = hasAnyKeyframes ? .red : Color.white.opacity(0.3)
+
+        return HStack(spacing: 6) {
+            Button {
+                store.stepToKeyframe(layerID: layer.id, target: target, next: false)
+                focusSegmentForCurrentPlayhead()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(minWidth: 32, minHeight: 32)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(prevFg)
+            .disabled(!hasPrev)
+            .accessibilityLabel("上一個關鍵幀")
+
+            Button {
+                store.toggleKeyframeAtPlayhead(layerID: layer.id, target: target)
+                clampSegmentIndexIfNeeded()
+                loadCurveFromSelection()
+                triggerLightHaptic()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: primaryIcon)
+                        .font(.system(size: 11, weight: .bold))
+                    Text(primaryTitle)
+                        .font(.system(size: 12, weight: .bold))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .padding(.horizontal, 8)
+                .background(primaryFill, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(primaryStroke, lineWidth: 1))
+                .foregroundStyle(primaryTint)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                store.stepToKeyframe(layerID: layer.id, target: target, next: true)
+                focusSegmentForCurrentPlayhead()
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(minWidth: 32, minHeight: 32)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(nextFg)
+            .disabled(!hasNext)
+            .accessibilityLabel("下一個關鍵幀")
+
+            Button {
+                clearAllKeyframes()
+            } label: {
+                Text("清除")
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .frame(minWidth: 42, minHeight: 32)
+                    .padding(.horizontal, 6)
+                    .background(clearFill, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(clearStroke, lineWidth: 0.9))
+                    .foregroundStyle(clearFg)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasAnyKeyframes)
+        }
     }
 
     // MARK: - 插值模式切換
@@ -1079,27 +1175,7 @@ public struct GraphEditorView: View {
                 .lineLimit(1)
 
             ForEach(Self.interpolationOptions) { option in
-                let isSelected = segmentInterpolation == option.mode
-                Button {
-                    segmentInterpolation = option.mode
-                    commitInterpolationToSelection(option.mode)
-                } label: {
-                    Text(option.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            isSelected ? Color.cyan.opacity(0.26) : Color.white.opacity(0.07),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(isSelected ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(!hasSegment)
+                interpolationModePill(option: option, hasSegment: hasSegment)
             }
 
             Spacer(minLength: 6)
@@ -1111,6 +1187,27 @@ public struct GraphEditorView: View {
                     .lineLimit(1)
             }
         }
+    }
+
+    private func interpolationModePill(option: InterpolationOption, hasSegment: Bool) -> some View {
+        let isSelected = segmentInterpolation == option.mode
+        let pillFill: Color = isSelected ? Color.cyan.opacity(0.26) : Color.white.opacity(0.07)
+        let pillStroke: Color = isSelected ? Color.cyan : Color.white.opacity(0.14)
+
+        return Button {
+            segmentInterpolation = option.mode
+            commitInterpolationToSelection(option.mode)
+        } label: {
+            Text(option.title)
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(pillFill, in: Capsule())
+                .overlay(Capsule().stroke(pillStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(!hasSegment)
     }
 
     // MARK: - 少於 2 顆關鍵幀時的三步教學引導卡
@@ -1631,47 +1728,50 @@ public struct GraphEditorView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(Self.presets) { preset in
-                    let isSelected = segmentInterpolation == .bezier && workingCurve == preset.curve
-                    Button {
-                        workingCurve = preset.curve
-                        segmentInterpolation = .bezier
-                        commitCurveToSelection(preset.curve, interpolation: .bezier, label: "套用曲線預設 \(preset.title)")
-                    } label: {
-                        Text(preset.title)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                isSelected ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule()
-                                    .stroke(isSelected ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
+                    presetPill(preset: preset)
                 }
             }
         }
     }
 
-    private var bottomToolBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                handleLock = handleLock == .smooth ? .broken : .smooth
-                updateHandleLockOnSelection(handleLock)
-            } label: {
-                Label(
-                    handleLock == .smooth ? "Smooth 鎖定" : "Broken 獨立",
-                    systemImage: handleLock == .smooth ? "link" : "scissors"
-                )
+    private func presetPill(preset: PresetItem) -> some View {
+        let isSelected = segmentInterpolation == .bezier && workingCurve == preset.curve
+        let pillFill: Color = isSelected ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08)
+        let pillStroke: Color = isSelected ? Color.cyan : Color.white.opacity(0.14)
+
+        return Button {
+            workingCurve = preset.curve
+            segmentInterpolation = .bezier
+            commitCurveToSelection(preset.curve, interpolation: .bezier, label: "套用曲線預設 \(preset.title)")
+        } label: {
+            Text(preset.title)
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(pillFill, in: Capsule())
+                .overlay(Capsule().stroke(pillStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var bottomToolBar: some View {
+        let isSmooth = handleLock == .smooth
+        let lockTitle: String = isSmooth ? "Smooth 鎖定" : "Broken 獨立"
+        let lockIcon: String = isSmooth ? "link" : "scissors"
+        let lockTint: Color = isSmooth ? .cyan : .orange
+
+        return HStack(spacing: 10) {
+            Button {
+                handleLock = isSmooth ? .broken : .smooth
+                updateHandleLockOnSelection(handleLock)
+            } label: {
+                Label(lockTitle, systemImage: lockIcon)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
             }
             .buttonStyle(.bordered)
-            .tint(handleLock == .smooth ? .cyan : .orange)
+            .tint(lockTint)
             .controlSize(.small)
             .disabled(segmentInterpolation != .bezier)
 
