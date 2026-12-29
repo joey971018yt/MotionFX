@@ -74,13 +74,36 @@ public struct Matrix3x3: Sendable, Equatable {
     }
 }
 
+/// 影片／圖片圖層對應至合成畫布的基準自適應擬合參數。
+public struct LayerBaseFit: Sendable, Equatable {
+    public let scale: Double
+    public let offsetX: Double
+    public let offsetY: Double
+    public let fittedSize: Vec2
+    public let usesAutoFit: Bool
+
+    public init(
+        scale: Double,
+        offsetX: Double,
+        offsetY: Double,
+        fittedSize: Vec2,
+        usesAutoFit: Bool
+    ) {
+        self.scale = scale
+        self.offsetX = offsetX
+        self.offsetY = offsetY
+        self.fittedSize = fittedSize
+        self.usesAutoFit = usesAutoFit
+    }
+}
+
 /// 解析圖層局部矩陣與含 Parenting 階層的世界矩陣（附環狀參照保護）。
 public enum LayerTransformResolver {
     public static func localMatrix(for layer: Layer, at compositionTime: RationalTime) -> Matrix3x3 {
         let localTime = compositionTime - layer.startTime
         let pos = layer.transform.evaluatedPosition(at: localTime)
         let anchor = layer.transform.anchorPoint.evaluate(at: localTime)
-        let scalePercent = layer.transform.scale.evaluate(at: localTime)
+        let scalePercent = layer.transform.evaluatedScale(at: localTime)
         let rotationDeg = layer.transform.rotation.evaluate(at: localTime)
 
         let tPos = Matrix3x3.translation(x: pos.x, y: pos.y)
@@ -168,6 +191,84 @@ public enum LayerTransformResolver {
         }
     }
 
+    /// 計算影片／圖片圖層對應至合成畫布的自適應擬合參數（非影片／圖片圖層維持原始像素座標）。
+    public static func baseFitParams(
+        for layer: Layer,
+        in composition: Composition,
+        sourceSize: Vec2
+    ) -> LayerBaseFit {
+        guard layer.type == .video || layer.type == .image else {
+            return LayerBaseFit(
+                scale: 1.0,
+                offsetX: 0.0,
+                offsetY: 0.0,
+                fittedSize: sourceSize,
+                usesAutoFit: false
+            )
+        }
+        let srcW = max(1.0, sourceSize.x)
+        let srcH = max(1.0, sourceSize.y)
+        let compW = Double(max(1, composition.width))
+        let compH = Double(max(1, composition.height))
+        let srcAspect = srcW / srcH
+        let compAspect = compW / compH
+        let fitScale: Double
+        if abs(srcAspect - compAspect) / max(compAspect, 1e-6) <= 0.015 {
+            fitScale = max(compW / srcW, compH / srcH)
+        } else {
+            fitScale = min(compW / srcW, compH / srcH)
+        }
+        let fittedW = srcW * fitScale
+        let fittedH = srcH * fitScale
+        let offsetX = (compW - fittedW) * 0.5
+        let offsetY = (compH - fittedH) * 0.5
+        return LayerBaseFit(
+            scale: fitScale,
+            offsetX: offsetX,
+            offsetY: offsetY,
+            fittedSize: Vec2(x: fittedW, y: fittedH),
+            usesAutoFit: true
+        )
+    }
+
+    /// 取得套用基準自適應擬合後的圖層尺寸（像素），供貼合／填滿畫布換算縮放百分比使用。
+    public static func baseFittedSize(
+        for layer: Layer,
+        in composition: Composition,
+        assetsByID: [UUID: AssetReference],
+        allCompositions: [Composition] = []
+    ) -> Vec2 {
+        let sourceSize = logicalSize(
+            for: layer,
+            in: composition,
+            assetsByID: assetsByID,
+            allCompositions: allCompositions
+        )
+        return baseFitParams(for: layer, in: composition, sourceSize: sourceSize).fittedSize
+    }
+
+    /// 將圖層原始內容像素座標映射至合成世界座標（影片／圖片自動套用畫布置中擬合並以畫布中心為縮放旋轉樞紐）。
+    public static func contentToWorldMatrix(
+        for layer: Layer,
+        in composition: Composition,
+        sourceSize: Vec2,
+        at compositionTime: RationalTime
+    ) -> Matrix3x3 {
+        let world = worldMatrix(for: layer.id, in: composition.layers, at: compositionTime)
+        let fit = baseFitParams(for: layer, in: composition, sourceSize: sourceSize)
+        guard fit.usesAutoFit else {
+            return world
+        }
+        let baseFit = Matrix3x3.translation(x: fit.offsetX, y: fit.offsetY)
+            * Matrix3x3.scale(x: fit.scale, y: fit.scale)
+        let pivotX = Double(max(1, composition.width)) * 0.5
+        let pivotY = Double(max(1, composition.height)) * 0.5
+        return Matrix3x3.translation(x: pivotX, y: pivotY)
+            * world
+            * Matrix3x3.translation(x: -pivotX, y: -pivotY)
+            * baseFit
+    }
+
     /// 計算圖層在世界（合成畫布）空間中的四角與 AABB（含裁切比例與 Parenting）。
     public static func worldBounds(
         for layer: Layer,
@@ -188,7 +289,12 @@ public enum LayerTransformResolver {
         let y0 = size.y * crop.top
         let y1 = size.y * max(crop.top, 1.0 - crop.bottom)
 
-        let world = worldMatrix(for: layer.id, in: composition.layers, at: compositionTime)
+        let world = contentToWorldMatrix(
+            for: layer,
+            in: composition,
+            sourceSize: size,
+            at: compositionTime
+        )
         let localCorners = [
             Vec2(x: x0, y: y0),
             Vec2(x: x1, y: y0),

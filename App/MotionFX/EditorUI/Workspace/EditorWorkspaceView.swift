@@ -1124,15 +1124,27 @@ private struct CanvasSettingsSheetView: View {
     @State private var width: Int
     @State private var height: Int
     @State private var fps: Double
+    @State private var durationSeconds: Double
+    @State private var durationText: String
     @State private var aspectLocked: Bool = false
     @State private var scaleMatchingSolids: Bool = true
+    @FocusState private var isDurationFocused: Bool
+
+    private static let durationRange: ClosedRange<Double> = 1.0...600.0
+    private static let quickDurationPresets: [Double] = [5, 10, 15, 30, 60]
 
     init(store: EditorStore) {
         self.store = store
         let comp = store.activeComposition
+        let clampedDuration = min(
+            max(comp.duration.seconds, Self.durationRange.lowerBound),
+            Self.durationRange.upperBound
+        )
         self._width = State(initialValue: CanvasDimensionLimits.sanitized(comp.width))
         self._height = State(initialValue: CanvasDimensionLimits.sanitized(comp.height))
         self._fps = State(initialValue: comp.fps)
+        self._durationSeconds = State(initialValue: clampedDuration)
+        self._durationText = State(initialValue: Self.formatDurationField(clampedDuration))
     }
 
     var body: some View {
@@ -1151,6 +1163,79 @@ private struct CanvasSettingsSheetView: View {
                         Text("60 fps").tag(60.0)
                         Text("120 fps").tag(120.0)
                     }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text("合成總時長")
+                                .font(.subheadline)
+                            Spacer(minLength: 8)
+                            TextField("秒", text: $durationText)
+                                .multilineTextAlignment(.trailing)
+                                .font(.subheadline.monospacedDigit().weight(.semibold))
+                                .frame(width: 68)
+                                .textFieldStyle(.roundedBorder)
+                                #if canImport(UIKit)
+                                .keyboardType(.decimalPad)
+                                #endif
+                                .focused($isDurationFocused)
+                                .onSubmit {
+                                    commitDurationText()
+                                }
+                                .onChange(of: isDurationFocused) { _, focused in
+                                    if !focused {
+                                        commitDurationText()
+                                    }
+                                }
+                                .onChange(of: durationText) { _, newValue in
+                                    let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if let parsed = Double(trimmed),
+                                       parsed >= Self.durationRange.lowerBound,
+                                       parsed <= Self.durationRange.upperBound {
+                                        durationSeconds = parsed
+                                    }
+                                }
+                            Text("秒")
+                                .font(.caption)
+                                .foregroundStyle(Color.secondary)
+                            Stepper(
+                                "",
+                                value: Binding(
+                                    get: { durationSeconds },
+                                    set: { setDuration($0) }
+                                ),
+                                in: Self.durationRange,
+                                step: 1.0
+                            )
+                            .labelsHidden()
+                        }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(Self.quickDurationPresets, id: \.self) { preset in
+                                    let isActive = abs(durationSeconds - preset) < 0.01
+                                    Button {
+                                        setDuration(preset)
+                                    } label: {
+                                        Text("\(Int(preset))s")
+                                            .font(.caption2.monospacedDigit().weight(.semibold))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(
+                                                isActive ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08),
+                                                in: Capsule()
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        Text("範圍 1–600 秒；在時間軸拖曳圖層右邊緣亦可自動延長合成時長。")
+                            .font(.caption2)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .padding(.vertical, 2)
+
                     Toggle("同步調整滿版純色背景", isOn: $scaleMatchingSolids)
                 }
             }
@@ -1161,19 +1246,55 @@ private struct CanvasSettingsSheetView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("套用") {
+                        commitDurationText()
                         store.updateActiveCompositionCanvas(
                             width: width,
                             height: height,
                             fps: fps,
                             scaleMatchingSolids: scaleMatchingSolids
                         )
+                        if abs(durationSeconds - store.activeComposition.duration.seconds) > 1e-4 {
+                            store.updateCompositionDuration(durationSeconds)
+                        }
                         store.activeSheet = nil
                     }
                     .buttonStyle(.borderedProminent)
                 }
+                #if canImport(UIKit)
+                if isDurationFocused {
+                    ToolbarItem(placement: .keyboard) {
+                        Button("完成") {
+                            commitDurationText()
+                            isDurationFocused = false
+                        }
+                    }
+                }
+                #endif
             }
         }
         .presentationDetents([.large])
+    }
+
+    private func setDuration(_ seconds: Double) {
+        let clamped = min(max(seconds, Self.durationRange.lowerBound), Self.durationRange.upperBound)
+        durationSeconds = clamped
+        durationText = Self.formatDurationField(clamped)
+    }
+
+    private func commitDurationText() {
+        let trimmed = durationText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Double(trimmed) {
+            setDuration(parsed)
+        } else {
+            durationText = Self.formatDurationField(durationSeconds)
+        }
+    }
+
+    private static func formatDurationField(_ seconds: Double) -> String {
+        if abs(seconds - seconds.rounded()) < 0.005 {
+            return String(format: "%.0f", seconds.rounded())
+        }
+        return String(format: "%.2f", seconds)
     }
 }
 

@@ -15,6 +15,8 @@ public struct InspectorPanelView: View {
     @State private var selectedCategory: EffectCategory?
     @State private var showEffectPicker: Bool = false
     @State private var shareFeedbackMessage: String?
+    @State private var activeTimingDragMaxDuration: Double?
+    @State private var isDraggingInPointSlider: Bool = false
 
     public init(store: EditorStore) {
         self.store = store
@@ -46,6 +48,10 @@ public struct InspectorPanelView: View {
         }
         .background(Color(red: 0.09, green: 0.09, blue: 0.11))
         .foregroundStyle(.white)
+        .onChange(of: store.selectedLayerID) { _, _ in
+            activeTimingDragMaxDuration = nil
+            isDraggingInPointSlider = false
+        }
     }
 
     // MARK: - 分頁列
@@ -66,29 +72,8 @@ public struct InspectorPanelView: View {
     @ViewBuilder
     private var propertiesTabContent: some View {
         if let layer = store.selectedLayer {
-            // 圖層摘要卡
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(layer.name)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer()
-                    Text(layer.type.rawValue.uppercased())
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.24), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
-                }
-                Text(String(format: "入點 %.2fs · 出點 %.2fs · 時長 %.2fs",
-                            layer.inPoint.seconds,
-                            layer.outPoint.seconds,
-                            max(0, layer.outPoint.seconds - layer.inPoint.seconds)))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            // 圖層摘要與互動時長控制卡
+            layerTimingCard(layer: layer)
 
             // 混合模式與動態模糊
             VStack(spacing: 10) {
@@ -121,204 +106,8 @@ public struct InspectorPanelView: View {
             .padding(12)
             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
 
-            // Transform 控制區
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Text("幾何變換 (Transform)")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Button {
-                        store.resetTransform(layerID: layer.id)
-                    } label: {
-                        Label("重置", systemImage: "arrow.counterclockwise")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .tint(.cyan)
-                    .accessibilityLabel("重置全部幾何變換")
-
-                    Toggle(isOn: Binding(
-                        get: { layer.transform.separateDimensions },
-                        set: { store.setSeparateDimensions(layerID: layer.id, enabled: $0) }
-                    )) {
-                        Text("X/Y 分離")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.mini)
-                    .tint(layer.transform.separateDimensions ? .cyan : .gray)
-                }
-
-                if layer.transform.separateDimensions {
-                    numericSliderRow(
-                        label: "位置 X",
-                        value: Binding(
-                            get: { layer.transform.positionX.staticValue },
-                            set: { v in mutateLayer(layer.id, label: "調整位置 X") { $0.transform.positionX.staticValue = v } }
-                        ),
-                        range: -1500...1500,
-                        unit: "px",
-                        defaultValue: 0.0
-                    )
-                    numericSliderRow(
-                        label: "位置 Y",
-                        value: Binding(
-                            get: { layer.transform.positionY.staticValue },
-                            set: { v in mutateLayer(layer.id, label: "調整位置 Y") { $0.transform.positionY.staticValue = v } }
-                        ),
-                        range: -1500...1500,
-                        unit: "px",
-                        defaultValue: 0.0
-                    )
-                } else {
-                    numericSliderRow(
-                        label: "位置 X",
-                        value: Binding(
-                            get: { layer.transform.position.staticValue.x },
-                            set: { v in mutateLayer(layer.id, label: "調整位置") { $0.transform.position.staticValue.x = v } }
-                        ),
-                        range: -1500...1500,
-                        unit: "px",
-                        defaultValue: 0.0
-                    )
-                    numericSliderRow(
-                        label: "位置 Y",
-                        value: Binding(
-                            get: { layer.transform.position.staticValue.y },
-                            set: { v in mutateLayer(layer.id, label: "調整位置") { $0.transform.position.staticValue.y = v } }
-                        ),
-                        range: -1500...1500,
-                        unit: "px",
-                        defaultValue: 0.0
-                    )
-                }
-
-                if layer.transform.uniformScaleLocked {
-                    HStack(spacing: 6) {
-                        numericSliderRow(
-                            label: "縮放",
-                            value: Binding(
-                                get: { layer.transform.scale.staticValue.x },
-                                set: { v in
-                                    mutateLayer(layer.id, label: "調整縮放") { target in
-                                        target.transform.scale.staticValue = Vec2(x: v, y: v)
-                                    }
-                                }
-                            ),
-                            range: 0...500,
-                            unit: "%",
-                            defaultValue: 100.0
-                        )
-                        Button {
-                            mutateLayer(layer.id, label: "解除等比縮放") { $0.transform.uniformScaleLocked = false }
-                        } label: {
-                            Image(systemName: "lock.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.cyan)
-                                .frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("解除等比縮放")
-                    }
-                } else {
-                    HStack {
-                        Text("縮放 (非等比)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            mutateLayer(layer.id, label: "鎖定等比縮放") { target in
-                                let avg = (target.transform.scale.staticValue.x + target.transform.scale.staticValue.y) * 0.5
-                                target.transform.scale.staticValue = Vec2(x: avg, y: avg)
-                                target.transform.uniformScaleLocked = true
-                            }
-                        } label: {
-                            Label("鎖定比例", systemImage: "lock.open")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    numericSliderRow(
-                        label: "縮放 X",
-                        value: Binding(
-                            get: { layer.transform.scale.staticValue.x },
-                            set: { v in mutateLayer(layer.id, label: "調整縮放 X") { $0.transform.scale.staticValue.x = v } }
-                        ),
-                        range: 0...500,
-                        unit: "%",
-                        defaultValue: 100.0
-                    )
-                    numericSliderRow(
-                        label: "縮放 Y",
-                        value: Binding(
-                            get: { layer.transform.scale.staticValue.y },
-                            set: { v in mutateLayer(layer.id, label: "調整縮放 Y") { $0.transform.scale.staticValue.y = v } }
-                        ),
-                        range: 0...500,
-                        unit: "%",
-                        defaultValue: 100.0
-                    )
-                }
-
-                numericSliderRow(
-                    label: "旋轉",
-                    value: Binding(
-                        get: { layer.transform.rotation.staticValue },
-                        set: { v in mutateLayer(layer.id, label: "調整旋轉") { $0.transform.rotation.staticValue = v } }
-                    ),
-                    range: -360...360,
-                    unit: "°",
-                    defaultValue: 0.0
-                )
-
-                numericSliderRow(
-                    label: "不透明度",
-                    value: Binding(
-                        get: { layer.transform.opacity.staticValue },
-                        set: { v in mutateLayer(layer.id, label: "調整不透明度") { $0.transform.opacity.staticValue = v } }
-                    ),
-                    range: 0...100,
-                    unit: "%",
-                    defaultValue: 100.0
-                )
-
-                // 快速對齊與貼合畫布
-                HStack(spacing: 6) {
-                    Button {
-                        store.centerLayerInCanvas(layerID: layer.id)
-                    } label: {
-                        Label("置中", systemImage: "align.horizontal.center")
-                            .font(.caption2.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-
-                    Button {
-                        store.fitLayerToCanvas(layerID: layer.id, fill: false)
-                    } label: {
-                        Label("貼合畫布", systemImage: "arrow.down.right.and.arrow.up.left")
-                            .font(.caption2.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-
-                    Button {
-                        store.fitLayerToCanvas(layerID: layer.id, fill: true)
-                    } label: {
-                        Label("填滿畫布", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption2.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-            }
-            .padding(12)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            // Transform 控制區（含磁吸開關、獨立位置/縮放 X/Y 分離與即時參數吸附）
+            transformCard(layer: layer)
 
             // 翻轉與倒放控制區
             VStack(alignment: .leading, spacing: 10) {
@@ -469,6 +258,705 @@ public struct InspectorPanelView: View {
         } else {
             noLayerSelectedCard
         }
+    }
+
+    private func layerTimingCard(layer: Layer) -> some View {
+        let minDuration = max(0.05, 1.0 / max(1.0, store.activeComposition.fps))
+        let bounds = store.trimBounds(for: layer)
+        let currentIn = layer.inPoint.seconds
+        let currentOut = layer.outPoint.seconds
+        let currentDuration = max(0.0, currentOut - currentIn)
+        let maxAllowedOut = bounds.maxOut ?? max(600.0, currentOut)
+        let safeMaxOut = max(currentIn + minDuration, maxAllowedOut)
+        let isUnbounded = bounds.maxOut == nil
+
+        let computedMaxDuration: Double = {
+            if let maxOut = bounds.maxOut {
+                return max(minDuration, maxOut - currentIn)
+            }
+            let desired = max(
+                store.activeComposition.duration.seconds + 10.0,
+                currentDuration + 10.0,
+                30.0
+            )
+            return min(max(minDuration, safeMaxOut - currentIn), desired)
+        }()
+        let effectiveMaxDuration = max(minDuration, activeTimingDragMaxDuration ?? computedMaxDuration)
+        let durationSliderUpper = max(minDuration + 0.01, effectiveMaxDuration)
+        let canSlideDuration = (effectiveMaxDuration - minDuration) > 1e-4
+
+        let minIn = bounds.minIn
+        let maxIn = max(minIn, currentOut - minDuration)
+        let inPointSliderUpper = max(minIn + 0.01, maxIn)
+        let canAdjustIn = (maxIn - minIn) > 1e-4
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // 標題與時間摘要
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(layer.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if layer.isLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                    Spacer()
+                    Text(layer.type.rawValue.uppercased())
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.24), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                }
+                Text(String(format: "入點 %.2fs · 出點 %.2fs · 時長 %.2fs",
+                            currentIn,
+                            currentOut,
+                            currentDuration))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            Divider().overlay(Color.white.opacity(0.08))
+
+            // 互動時長與入點控制（圖層鎖定時停用）
+            VStack(alignment: .leading, spacing: 10) {
+                // 時長控制
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("時長")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(String(format: "%.2fs", currentDuration))
+                            .font(.caption.monospacedDigit())
+                        timingNudgeButton(title: "-0.5s", disabled: currentDuration <= minDuration + 1e-4) {
+                            let nextOut = (currentOut - 0.5).clamped(to: (currentIn + minDuration)...safeMaxOut)
+                            store.setLayerTiming(
+                                layerID: layer.id,
+                                inPoint: layer.inPoint,
+                                outPoint: .fromSeconds(nextOut),
+                                label: "調整圖層長度"
+                            )
+                        }
+                        timingNudgeButton(title: "+0.5s", disabled: currentOut >= safeMaxOut - 1e-4) {
+                            let nextOut = (currentOut + 0.5).clamped(to: (currentIn + minDuration)...safeMaxOut)
+                            store.setLayerTiming(
+                                layerID: layer.id,
+                                inPoint: layer.inPoint,
+                                outPoint: .fromSeconds(nextOut),
+                                label: "調整圖層長度"
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value: Binding(
+                            get: { currentDuration.clamped(to: minDuration...durationSliderUpper) },
+                            set: { newDur in
+                                let clampedDur = newDur.clamped(to: minDuration...effectiveMaxDuration)
+                                let nextOut = (currentIn + clampedDur).clamped(to: (currentIn + minDuration)...safeMaxOut)
+                                if activeTimingDragMaxDuration != nil {
+                                    store.updateLayerTrimDuringDrag(
+                                        layerID: layer.id,
+                                        inPoint: layer.inPoint,
+                                        outPoint: .fromSeconds(nextOut),
+                                        allowExtendComposition: true
+                                    )
+                                } else {
+                                    store.setLayerTiming(
+                                        layerID: layer.id,
+                                        inPoint: layer.inPoint,
+                                        outPoint: .fromSeconds(nextOut),
+                                        label: "調整圖層長度"
+                                    )
+                                }
+                            }
+                        ),
+                        in: minDuration...durationSliderUpper,
+                        onEditingChanged: { editing in
+                            if editing {
+                                activeTimingDragMaxDuration = computedMaxDuration
+                                store.beginLayerTrim(layerID: layer.id)
+                            } else if activeTimingDragMaxDuration != nil {
+                                store.endLayerTrim(layerID: layer.id)
+                                activeTimingDragMaxDuration = nil
+                            }
+                        }
+                    )
+                    .controlSize(.mini)
+                    .disabled(!canSlideDuration)
+
+                    if isUnbounded {
+                        HStack(spacing: 6) {
+                            Text("快速調整")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            timingNudgeButton(title: "-1s", disabled: currentDuration <= minDuration + 1e-4) {
+                                let nextOut = (currentOut - 1.0).clamped(to: (currentIn + minDuration)...safeMaxOut)
+                                store.setLayerTiming(
+                                    layerID: layer.id,
+                                    inPoint: layer.inPoint,
+                                    outPoint: .fromSeconds(nextOut),
+                                    label: "調整圖層長度"
+                                )
+                            }
+                            timingNudgeButton(title: "+1s", disabled: currentOut >= safeMaxOut - 1e-4) {
+                                let nextOut = (currentOut + 1.0).clamped(to: (currentIn + minDuration)...safeMaxOut)
+                                store.setLayerTiming(
+                                    layerID: layer.id,
+                                    inPoint: layer.inPoint,
+                                    outPoint: .fromSeconds(nextOut),
+                                    label: "調整圖層長度"
+                                )
+                            }
+                            timingNudgeButton(title: "+5s", disabled: currentOut >= safeMaxOut - 1e-4) {
+                                let nextOut = (currentOut + 5.0).clamped(to: (currentIn + minDuration)...safeMaxOut)
+                                store.setLayerTiming(
+                                    layerID: layer.id,
+                                    inPoint: layer.inPoint,
+                                    outPoint: .fromSeconds(nextOut),
+                                    label: "調整圖層長度"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 入點控制
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("入點")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(String(format: "%.2fs", currentIn))
+                            .font(.caption.monospacedDigit())
+                        timingNudgeButton(title: "-0.1s", disabled: currentIn <= minIn + 1e-4) {
+                            let nextIn = (currentIn - 0.1).clamped(to: minIn...maxIn)
+                            store.setLayerTiming(
+                                layerID: layer.id,
+                                inPoint: .fromSeconds(nextIn),
+                                outPoint: layer.outPoint,
+                                label: "調整圖層入點"
+                            )
+                        }
+                        timingNudgeButton(title: "+0.1s", disabled: currentIn >= maxIn - 1e-4) {
+                            let nextIn = (currentIn + 0.1).clamped(to: minIn...maxIn)
+                            store.setLayerTiming(
+                                layerID: layer.id,
+                                inPoint: .fromSeconds(nextIn),
+                                outPoint: layer.outPoint,
+                                label: "調整圖層入點"
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value: Binding(
+                            get: { currentIn.clamped(to: minIn...inPointSliderUpper) },
+                            set: { newIn in
+                                let clampedIn = newIn.clamped(to: minIn...maxIn)
+                                if isDraggingInPointSlider {
+                                    store.updateLayerTrimDuringDrag(
+                                        layerID: layer.id,
+                                        inPoint: .fromSeconds(clampedIn),
+                                        outPoint: layer.outPoint,
+                                        allowExtendComposition: true
+                                    )
+                                } else {
+                                    store.setLayerTiming(
+                                        layerID: layer.id,
+                                        inPoint: .fromSeconds(clampedIn),
+                                        outPoint: layer.outPoint,
+                                        label: "調整圖層入點"
+                                    )
+                                }
+                            }
+                        ),
+                        in: minIn...inPointSliderUpper,
+                        onEditingChanged: { editing in
+                            if editing {
+                                isDraggingInPointSlider = true
+                                store.beginLayerTrim(layerID: layer.id)
+                            } else if isDraggingInPointSlider {
+                                isDraggingInPointSlider = false
+                                store.endLayerTrim(layerID: layer.id)
+                            }
+                        }
+                    )
+                    .controlSize(.mini)
+                    .disabled(!canAdjustIn)
+                }
+
+                // 快速對齊長度按鈕列
+                HStack(spacing: 6) {
+                    Button {
+                        store.matchLayerToCompositionDuration(layerID: layer.id)
+                    } label: {
+                        Label("貼齊合成全長", systemImage: "arrow.left.and.right.square")
+                            .font(.caption2.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(.cyan)
+
+                    Button {
+                        store.matchLayerToContentEnd(layerID: layer.id)
+                    } label: {
+                        Label("對齊片段尾端", systemImage: "arrow.right.to.line")
+                            .font(.caption2.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(.cyan)
+                }
+            }
+            .disabled(layer.isLocked)
+            .opacity(layer.isLocked ? 0.5 : 1.0)
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func timingNudgeButton(
+        title: String,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(disabled ? 0.04 : 0.12), in: Capsule())
+                .foregroundStyle(disabled ? Color.white.opacity(0.3) : Color.white)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private func transformCard(layer: Layer) -> some View {
+        let localTime = store.playheadTime - layer.startTime
+        let showSeparateScaleSliders = layer.transform.separateScaleDimensions || !layer.transform.uniformScaleLocked
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("幾何變換 (Transform)")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+
+                Button {
+                    store.isCanvasSnapEnabled.toggle()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: store.isCanvasSnapEnabled ? "magnet.fill" : "magnet")
+                        Text("磁吸")
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(store.isCanvasSnapEnabled ? Color.cyan : Color.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        store.isCanvasSnapEnabled ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().stroke(
+                            store.isCanvasSnapEnabled ? Color.cyan.opacity(0.55) : Color.white.opacity(0.14),
+                            lineWidth: 0.75
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(store.isCanvasSnapEnabled ? "關閉參數磁吸" : "開啟參數磁吸")
+
+                Button {
+                    store.resetTransform(layerID: layer.id)
+                } label: {
+                    Label("重置", systemImage: "arrow.counterclockwise")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .tint(.cyan)
+                .accessibilityLabel("重置全部幾何變換")
+            }
+
+            // 位置區塊（子標題 + X/Y 分離切換 + 位置 X/Y 滑桿）
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("位置")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Toggle(isOn: Binding(
+                        get: { layer.transform.separateDimensions },
+                        set: { store.setSeparateDimensions(layerID: layer.id, enabled: $0) }
+                    )) {
+                        Text("X/Y 分離")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.mini)
+                    .tint(layer.transform.separateDimensions ? .cyan : .gray)
+                }
+
+                numericSliderRow(
+                    label: "位置 X",
+                    value: Binding(
+                        get: {
+                            layer.transform.separateDimensions
+                                ? activeValue(of: layer.transform.positionX, localTime: localTime)
+                                : activeValue(of: layer.transform.position, localTime: localTime).x
+                        },
+                        set: { v in
+                            store.updatePositionAxisWithSnap(layerID: layer.id, isY: false, rawValue: v)
+                        }
+                    ),
+                    range: -1500...1500,
+                    unit: "px",
+                    defaultValue: 0.0,
+                    onReset: {
+                        store.clearActiveSnapGuides()
+                        mutateLayer(layer.id, label: "重置位置 X") { target in
+                            let t = store.playheadTime - target.startTime
+                            if target.transform.separateDimensions {
+                                if let idx = target.transform.positionX.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                    target.transform.positionX.keyframes[idx].value = 0.0
+                                } else {
+                                    target.transform.positionX.staticValue = 0.0
+                                }
+                                target.transform.position.staticValue.x = 0.0
+                            } else {
+                                if let idx = target.transform.position.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                    target.transform.position.keyframes[idx].value.x = 0.0
+                                } else {
+                                    target.transform.position.staticValue.x = 0.0
+                                }
+                                target.transform.positionX.staticValue = 0.0
+                            }
+                        }
+                    },
+                    onEditingChanged: { editing in
+                        if editing {
+                            store.beginTransformSliderEdit(label: "調整位置 X")
+                        } else {
+                            store.endTransformSliderEdit()
+                        }
+                    }
+                )
+
+                numericSliderRow(
+                    label: "位置 Y",
+                    value: Binding(
+                        get: {
+                            layer.transform.separateDimensions
+                                ? activeValue(of: layer.transform.positionY, localTime: localTime)
+                                : activeValue(of: layer.transform.position, localTime: localTime).y
+                        },
+                        set: { v in
+                            store.updatePositionAxisWithSnap(layerID: layer.id, isY: true, rawValue: v)
+                        }
+                    ),
+                    range: -1500...1500,
+                    unit: "px",
+                    defaultValue: 0.0,
+                    onReset: {
+                        store.clearActiveSnapGuides()
+                        mutateLayer(layer.id, label: "重置位置 Y") { target in
+                            let t = store.playheadTime - target.startTime
+                            if target.transform.separateDimensions {
+                                if let idx = target.transform.positionY.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                    target.transform.positionY.keyframes[idx].value = 0.0
+                                } else {
+                                    target.transform.positionY.staticValue = 0.0
+                                }
+                                target.transform.position.staticValue.y = 0.0
+                            } else {
+                                if let idx = target.transform.position.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                    target.transform.position.keyframes[idx].value.y = 0.0
+                                } else {
+                                    target.transform.position.staticValue.y = 0.0
+                                }
+                                target.transform.positionY.staticValue = 0.0
+                            }
+                        }
+                    },
+                    onEditingChanged: { editing in
+                        if editing {
+                            store.beginTransformSliderEdit(label: "調整位置 Y")
+                        } else {
+                            store.endTransformSliderEdit()
+                        }
+                    }
+                )
+            }
+
+            Divider().overlay(Color.white.opacity(0.08))
+
+            // 縮放區塊（子標題 + 獨立 X/Y 分離切換 + 單一或獨立 X/Y 滑桿）
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("縮放")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !layer.transform.separateScaleDimensions && !layer.transform.uniformScaleLocked {
+                        Button {
+                            mutateLayer(layer.id, label: "鎖定等比縮放") { target in
+                                let avg = (target.transform.scale.staticValue.x + target.transform.scale.staticValue.y) * 0.5
+                                target.transform.scale.staticValue = Vec2(x: avg, y: avg)
+                                target.transform.scaleX.staticValue = avg
+                                target.transform.scaleY.staticValue = avg
+                                target.transform.uniformScaleLocked = true
+                            }
+                        } label: {
+                            Label("鎖定比例", systemImage: "lock.open")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(.gray)
+                    }
+                    Toggle(isOn: Binding(
+                        get: { layer.transform.separateScaleDimensions },
+                        set: { store.setSeparateScaleDimensions(layerID: layer.id, enabled: $0) }
+                    )) {
+                        Text("X/Y 分離")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.mini)
+                    .tint(layer.transform.separateScaleDimensions ? .cyan : .gray)
+                }
+
+                if showSeparateScaleSliders {
+                    numericSliderRow(
+                        label: "縮放 X",
+                        value: Binding(
+                            get: {
+                                layer.transform.separateScaleDimensions
+                                    ? activeValue(of: layer.transform.scaleX, localTime: localTime)
+                                    : activeValue(of: layer.transform.scale, localTime: localTime).x
+                            },
+                            set: { v in
+                                store.updateScaleWithSnap(layerID: layer.id, axis: .x, rawPercent: v)
+                            }
+                        ),
+                        range: 0...500,
+                        unit: "%",
+                        defaultValue: 100.0,
+                        onReset: {
+                            store.clearActiveSnapGuides()
+                            mutateLayer(layer.id, label: "重置縮放 X") { target in
+                                let t = store.playheadTime - target.startTime
+                                if target.transform.separateScaleDimensions {
+                                    if let idx = target.transform.scaleX.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                        target.transform.scaleX.keyframes[idx].value = 100.0
+                                    } else {
+                                        target.transform.scaleX.staticValue = 100.0
+                                    }
+                                    target.transform.scale.staticValue.x = 100.0
+                                } else {
+                                    if let idx = target.transform.scale.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                        target.transform.scale.keyframes[idx].value.x = 100.0
+                                    } else {
+                                        target.transform.scale.staticValue.x = 100.0
+                                    }
+                                    target.transform.scaleX.staticValue = 100.0
+                                }
+                            }
+                        },
+                        onEditingChanged: { editing in
+                            if editing {
+                                store.beginTransformSliderEdit(label: "調整縮放 X")
+                            } else {
+                                store.endTransformSliderEdit()
+                            }
+                        }
+                    )
+
+                    numericSliderRow(
+                        label: "縮放 Y",
+                        value: Binding(
+                            get: {
+                                layer.transform.separateScaleDimensions
+                                    ? activeValue(of: layer.transform.scaleY, localTime: localTime)
+                                    : activeValue(of: layer.transform.scale, localTime: localTime).y
+                            },
+                            set: { v in
+                                store.updateScaleWithSnap(layerID: layer.id, axis: .y, rawPercent: v)
+                            }
+                        ),
+                        range: 0...500,
+                        unit: "%",
+                        defaultValue: 100.0,
+                        onReset: {
+                            store.clearActiveSnapGuides()
+                            mutateLayer(layer.id, label: "重置縮放 Y") { target in
+                                let t = store.playheadTime - target.startTime
+                                if target.transform.separateScaleDimensions {
+                                    if let idx = target.transform.scaleY.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                        target.transform.scaleY.keyframes[idx].value = 100.0
+                                    } else {
+                                        target.transform.scaleY.staticValue = 100.0
+                                    }
+                                    target.transform.scale.staticValue.y = 100.0
+                                } else {
+                                    if let idx = target.transform.scale.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                        target.transform.scale.keyframes[idx].value.y = 100.0
+                                    } else {
+                                        target.transform.scale.staticValue.y = 100.0
+                                    }
+                                    target.transform.scaleY.staticValue = 100.0
+                                }
+                            }
+                        },
+                        onEditingChanged: { editing in
+                            if editing {
+                                store.beginTransformSliderEdit(label: "調整縮放 Y")
+                            } else {
+                                store.endTransformSliderEdit()
+                            }
+                        }
+                    )
+                } else {
+                    numericSliderRow(
+                        label: "縮放",
+                        value: Binding(
+                            get: { activeValue(of: layer.transform.scale, localTime: localTime).x },
+                            set: { v in
+                                store.updateScaleWithSnap(layerID: layer.id, axis: .both, rawPercent: v)
+                            }
+                        ),
+                        range: 0...500,
+                        unit: "%",
+                        defaultValue: 100.0,
+                        onReset: {
+                            store.clearActiveSnapGuides()
+                            mutateLayer(layer.id, label: "重置縮放") { target in
+                                let t = store.playheadTime - target.startTime
+                                if let idx = target.transform.scale.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                    target.transform.scale.keyframes[idx].value = Vec2(x: 100.0, y: 100.0)
+                                } else {
+                                    target.transform.scale.staticValue = Vec2(x: 100.0, y: 100.0)
+                                }
+                                target.transform.scaleX.staticValue = 100.0
+                                target.transform.scaleY.staticValue = 100.0
+                            }
+                        },
+                        onEditingChanged: { editing in
+                            if editing {
+                                store.beginTransformSliderEdit(label: "調整縮放")
+                            } else {
+                                store.endTransformSliderEdit()
+                            }
+                        }
+                    )
+                }
+            }
+
+            Divider().overlay(Color.white.opacity(0.08))
+
+            // 旋轉與不透明度區塊
+            VStack(alignment: .leading, spacing: 8) {
+                numericSliderRow(
+                    label: "旋轉",
+                    value: Binding(
+                        get: { activeValue(of: layer.transform.rotation, localTime: localTime) },
+                        set: { v in
+                            store.updateRotationWithSnap(layerID: layer.id, rawDegrees: v)
+                        }
+                    ),
+                    range: -360...360,
+                    unit: "°",
+                    defaultValue: 0.0,
+                    onReset: {
+                        store.clearActiveSnapGuides()
+                        mutateLayer(layer.id, label: "重置旋轉") { target in
+                            let t = store.playheadTime - target.startTime
+                            if let idx = target.transform.rotation.keyframes.firstIndex(where: { abs($0.time.seconds - t.seconds) < 0.005 }) {
+                                target.transform.rotation.keyframes[idx].value = 0.0
+                            } else {
+                                target.transform.rotation.staticValue = 0.0
+                            }
+                        }
+                    },
+                    onEditingChanged: { editing in
+                        if editing {
+                            store.beginTransformSliderEdit(label: "調整旋轉")
+                        } else {
+                            store.endTransformSliderEdit()
+                        }
+                    }
+                )
+
+                numericSliderRow(
+                    label: "不透明度",
+                    value: Binding(
+                        get: { layer.transform.opacity.staticValue },
+                        set: { v in mutateLayer(layer.id, label: "調整不透明度") { $0.transform.opacity.staticValue = v } }
+                    ),
+                    range: 0...100,
+                    unit: "%",
+                    defaultValue: 100.0
+                )
+            }
+
+            // 快速對齊與貼合畫布
+            HStack(spacing: 6) {
+                Button {
+                    store.centerLayerInCanvas(layerID: layer.id)
+                } label: {
+                    Label("置中", systemImage: "align.horizontal.center")
+                        .font(.caption2.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Button {
+                    store.fitLayerToCanvas(layerID: layer.id, fill: false)
+                } label: {
+                    Label("貼合畫布", systemImage: "arrow.down.right.and.arrow.up.left")
+                        .font(.caption2.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Button {
+                    store.fitLayerToCanvas(layerID: layer.id, fill: true)
+                } label: {
+                    Label("填滿畫布", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption2.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func activeValue(of property: AnimatableProperty<Double>, localTime: RationalTime) -> Double {
+        if let kf = property.keyframes.first(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+            return kf.value
+        }
+        return property.staticValue
+    }
+
+    private func activeValue(of property: AnimatableProperty<Vec2>, localTime: RationalTime) -> Vec2 {
+        if let kf = property.keyframes.first(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+            return kf.value
+        }
+        return property.staticValue
     }
 
     // MARK: - 2. 特效分頁（別名搜尋選擇器 + 動態參數控制列）
@@ -1137,7 +1625,8 @@ public struct InspectorPanelView: View {
         range: ClosedRange<Double>,
         unit: String,
         defaultValue: Double? = nil,
-        onReset: (() -> Void)? = nil
+        onReset: (() -> Void)? = nil,
+        onEditingChanged: ((Bool) -> Void)? = nil
     ) -> some View {
         let isModified: Bool = {
             guard let def = defaultValue else { return false }
@@ -1168,8 +1657,10 @@ public struct InspectorPanelView: View {
                     .accessibilityLabel("重置 \(label)")
                 }
             }
-            Slider(value: value, in: range)
-                .controlSize(.mini)
+            Slider(value: value, in: range, onEditingChanged: { editing in
+                onEditingChanged?(editing)
+            })
+            .controlSize(.mini)
         }
     }
 

@@ -358,8 +358,6 @@ public struct MetalCanvasView: View {
     @State private var dragLayerID: UUID?
     @State private var dragStartLocalPos: Vec2 = .zero
     @State private var dragStartBounds: LayerBounds?
-    @State private var activeSnapGuides: [ViewportSnapGuide] = []
-    @State private var lastSnapGuideKeys: Set<ViewportSnapGuide> = []
 
     public init(store: EditorStore) {
         self.store = store
@@ -414,8 +412,7 @@ public struct MetalCanvasView: View {
                         Button {
                             store.isCanvasSnapEnabled.toggle()
                             if !store.isCanvasSnapEnabled {
-                                activeSnapGuides = []
-                                lastSnapGuideKeys = []
+                                store.clearActiveSnapGuides()
                             }
                         } label: {
                             HStack(spacing: 4) {
@@ -511,8 +508,8 @@ public struct MetalCanvasView: View {
             }
 
             // 吸附輔助參考線（四邊 + 水平/垂直中線）
-            if !activeSnapGuides.isEmpty {
-                snapGuidesOverlay(guides: activeSnapGuides, size: size)
+            if !store.activeSnapGuides.isEmpty {
+                snapGuidesOverlay(guides: store.activeSnapGuides, size: size)
             }
 
             // Before / After 超分分割對比滑桿疊層
@@ -715,15 +712,9 @@ public struct MetalCanvasView: View {
                         x: rawWorldDelta.x + snapResult.deltaX,
                         y: rawWorldDelta.y + snapResult.deltaY
                     )
-                    let nextGuideSet = Set(snapResult.activeGuides)
-                    if !nextGuideSet.isEmpty && !nextGuideSet.isSubset(of: lastSnapGuideKeys) {
-                        triggerSnapHaptic()
-                    }
-                    lastSnapGuideKeys = nextGuideSet
-                    activeSnapGuides = snapResult.activeGuides
+                    store.setActiveSnapGuides(snapResult.activeGuides)
                 } else {
-                    activeSnapGuides = []
-                    lastSnapGuideKeys = []
+                    store.clearActiveSnapGuides()
                 }
 
                 let localDelta = LayerTransformResolver.worldDeltaToLocalDelta(
@@ -745,16 +736,8 @@ public struct MetalCanvasView: View {
                 isDraggingLayer = false
                 dragLayerID = nil
                 dragStartBounds = nil
-                activeSnapGuides = []
-                lastSnapGuideKeys = []
+                store.clearActiveSnapGuides()
             }
-    }
-
-    private func triggerSnapHaptic() {
-        #if canImport(UIKit)
-        let generator = UIImpactFeedbackGenerator(style: .light)
-        generator.impactOccurred()
-        #endif
     }
 
     private func splitCompareOverlay(size: CGSize) -> some View {

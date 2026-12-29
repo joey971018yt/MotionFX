@@ -12,6 +12,16 @@ import Observation
 @preconcurrency import Metal
 #endif
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
+public enum ScaleSnapAxis: Sendable, Equatable, Hashable {
+    case both
+    case x
+    case y
+}
+
 public enum InspectorTab: String, CaseIterable, Sendable {
     case properties = "屬性"
     case effects = "特效"
@@ -169,8 +179,16 @@ public final class EditorStore {
     public var lastMediaImportError: String?
     public var isAnalyzingAudio: Bool = false
     public var isStorageLoaded: Bool = false
-    public var isCanvasSnapEnabled: Bool = true
+    public var isCanvasSnapEnabled: Bool = true {
+        didSet {
+            if !isCanvasSnapEnabled {
+                lastScalarSnapKey = nil
+                clearActiveSnapGuides()
+            }
+        }
+    }
     public var canvasSnapThresholdPx: Double = 14.0
+    public var activeSnapGuides: [ViewportSnapGuide] = []
     public var inspectorOpenNonce: Int = 0
 
     // MARK: - Shared Backend Actors
@@ -204,6 +222,10 @@ public final class EditorStore {
     private var exportTask: Task<Void, Never>?
     private var modelDownloadTasks: [String: Task<Void, Never>] = [:]
     private var audioAnalysisTask: Task<Void, Never>?
+    private var lastSnapGuideKeys: Set<ViewportSnapGuide> = []
+    private var lastScalarSnapKey: String?
+    private var isTransformSliderEditing: Bool = false
+    private var isLayerTrimming: Bool = false
 
     // MARK: - Convenience Computed Properties
 
@@ -438,6 +460,10 @@ public final class EditorStore {
     // MARK: - Undo / Redo
 
     public func undo() {
+        isTransformSliderEditing = false
+        isLayerTrimming = false
+        lastScalarSnapKey = nil
+        clearActiveSnapGuides()
         if document.undo() {
             documentRevision &+= 1
             syncSelectionAfterMutation()
@@ -446,6 +472,10 @@ public final class EditorStore {
     }
 
     public func redo() {
+        isTransformSliderEditing = false
+        isLayerTrimming = false
+        lastScalarSnapKey = nil
+        clearActiveSnapGuides()
         if document.redo() {
             documentRevision &+= 1
             syncSelectionAfterMutation()
@@ -590,9 +620,13 @@ public final class EditorStore {
             proj.compositions[cIdx].layers[lIdx].transform.positionX.staticValue = 0
             proj.compositions[cIdx].layers[lIdx].transform.positionY.staticValue = 0
             proj.compositions[cIdx].layers[lIdx].transform.scale.staticValue = Vec2(x: 100, y: 100)
+            proj.compositions[cIdx].layers[lIdx].transform.scaleX.staticValue = 100
+            proj.compositions[cIdx].layers[lIdx].transform.scaleY.staticValue = 100
             proj.compositions[cIdx].layers[lIdx].transform.rotation.staticValue = 0
             proj.compositions[cIdx].layers[lIdx].transform.opacity.staticValue = 100
         }
+        lastScalarSnapKey = nil
+        clearActiveSnapGuides()
         documentRevision &+= 1
         syncCurrentProjectInLobby()
         scheduleAutoSave()
@@ -656,15 +690,15 @@ public final class EditorStore {
         let time = playheadTime
         guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
 
-        let logical = LayerTransformResolver.logicalSize(
+        let baseSize = LayerTransformResolver.baseFittedSize(
             for: layer,
             in: comp,
             assetsByID: assetsByID,
             allCompositions: project.compositions
         )
         let crop = layer.transform.crop
-        let visibleW = max(1.0, logical.x * max(0.05, 1.0 - crop.left - crop.right))
-        let visibleH = max(1.0, logical.y * max(0.05, 1.0 - crop.top - crop.bottom))
+        let visibleW = max(1.0, baseSize.x * max(0.05, 1.0 - crop.left - crop.right))
+        let visibleH = max(1.0, baseSize.y * max(0.05, 1.0 - crop.top - crop.bottom))
 
         let scaleX = Double(comp.width) / visibleW
         let scaleY = Double(comp.height) / visibleH
@@ -676,9 +710,22 @@ public final class EditorStore {
                   let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
                 return
             }
-            proj.compositions[cIdx].layers[lIdx].transform.uniformScaleLocked = true
-            proj.compositions[cIdx].layers[lIdx].transform.scale.staticValue = Vec2(x: targetPercent, y: targetPercent)
+            let localTime = time - proj.compositions[cIdx].layers[lIdx].startTime
+            if !proj.compositions[cIdx].layers[lIdx].transform.separateScaleDimensions {
+                proj.compositions[cIdx].layers[lIdx].transform.uniformScaleLocked = true
+            }
+            Self.applyScale(
+                targetPercent,
+                axis: .both,
+                to: &proj.compositions[cIdx].layers[lIdx].transform,
+                localTime: localTime
+            )
             proj.compositions[cIdx].layers[lIdx].transform.rotation.staticValue = 0
+            if let rotIdx = proj.compositions[cIdx].layers[lIdx].transform.rotation.keyframes.firstIndex(
+                where: { abs($0.time.seconds - localTime.seconds) < 0.005 }
+            ) {
+                proj.compositions[cIdx].layers[lIdx].transform.rotation.keyframes[rotIdx].value = 0
+            }
 
             let updatedComp = proj.compositions[cIdx]
             let updatedLayer = updatedComp.layers[lIdx]
@@ -699,14 +746,314 @@ public final class EditorStore {
                 in: updatedComp.layers,
                 at: time
             )
-            let localTime = time - updatedLayer.startTime
             let curPos = updatedLayer.transform.evaluatedPosition(at: localTime)
             let targetPos = Vec2(x: curPos.x + localDelta.x, y: curPos.y + localDelta.y)
             Self.applyPosition(targetPos, to: &proj.compositions[cIdx].layers[lIdx].transform, localTime: localTime)
         }
+        lastScalarSnapKey = nil
+        clearActiveSnapGuides()
         documentRevision &+= 1
         syncCurrentProjectInLobby()
         scheduleAutoSave()
+    }
+
+    // MARK: - Live Snap Guides & Transform Slider Snapping
+
+    public func setActiveSnapGuides(_ guides: [ViewportSnapGuide], triggerHapticOnNew: Bool = true) {
+        let nextSet = Set(guides)
+        if triggerHapticOnNew && !nextSet.isEmpty && !nextSet.isSubset(of: lastSnapGuideKeys) {
+            triggerLightSnapHaptic()
+        }
+        lastSnapGuideKeys = nextSet
+        if activeSnapGuides != guides {
+            activeSnapGuides = guides
+        }
+    }
+
+    public func clearActiveSnapGuides() {
+        lastSnapGuideKeys = []
+        if !activeSnapGuides.isEmpty {
+            activeSnapGuides = []
+        }
+    }
+
+    public func beginTransformSliderEdit(label: String) {
+        isTransformSliderEditing = true
+        lastScalarSnapKey = nil
+        document.beginContinuousEdit(label: label)
+    }
+
+    public func endTransformSliderEdit() {
+        clearActiveSnapGuides()
+        lastScalarSnapKey = nil
+        isTransformSliderEditing = false
+        document.commitContinuousEdit()
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func updatePositionAxisWithSnap(layerID: UUID, isY: Bool, rawValue: Double) {
+        guard rawValue.isFinite else { return }
+        let comp = activeComposition
+        guard let lIdx = comp.layers.firstIndex(where: { $0.id == layerID }) else { return }
+
+        let time = playheadTime
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        var candidateComp = comp
+        let localTime = time - candidateComp.layers[lIdx].startTime
+        let curPos = candidateComp.layers[lIdx].transform.evaluatedPosition(at: localTime)
+        let rawPos = Vec2(x: isY ? curPos.x : rawValue, y: isY ? rawValue : curPos.y)
+        Self.applyPositionAxis(
+            rawValue,
+            isY: isY,
+            to: &candidateComp.layers[lIdx].transform,
+            localTime: localTime
+        )
+
+        var finalPos = rawPos
+        var didModifyBothAxes = false
+
+        if isCanvasSnapEnabled {
+            let compW = max(1.0, Double(comp.width))
+            let compH = max(1.0, Double(comp.height))
+            let candidateBounds = LayerTransformResolver.worldBounds(
+                for: candidateComp.layers[lIdx],
+                in: candidateComp,
+                assetsByID: assetsByID,
+                allCompositions: project.compositions,
+                at: time
+            )
+            let threshold = max(22.0, (isY ? compH : compW) * 0.018)
+            let snapResult = ViewportSnapEngine.snap(
+                bounds: candidateBounds,
+                compositionWidth: compW,
+                compositionHeight: compH,
+                threshold: threshold
+            )
+            let axisWorldDelta = isY
+                ? Vec2(x: 0.0, y: snapResult.deltaY)
+                : Vec2(x: snapResult.deltaX, y: 0.0)
+            let axisGuides = snapResult.activeGuides.filter {
+                isY ? ($0.axis == .horizontal) : ($0.axis == .vertical)
+            }
+            if axisWorldDelta.x != 0.0 || axisWorldDelta.y != 0.0 {
+                let localDelta = LayerTransformResolver.worldDeltaToLocalDelta(
+                    axisWorldDelta,
+                    for: candidateComp.layers[lIdx],
+                    in: candidateComp.layers,
+                    at: time
+                )
+                finalPos = Vec2(x: rawPos.x + localDelta.x, y: rawPos.y + localDelta.y)
+                didModifyBothAxes = isY ? (abs(localDelta.x) > 1e-9) : (abs(localDelta.y) > 1e-9)
+            }
+            lastScalarSnapKey = nil
+            setActiveSnapGuides(axisGuides)
+        } else {
+            lastScalarSnapKey = nil
+            clearActiveSnapGuides()
+        }
+
+        applyTransformSliderMutation(label: isY ? "調整位置 Y" : "調整位置 X") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let idx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            let lt = time - proj.compositions[cIdx].layers[idx].startTime
+            if didModifyBothAxes {
+                Self.applyPosition(finalPos, to: &proj.compositions[cIdx].layers[idx].transform, localTime: lt)
+            } else {
+                Self.applyPositionAxis(
+                    isY ? finalPos.y : finalPos.x,
+                    isY: isY,
+                    to: &proj.compositions[cIdx].layers[idx].transform,
+                    localTime: lt
+                )
+            }
+        }
+    }
+
+    public func updateScaleWithSnap(layerID: UUID, axis: ScaleSnapAxis, rawPercent: Double) {
+        guard rawPercent.isFinite else { return }
+        let clampedRaw = rawPercent.clamped(to: 0.0...500.0)
+        let comp = activeComposition
+        guard let lIdx = comp.layers.firstIndex(where: { $0.id == layerID }) else { return }
+
+        let time = playheadTime
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        let allComps = project.compositions
+        let baseLayer = comp.layers[lIdx]
+        let localTime = time - baseLayer.startTime
+
+        var finalPercent = clampedRaw
+
+        if isCanvasSnapEnabled {
+            let compW = max(1.0, Double(comp.width))
+            let compH = max(1.0, Double(comp.height))
+            let threshX = max(22.0, compW * 0.018)
+            let threshY = max(22.0, compH * 0.018)
+
+            func boundsForScale(_ pct: Double) -> LayerBounds {
+                var candidateComp = comp
+                Self.applyScale(
+                    pct,
+                    axis: axis,
+                    to: &candidateComp.layers[lIdx].transform,
+                    localTime: localTime
+                )
+                return LayerTransformResolver.worldBounds(
+                    for: candidateComp.layers[lIdx],
+                    in: candidateComp,
+                    assetsByID: assetsByID,
+                    allCompositions: allComps,
+                    at: time
+                )
+            }
+
+            let probePct = clampedRaw >= 499.0 ? max(0.0, clampedRaw - 1.0) : min(500.0, clampedRaw + 1.0)
+            let deltaPct = probePct - clampedRaw
+            let b0 = boundsForScale(clampedRaw)
+            let b1 = boundsForScale(probePct)
+
+            var edgeChecks: [(edge0: Double, edge1: Double, target: Double, thresholdPx: Double)] = []
+            if axis == .x || axis == .both {
+                edgeChecks.append((b0.minX, b1.minX, 0.0, threshX))
+                edgeChecks.append((b0.maxX, b1.maxX, compW, threshX))
+            }
+            if axis == .y || axis == .both {
+                edgeChecks.append((b0.minY, b1.minY, 0.0, threshY))
+                edgeChecks.append((b0.maxY, b1.maxY, compH, threshY))
+            }
+
+            var bestEdgePct: Double?
+            var bestPctDiff = Double.greatestFiniteMagnitude
+            if abs(deltaPct) > 1e-6 {
+                for check in edgeChecks {
+                    guard abs(check.target - check.edge0) <= check.thresholdPx else { continue }
+                    let deriv = (check.edge1 - check.edge0) / deltaPct
+                    guard abs(deriv) > 1e-4 else { continue }
+                    let exactPct = (clampedRaw + (check.target - check.edge0) / deriv).clamped(to: 0.0...500.0)
+                    let pctDiff = abs(exactPct - clampedRaw)
+                    if pctDiff <= 8.0 && pctDiff < bestPctDiff {
+                        bestPctDiff = pctDiff
+                        bestEdgePct = exactPct
+                    }
+                }
+            }
+
+            var didSnapEdge = false
+            if let candidatePct = bestEdgePct {
+                let snappedBounds = boundsForScale(candidatePct)
+                let snapCheck = ViewportSnapEngine.snap(
+                    bounds: snappedBounds,
+                    compositionWidth: compW,
+                    compositionHeight: compH,
+                    threshold: 1.5
+                )
+                let allowedKinds: Set<ViewportSnapGuide.Kind>
+                switch axis {
+                case .x:
+                    allowedKinds = [.leftEdge, .rightEdge]
+                case .y:
+                    allowedKinds = [.topEdge, .bottomEdge]
+                case .both:
+                    allowedKinds = [.leftEdge, .rightEdge, .topEdge, .bottomEdge]
+                }
+                let edgeGuides = snapCheck.activeGuides.filter { allowedKinds.contains($0.kind) }
+                if !edgeGuides.isEmpty {
+                    finalPercent = candidatePct
+                    lastScalarSnapKey = nil
+                    setActiveSnapGuides(edgeGuides)
+                    didSnapEdge = true
+                }
+            }
+
+            if !didSnapEdge {
+                if abs(clampedRaw - 100.0) <= 2.5 {
+                    finalPercent = 100.0
+                    let axisSuffix: String
+                    switch axis {
+                    case .both: axisSuffix = "both"
+                    case .x: axisSuffix = "x"
+                    case .y: axisSuffix = "y"
+                    }
+                    let key = "scale100_\(axisSuffix)"
+                    if lastScalarSnapKey != key {
+                        triggerLightSnapHaptic()
+                        lastScalarSnapKey = key
+                    }
+                    clearActiveSnapGuides()
+                } else {
+                    lastScalarSnapKey = nil
+                    clearActiveSnapGuides()
+                }
+            }
+        } else {
+            lastScalarSnapKey = nil
+            clearActiveSnapGuides()
+        }
+
+        let label: String
+        switch axis {
+        case .both: label = "調整縮放"
+        case .x: label = "調整縮放 X"
+        case .y: label = "調整縮放 Y"
+        }
+
+        applyTransformSliderMutation(label: label) { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let idx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            let lt = time - proj.compositions[cIdx].layers[idx].startTime
+            Self.applyScale(
+                finalPercent,
+                axis: axis,
+                to: &proj.compositions[cIdx].layers[idx].transform,
+                localTime: lt
+            )
+        }
+    }
+
+    public func updateRotationWithSnap(layerID: UUID, rawDegrees: Double) {
+        guard rawDegrees.isFinite else { return }
+        let time = playheadTime
+        clearActiveSnapGuides()
+
+        var finalDegrees = rawDegrees
+        if isCanvasSnapEnabled {
+            let nearestStep = (rawDegrees / 45.0).rounded() * 45.0
+            if nearestStep >= -360.0 && nearestStep <= 360.0 && abs(rawDegrees - nearestStep) <= 4.0 {
+                finalDegrees = nearestStep
+                let key = "rot_\(Int(nearestStep.rounded()))"
+                if lastScalarSnapKey != key {
+                    triggerLightSnapHaptic()
+                    lastScalarSnapKey = key
+                }
+            } else {
+                lastScalarSnapKey = nil
+            }
+        } else {
+            lastScalarSnapKey = nil
+        }
+
+        applyTransformSliderMutation(label: "調整旋轉") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let idx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            let lt = time - proj.compositions[cIdx].layers[idx].startTime
+            if proj.compositions[cIdx].layers[idx].transform.rotation.keyframes.isEmpty {
+                proj.compositions[cIdx].layers[idx].transform.rotation.staticValue = finalDegrees
+            } else if let kfIdx = proj.compositions[cIdx].layers[idx].transform.rotation.keyframes.firstIndex(
+                where: { abs($0.time.seconds - lt.seconds) < 0.005 }
+            ) {
+                proj.compositions[cIdx].layers[idx].transform.rotation.keyframes[kfIdx].value = finalDegrees
+                proj.compositions[cIdx].layers[idx].transform.rotation.staticValue = finalDegrees
+            } else {
+                proj.compositions[cIdx].layers[idx].transform.rotation.staticValue = finalDegrees
+            }
+        }
     }
 
     public func beginLayerPositionDrag(layerID: UUID) {
@@ -728,6 +1075,7 @@ public final class EditorStore {
     }
 
     public func endLayerPositionDrag() {
+        clearActiveSnapGuides()
         document.commitContinuousEdit()
         documentRevision &+= 1
         syncCurrentProjectInLobby()
@@ -781,6 +1129,185 @@ public final class EditorStore {
         scheduleAutoSave()
     }
 
+    // MARK: - Layer Trim, Timing & Composition Duration
+
+    public func trimBounds(for layer: Layer) -> (minIn: Double, maxOut: Double?) {
+        Self.trimBounds(for: layer, assets: project.assets)
+    }
+
+    public func beginLayerTrim(layerID: UUID) {
+        _ = layerID
+        isLayerTrimming = true
+        document.beginContinuousEdit(label: "調整素材長度")
+    }
+
+    public func updateLayerTrimDuringDrag(
+        layerID: UUID,
+        inPoint: RationalTime,
+        outPoint: RationalTime,
+        allowExtendComposition: Bool = true
+    ) {
+        var didInvalidatePrebake = false
+        if isLayerTrimming {
+            document.applyContinuousEdit { proj in
+                didInvalidatePrebake = Self.applyClampedLayerTiming(
+                    in: &proj,
+                    layerID: layerID,
+                    inPoint: inPoint,
+                    outPoint: outPoint,
+                    allowExtendComposition: allowExtendComposition
+                )
+            }
+            if didInvalidatePrebake {
+                invalidatePrebakeUIState(for: layerID)
+            }
+            documentRevision &+= 1
+        } else {
+            let didChange = document.mutate(label: "調整素材長度") { proj in
+                didInvalidatePrebake = Self.applyClampedLayerTiming(
+                    in: &proj,
+                    layerID: layerID,
+                    inPoint: inPoint,
+                    outPoint: outPoint,
+                    allowExtendComposition: allowExtendComposition
+                )
+            }
+            if didInvalidatePrebake {
+                invalidatePrebakeUIState(for: layerID)
+            }
+            if didChange {
+                documentRevision &+= 1
+                syncCurrentProjectInLobby()
+                scheduleAutoSave()
+            }
+        }
+    }
+
+    public func endLayerTrim(layerID: UUID) {
+        _ = layerID
+        isLayerTrimming = false
+        document.commitContinuousEdit()
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func setLayerTiming(
+        layerID: UUID,
+        inPoint: RationalTime,
+        outPoint: RationalTime,
+        label: String = "調整圖層長度"
+    ) {
+        var didInvalidatePrebake = false
+        let didChange = document.mutate(label: label) { proj in
+            didInvalidatePrebake = Self.applyClampedLayerTiming(
+                in: &proj,
+                layerID: layerID,
+                inPoint: inPoint,
+                outPoint: outPoint,
+                allowExtendComposition: true
+            )
+        }
+        if didInvalidatePrebake {
+            invalidatePrebakeUIState(for: layerID)
+        }
+        if didChange {
+            documentRevision &+= 1
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        }
+    }
+
+    public func matchLayerToCompositionDuration(layerID: UUID) {
+        var didInvalidatePrebake = false
+        let didChange = document.mutate(label: "貼齊合成全長") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            let layerType = proj.compositions[cIdx].layers[lIdx].type
+            switch layerType {
+            case .solid, .image, .shape, .text, .adjustment, .null:
+                proj.compositions[cIdx].layers[lIdx].startTime = .zero
+            case .video, .audio, .precomp:
+                break
+            }
+            let compDuration = proj.compositions[cIdx].duration
+            didInvalidatePrebake = Self.applyClampedLayerTiming(
+                in: &proj,
+                layerID: layerID,
+                inPoint: .zero,
+                outPoint: compDuration,
+                allowExtendComposition: false
+            )
+        }
+        if didInvalidatePrebake {
+            invalidatePrebakeUIState(for: layerID)
+        }
+        if didChange {
+            documentRevision &+= 1
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        }
+    }
+
+    public func matchLayerToContentEnd(layerID: UUID) {
+        var didInvalidatePrebake = false
+        let didChange = document.mutate(label: "對齊片段尾端") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            let comp = proj.compositions[cIdx]
+            let layer = comp.layers[lIdx]
+            let otherMaxOut = comp.layers
+                .filter { $0.id != layerID }
+                .map(\.outPoint)
+                .max()
+            let targetEnd = otherMaxOut ?? comp.duration
+            if targetEnd > proj.compositions[cIdx].duration {
+                proj.compositions[cIdx].duration = targetEnd
+            }
+            let minDuration = max(0.05, 1.0 / max(1.0, comp.fps))
+            let targetIn: RationalTime = (layer.inPoint.seconds + minDuration <= targetEnd.seconds)
+                ? layer.inPoint
+                : .zero
+            didInvalidatePrebake = Self.applyClampedLayerTiming(
+                in: &proj,
+                layerID: layerID,
+                inPoint: targetIn,
+                outPoint: targetEnd,
+                allowExtendComposition: true
+            )
+        }
+        if didInvalidatePrebake {
+            invalidatePrebakeUIState(for: layerID)
+        }
+        if didChange {
+            documentRevision &+= 1
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        }
+    }
+
+    public func updateCompositionDuration(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        let clamped = seconds.clamped(to: 1.0...600.0)
+        let newDuration = RationalTime.fromSeconds(clamped)
+        let didChange = document.mutate(label: "調整合成時長") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj) else { return }
+            proj.compositions[cIdx].duration = newDuration
+        }
+        if playheadTime > newDuration {
+            playheadTime = newDuration
+        }
+        if didChange {
+            documentRevision &+= 1
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        }
+    }
+
     public func updateExportSettings(_ update: (inout ExportSettings) -> Void) {
         document.mutate(label: "更新匯出設定") { proj in
             update(&proj.globalExportSettings)
@@ -797,29 +1324,226 @@ public final class EditorStore {
         scheduleAutoSave()
     }
 
-    private static func applyPosition(_ newPos: Vec2, to transform: inout TransformState, localTime: RationalTime) {
-        if transform.separateDimensions {
-            if transform.positionX.keyframes.isEmpty {
-                transform.positionX.staticValue = newPos.x
-            } else if let idx = transform.positionX.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
-                transform.positionX.keyframes[idx].value = newPos.x
-            } else {
-                transform.positionX.staticValue = newPos.x
+    private func triggerLightSnapHaptic() {
+        #if canImport(UIKit)
+        let generator = UIImpactFeedbackGenerator(style: .light)
+        generator.impactOccurred()
+        #endif
+    }
+
+    private func applyTransformSliderMutation(label: String, _ mutation: (inout Project) -> Void) {
+        if isTransformSliderEditing {
+            document.applyContinuousEdit(mutation)
+            documentRevision &+= 1
+        } else {
+            let didChange = document.mutate(label: label, mutation)
+            if didChange {
+                documentRevision &+= 1
+                syncCurrentProjectInLobby()
+                scheduleAutoSave()
             }
-            if transform.positionY.keyframes.isEmpty {
-                transform.positionY.staticValue = newPos.y
-            } else if let idx = transform.positionY.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
-                transform.positionY.keyframes[idx].value = newPos.y
+        }
+    }
+
+    private static func trimBounds(for layer: Layer, assets: [AssetReference]) -> (minIn: Double, maxOut: Double?) {
+        switch layer.payload {
+        case let .video(_, sourceDuration):
+            if layer.timeRemap == nil || layer.timeRemap?.mode == .disabled {
+                let stretch = max(1e-4, abs(layer.stretch))
+                let start = layer.startTime.seconds
+                let dur = max(0.05, sourceDuration.seconds)
+                let minIn = max(0.0, start)
+                let maxOut = max(minIn + 0.05, start + dur * stretch)
+                return (minIn: minIn, maxOut: maxOut)
+            }
+            return (minIn: 0.0, maxOut: nil)
+
+        case let .audio(assetID, _):
+            if let assetDur = assets.first(where: { $0.id == assetID })?.duration, assetDur.seconds > 0.05 {
+                let stretch = max(1e-4, abs(layer.stretch))
+                let start = layer.startTime.seconds
+                let minIn = max(0.0, start)
+                let maxOut = max(minIn + 0.05, start + assetDur.seconds * stretch)
+                return (minIn: minIn, maxOut: maxOut)
+            }
+            return (minIn: 0.0, maxOut: nil)
+
+        case .solid, .image, .shape, .text, .adjustment, .null, .precomp:
+            return (minIn: 0.0, maxOut: nil)
+        }
+    }
+
+    private static func applyClampedLayerTiming(
+        in proj: inout Project,
+        layerID: UUID,
+        inPoint: RationalTime,
+        outPoint: RationalTime,
+        allowExtendComposition: Bool
+    ) -> Bool {
+        guard inPoint.seconds.isFinite && outPoint.seconds.isFinite,
+              let cIdx = Self.activeCompositionIndex(in: proj),
+              let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+            return false
+        }
+
+        let comp = proj.compositions[cIdx]
+        let layer = comp.layers[lIdx]
+        let minDuration = max(0.05, 1.0 / max(1.0, comp.fps))
+        let bounds = Self.trimBounds(for: layer, assets: proj.assets)
+        let upperLimit = bounds.maxOut ?? max(600.0, comp.duration.seconds, layer.outPoint.seconds)
+
+        var clampedIn = max(bounds.minIn, inPoint.seconds)
+        var clampedOut = min(upperLimit, outPoint.seconds)
+
+        if clampedOut < clampedIn + minDuration {
+            let inDelta = abs(inPoint.seconds - layer.inPoint.seconds)
+            let outDelta = abs(outPoint.seconds - layer.outPoint.seconds)
+            if inDelta > outDelta {
+                clampedIn = max(bounds.minIn, clampedOut - minDuration)
+                if clampedOut < clampedIn + minDuration {
+                    clampedOut = min(upperLimit, clampedIn + minDuration)
+                }
             } else {
-                transform.positionY.staticValue = newPos.y
+                clampedOut = min(upperLimit, clampedIn + minDuration)
+                if clampedOut < clampedIn + minDuration {
+                    clampedIn = max(bounds.minIn, clampedOut - minDuration)
+                }
+            }
+        }
+
+        let newIn = RationalTime.fromSeconds(clampedIn)
+        let newOut = RationalTime.fromSeconds(clampedOut)
+        guard newOut > newIn else { return false }
+
+        let timingChanged = (newIn != layer.inPoint || newOut != layer.outPoint)
+        proj.compositions[cIdx].layers[lIdx].inPoint = newIn
+        proj.compositions[cIdx].layers[lIdx].outPoint = newOut
+        if allowExtendComposition && newOut > proj.compositions[cIdx].duration {
+            proj.compositions[cIdx].duration = newOut
+        }
+
+        if timingChanged,
+           proj.compositions[cIdx].layers[lIdx].type == .video,
+           proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
+            proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
+            return true
+        }
+        return false
+    }
+
+    private static func applyPosition(_ newPos: Vec2, to transform: inout TransformState, localTime: RationalTime) {
+        applyPositionAxis(newPos.x, isY: false, to: &transform, localTime: localTime)
+        applyPositionAxis(newPos.y, isY: true, to: &transform, localTime: localTime)
+    }
+
+    private static func applyPositionAxis(
+        _ value: Double,
+        isY: Bool,
+        to transform: inout TransformState,
+        localTime: RationalTime
+    ) {
+        if transform.separateDimensions {
+            if isY {
+                if transform.positionY.keyframes.isEmpty {
+                    transform.positionY.staticValue = value
+                } else if let idx = transform.positionY.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                    transform.positionY.keyframes[idx].value = value
+                    transform.positionY.staticValue = value
+                } else {
+                    transform.positionY.staticValue = value
+                }
+            } else {
+                if transform.positionX.keyframes.isEmpty {
+                    transform.positionX.staticValue = value
+                } else if let idx = transform.positionX.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                    transform.positionX.keyframes[idx].value = value
+                    transform.positionX.staticValue = value
+                } else {
+                    transform.positionX.staticValue = value
+                }
             }
         } else {
             if transform.position.keyframes.isEmpty {
-                transform.position.staticValue = newPos
+                if isY {
+                    transform.position.staticValue.y = value
+                } else {
+                    transform.position.staticValue.x = value
+                }
             } else if let idx = transform.position.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
-                transform.position.keyframes[idx].value = newPos
+                if isY {
+                    transform.position.keyframes[idx].value.y = value
+                    transform.position.staticValue.y = value
+                } else {
+                    transform.position.keyframes[idx].value.x = value
+                    transform.position.staticValue.x = value
+                }
             } else {
-                transform.position.staticValue = newPos
+                if isY {
+                    transform.position.staticValue.y = value
+                } else {
+                    transform.position.staticValue.x = value
+                }
+            }
+        }
+    }
+
+    private static func applyScale(
+        _ percent: Double,
+        axis: ScaleSnapAxis,
+        to transform: inout TransformState,
+        localTime: RationalTime
+    ) {
+        let clamped = percent.clamped(to: 0.0...500.0)
+        switch axis {
+        case .both:
+            let vec = Vec2(x: clamped, y: clamped)
+            if transform.scale.keyframes.isEmpty {
+                transform.scale.staticValue = vec
+            } else if let idx = transform.scale.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                transform.scale.keyframes[idx].value = vec
+                transform.scale.staticValue = vec
+            } else {
+                transform.scale.staticValue = vec
+            }
+            transform.scaleX.staticValue = clamped
+            transform.scaleY.staticValue = clamped
+            if transform.separateScaleDimensions {
+                if let idx = transform.scaleX.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                    transform.scaleX.keyframes[idx].value = clamped
+                }
+                if let idx = transform.scaleY.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                    transform.scaleY.keyframes[idx].value = clamped
+                }
+            }
+
+        case .x:
+            if transform.scaleX.keyframes.isEmpty {
+                transform.scaleX.staticValue = clamped
+            } else if let idx = transform.scaleX.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                transform.scaleX.keyframes[idx].value = clamped
+                transform.scaleX.staticValue = clamped
+            } else {
+                transform.scaleX.staticValue = clamped
+            }
+            transform.scale.staticValue.x = clamped
+            if !transform.separateScaleDimensions,
+               let idx = transform.scale.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                transform.scale.keyframes[idx].value.x = clamped
+            }
+
+        case .y:
+            if transform.scaleY.keyframes.isEmpty {
+                transform.scaleY.staticValue = clamped
+            } else if let idx = transform.scaleY.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                transform.scaleY.keyframes[idx].value = clamped
+                transform.scaleY.staticValue = clamped
+            } else {
+                transform.scaleY.staticValue = clamped
+            }
+            transform.scale.staticValue.y = clamped
+            if !transform.separateScaleDimensions,
+               let idx = transform.scale.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                transform.scale.keyframes[idx].value.y = clamped
             }
         }
     }
@@ -1119,6 +1843,20 @@ public final class EditorStore {
                 return
             }
             proj.compositions[cIdx].layers[lIdx].transform.setSeparateDimensions(enabled)
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func setSeparateScaleDimensions(layerID: UUID, enabled: Bool) {
+        document.mutate(label: enabled ? "分離縮放 X/Y 維度" : "合併縮放 X/Y 維度") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].transform.setSeparateScaleDimensions(enabled)
+            proj.compositions[cIdx].layers[lIdx].transform.uniformScaleLocked = !enabled
         }
         documentRevision &+= 1
         syncCurrentProjectInLobby()
@@ -1451,7 +2189,7 @@ public final class EditorStore {
                     name: "主背景圖層",
                     type: .solid,
                     inPoint: .zero,
-                    outPoint: .fromSeconds(6.0),
+                    outPoint: .fromSeconds(10.0),
                     isMotionBlurEnabled: true,
                     payload: .solid(color: RGBA(r: 0.14, g: 0.19, b: 0.30, a: 1.0), width: safeW, height: safeH)
                 )
@@ -1827,6 +2565,10 @@ public final class EditorStore {
 
     private func loadDocumentSilently(_ target: Project) {
         isSuppressingAutoSave = true
+        isTransformSliderEditing = false
+        isLayerTrimming = false
+        lastScalarSnapKey = nil
+        clearActiveSnapGuides()
         document = EditorDocument(project: target)
         documentRevision &+= 1
         playheadTime = .zero
