@@ -166,4 +166,162 @@ final class EditorCoreTests: XCTestCase {
         XCTAssertEqual(scaled4K.width, 2160)
         XCTAssertEqual(scaled4K.height, 2700)
     }
+
+    func testCropFlipReverseAndSplitPreservation() {
+        let crop = LayerCrop(top: -0.2, bottom: 0.25, left: 0.1, right: 1.5)
+        XCTAssertEqual(crop.top, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(crop.bottom, 0.25, accuracy: 1e-6)
+        XCTAssertEqual(crop.left, 0.1, accuracy: 1e-6)
+        XCTAssertEqual(crop.right, 0.95, accuracy: 1e-6)
+        XCTAssertFalse(crop.isZero)
+        XCTAssertTrue(LayerCrop.zero.isZero)
+
+        let layer = Layer(
+            name: "ReversedClip",
+            type: .video,
+            inPoint: .zero,
+            outPoint: .fromSeconds(4.0),
+            transform: TransformState(
+                flipHorizontal: true,
+                flipVertical: false,
+                crop: LayerCrop(top: 0.1, bottom: 0.1, left: 0.05, right: 0.05)
+            ),
+            payload: .video(assetID: UUID(), sourceDuration: .fromSeconds(4.0)),
+            isReversed: true
+        )
+        let doc = EditorDocument(project: Project(name: "ReverseTest"))
+        doc.addLayer(layer)
+        let splitID = doc.splitLayer(id: layer.id, at: .fromSeconds(2.0))
+        XCTAssertNotNil(splitID)
+
+        let layers = doc.project.compositions[0].layers
+        XCTAssertEqual(layers.count, 2)
+        XCTAssertTrue(layers[0].isReversed)
+        XCTAssertTrue(layers[1].isReversed)
+        XCTAssertTrue(layers[1].transform.flipHorizontal)
+        XCTAssertFalse(layers[1].transform.flipVertical)
+        XCTAssertEqual(layers[1].transform.crop.top, 0.1, accuracy: 1e-6)
+    }
+
+    func testWorldBoundsWithCropRotationAndViewportSnap() {
+        let layer = Layer(
+            name: "CropLayer",
+            type: .solid,
+            transform: TransformState(
+                position: AnimatableProperty(staticValue: Vec2(x: 8, y: 12)),
+                crop: LayerCrop(top: 0.25, bottom: 0.0, left: 0.1, right: 0.2)
+            ),
+            payload: .solid(color: .white, width: 1000, height: 1000)
+        )
+        let comp = Composition(width: 1080, height: 1920, layers: [layer])
+        let bounds = LayerTransformResolver.worldBounds(
+            for: layer,
+            in: comp,
+            assetsByID: [:],
+            at: .zero
+        )
+        XCTAssertEqual(bounds.minX, 108.0, accuracy: 1e-6)
+        XCTAssertEqual(bounds.maxX, 808.0, accuracy: 1e-6)
+        XCTAssertEqual(bounds.minY, 262.0, accuracy: 1e-6)
+        XCTAssertEqual(bounds.maxY, 1012.0, accuracy: 1e-6)
+
+        // Rotated square bounds should expand symmetrically
+        let rotatedLayer = Layer(
+            name: "Rotated",
+            type: .solid,
+            transform: TransformState(
+                position: AnimatableProperty(staticValue: Vec2(x: 540, y: 960)),
+                anchorPoint: AnimatableProperty(staticValue: Vec2(x: 50, y: 50)),
+                rotation: AnimatableProperty(staticValue: 45)
+            ),
+            payload: .solid(color: .white, width: 100, height: 100)
+        )
+        let rotComp = Composition(width: 1080, height: 1920, layers: [rotatedLayer])
+        let rotBounds = LayerTransformResolver.worldBounds(
+            for: rotatedLayer,
+            in: rotComp,
+            assetsByID: [:],
+            at: .zero
+        )
+        XCTAssertEqual(rotBounds.centerX, 540.0, accuracy: 1e-6)
+        XCTAssertEqual(rotBounds.centerY, 960.0, accuracy: 1e-6)
+        XCTAssertEqual(rotBounds.width, 100.0 * sqrt(2.0), accuracy: 1e-4)
+
+        // Viewport snap: left edge near 0 and centerY near 960
+        let snapBounds = LayerBounds(
+            minX: 5.0,
+            maxX: 205.0,
+            minY: 856.0,
+            maxY: 1056.0,
+            corners: []
+        )
+        let snapResult = ViewportSnapEngine.snap(
+            bounds: snapBounds,
+            compositionWidth: 1080.0,
+            compositionHeight: 1920.0,
+            threshold: 10.0
+        )
+        XCTAssertEqual(snapResult.deltaX, -5.0, accuracy: 1e-6)
+        XCTAssertEqual(snapResult.deltaY, 4.0, accuracy: 1e-6)
+        XCTAssertTrue(snapResult.activeGuides.contains { $0.kind == .leftEdge })
+        XCTAssertTrue(snapResult.activeGuides.contains { $0.kind == .centerY })
+    }
+
+    func testExportSettingsKbpsAACAndLegacyDecoding() throws {
+        XCTAssertEqual(VideoCodecPreset.proRes422.normalizedForMP4, .hevc)
+        XCTAssertEqual(VideoCodecPreset.h264.normalizedForMP4, .h264)
+        XCTAssertEqual(AudioBitratePreset.kbps128.bitsPerSecond, 128_000)
+        XCTAssertEqual(AudioBitratePreset.kbps192.bitsPerSecond, 192_000)
+        XCTAssertEqual(AudioBitratePreset.kbps256.bitsPerSecond, 256_000)
+        XCTAssertEqual(AudioBitratePreset.kbps320.bitsPerSecond, 320_000)
+
+        let clampedLow = ExportSettings(bitrateMode: .custom, customBitrateKbps: 100)
+        XCTAssertEqual(clampedLow.effectiveVideoBitrateKbps, ExportSettings.minVideoBitrateKbps)
+
+        let clampedHigh = ExportSettings(bitrateMode: .custom, customBitrateKbps: 250_000)
+        XCTAssertEqual(clampedHigh.effectiveVideoBitrateKbps, ExportSettings.maxVideoBitrateKbps)
+        XCTAssertEqual(clampedHigh.bitrateMbps, 100.0, accuracy: 1e-6)
+
+        let recH264 = ExportSettings.recommendedBitrateKbps(width: 1920, height: 1080, fps: 30, codec: .h264)
+        let recHEVC = ExportSettings.recommendedBitrateKbps(width: 1920, height: 1080, fps: 30, codec: .hevc)
+        XCTAssertGreaterThan(recH264, recHEVC)
+
+        // Legacy JSON decoding without new fields (flip/crop/isReversed/bitrateMode/customBitrateKbps/audioBitrate)
+        let baseLayer = Layer(name: "Legacy", type: .solid, payload: .solid(color: .white, width: 1080, height: 1920))
+        let baseProject = Project(
+            name: "LegacyProject",
+            globalExportSettings: ExportSettings(codec: .h264, bitrateMbps: 18.5),
+            compositions: [Composition(layers: [baseLayer])]
+        )
+        let encoded = try SchemaMigrator.encodeProject(baseProject, prettyPrinted: false)
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        if var settings = root["globalExportSettings"] as? [String: Any] {
+            settings.removeValue(forKey: "bitrateMode")
+            settings.removeValue(forKey: "customBitrateKbps")
+            settings.removeValue(forKey: "audioBitrate")
+            root["globalExportSettings"] = settings
+        }
+        if var comps = root["compositions"] as? [[String: Any]],
+           var layers = comps[0]["layers"] as? [[String: Any]] {
+            layers[0].removeValue(forKey: "isReversed")
+            if var transform = layers[0]["transform"] as? [String: Any] {
+                transform.removeValue(forKey: "flipHorizontal")
+                transform.removeValue(forKey: "flipVertical")
+                transform.removeValue(forKey: "crop")
+                layers[0]["transform"] = transform
+            }
+            comps[0]["layers"] = layers
+            root["compositions"] = comps
+        }
+        let legacyData = try JSONSerialization.data(withJSONObject: root)
+        let (decoded, _) = try SchemaMigrator.migrateIfNeeded(projectData: legacyData)
+        XCTAssertEqual(decoded.globalExportSettings.bitrateMode, .recommended)
+        XCTAssertEqual(decoded.globalExportSettings.customBitrateKbps, 18_500)
+        XCTAssertEqual(decoded.globalExportSettings.audioBitrate, .kbps256)
+        let decodedLayer = decoded.compositions[0].layers[0]
+        XCTAssertFalse(decodedLayer.isReversed)
+        XCTAssertFalse(decodedLayer.transform.flipHorizontal)
+        XCTAssertFalse(decodedLayer.transform.flipVertical)
+        XCTAssertTrue(decodedLayer.transform.crop.isZero)
+    }
 }

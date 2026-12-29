@@ -169,6 +169,9 @@ public final class EditorStore {
     public var lastMediaImportError: String?
     public var isAnalyzingAudio: Bool = false
     public var isStorageLoaded: Bool = false
+    public var isCanvasSnapEnabled: Bool = true
+    public var canvasSnapThresholdPx: Double = 14.0
+    public var inspectorOpenNonce: Int = 0
 
     // MARK: - Shared Backend Actors
 
@@ -481,6 +484,344 @@ public final class EditorStore {
         documentRevision &+= 1
         syncCurrentProjectInLobby()
         scheduleAutoSave()
+    }
+
+    public func openInspector(tab: InspectorTab) {
+        inspectorTab = tab
+        inspectorOpenNonce &+= 1
+    }
+
+    public func deleteSelectedLayer() {
+        guard let layerID = selectedLayerID else { return }
+        deleteLayer(id: layerID)
+    }
+
+    public func deleteLayer(id layerID: UUID) {
+        let currentLayers = activeComposition.layers
+        guard let removedIdx = currentLayers.firstIndex(where: { $0.id == layerID }) else { return }
+        let wasSelected = (selectedLayerID == layerID)
+
+        invalidatePrebakeUIState(for: layerID)
+        document.removeLayer(id: layerID)
+        documentRevision &+= 1
+
+        if wasSelected {
+            let remaining = activeComposition.layers
+            if remaining.isEmpty {
+                selectedLayerID = nil
+                selectedEffectID = nil
+            } else {
+                let nextIdx = min(removedIdx, remaining.count - 1)
+                selectedLayerID = remaining[nextIdx].id
+                selectedEffectID = remaining[nextIdx].effects.first?.id
+            }
+        }
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func toggleLayerEnabled(layerID: UUID) {
+        document.mutate(label: "切換圖層顯示") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].isEnabled.toggle()
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func toggleFlipHorizontal(layerID: UUID) {
+        document.mutate(label: "水平反轉") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].transform.flipHorizontal.toggle()
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func toggleFlipVertical(layerID: UUID) {
+        document.mutate(label: "垂直反轉") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].transform.flipVertical.toggle()
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func toggleReverseLayer(layerID: UUID) {
+        var didInvalidateCache = false
+        document.mutate(label: "切換片段倒放") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].isReversed.toggle()
+            if proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
+                proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
+                didInvalidateCache = true
+            }
+        }
+        if didInvalidateCache {
+            invalidatePrebakeUIState(for: layerID)
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func resetTransform(layerID: UUID) {
+        document.mutate(label: "重置幾何變換") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].transform.position.staticValue = Vec2(x: 0, y: 0)
+            proj.compositions[cIdx].layers[lIdx].transform.positionX.staticValue = 0
+            proj.compositions[cIdx].layers[lIdx].transform.positionY.staticValue = 0
+            proj.compositions[cIdx].layers[lIdx].transform.scale.staticValue = Vec2(x: 100, y: 100)
+            proj.compositions[cIdx].layers[lIdx].transform.rotation.staticValue = 0
+            proj.compositions[cIdx].layers[lIdx].transform.opacity.staticValue = 100
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func resetCrop(layerID: UUID) {
+        document.mutate(label: "重置素材裁切") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].transform.crop = .zero
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func centerLayerInCanvas(layerID: UUID) {
+        let comp = activeComposition
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        let time = playheadTime
+        guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
+
+        let bounds = LayerTransformResolver.worldBounds(
+            for: layer,
+            in: comp,
+            assetsByID: assetsByID,
+            allCompositions: project.compositions,
+            at: time
+        )
+        let worldDelta = Vec2(
+            x: Double(comp.width) * 0.5 - bounds.centerX,
+            y: Double(comp.height) * 0.5 - bounds.centerY
+        )
+        let localDelta = LayerTransformResolver.worldDeltaToLocalDelta(
+            worldDelta,
+            for: layer,
+            in: comp.layers,
+            at: time
+        )
+        let localTime = time - layer.startTime
+        let curPos = layer.transform.evaluatedPosition(at: localTime)
+        let targetPos = Vec2(x: curPos.x + localDelta.x, y: curPos.y + localDelta.y)
+
+        document.mutate(label: "圖層置中") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            Self.applyPosition(targetPos, to: &proj.compositions[cIdx].layers[lIdx].transform, localTime: localTime)
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func fitLayerToCanvas(layerID: UUID, fill: Bool = false) {
+        let comp = activeComposition
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        let time = playheadTime
+        guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
+
+        let logical = LayerTransformResolver.logicalSize(
+            for: layer,
+            in: comp,
+            assetsByID: assetsByID,
+            allCompositions: project.compositions
+        )
+        let crop = layer.transform.crop
+        let visibleW = max(1.0, logical.x * max(0.05, 1.0 - crop.left - crop.right))
+        let visibleH = max(1.0, logical.y * max(0.05, 1.0 - crop.top - crop.bottom))
+
+        let scaleX = Double(comp.width) / visibleW
+        let scaleY = Double(comp.height) / visibleH
+        let targetRatio = fill ? max(scaleX, scaleY) : min(scaleX, scaleY)
+        let targetPercent = (targetRatio * 100.0).clamped(to: 1.0...500.0)
+
+        document.mutate(label: fill ? "填滿畫布" : "貼合畫布") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].transform.uniformScaleLocked = true
+            proj.compositions[cIdx].layers[lIdx].transform.scale.staticValue = Vec2(x: targetPercent, y: targetPercent)
+            proj.compositions[cIdx].layers[lIdx].transform.rotation.staticValue = 0
+
+            let updatedComp = proj.compositions[cIdx]
+            let updatedLayer = updatedComp.layers[lIdx]
+            let bounds = LayerTransformResolver.worldBounds(
+                for: updatedLayer,
+                in: updatedComp,
+                assetsByID: assetsByID,
+                allCompositions: proj.compositions,
+                at: time
+            )
+            let worldDelta = Vec2(
+                x: Double(updatedComp.width) * 0.5 - bounds.centerX,
+                y: Double(updatedComp.height) * 0.5 - bounds.centerY
+            )
+            let localDelta = LayerTransformResolver.worldDeltaToLocalDelta(
+                worldDelta,
+                for: updatedLayer,
+                in: updatedComp.layers,
+                at: time
+            )
+            let localTime = time - updatedLayer.startTime
+            let curPos = updatedLayer.transform.evaluatedPosition(at: localTime)
+            let targetPos = Vec2(x: curPos.x + localDelta.x, y: curPos.y + localDelta.y)
+            Self.applyPosition(targetPos, to: &proj.compositions[cIdx].layers[lIdx].transform, localTime: localTime)
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func beginLayerPositionDrag(layerID: UUID) {
+        _ = layerID
+        document.beginContinuousEdit(label: "拖曳圖層位置")
+    }
+
+    public func updateLayerPositionDuringDrag(layerID: UUID, newPosition: Vec2) {
+        let localPlayhead = playheadTime
+        document.applyContinuousEdit { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            let localTime = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
+            Self.applyPosition(newPosition, to: &proj.compositions[cIdx].layers[lIdx].transform, localTime: localTime)
+        }
+        documentRevision &+= 1
+    }
+
+    public func endLayerPositionDrag() {
+        document.commitContinuousEdit()
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func beginLayerTimelineDrag(layerID: UUID) {
+        _ = layerID
+        document.beginContinuousEdit(label: "移動素材片段")
+    }
+
+    public func updateLayerTimelineTiming(
+        layerID: UUID,
+        inPoint: RationalTime,
+        outPoint: RationalTime,
+        startTime: RationalTime
+    ) {
+        guard outPoint > inPoint else { return }
+        document.applyContinuousEdit { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].inPoint = inPoint
+            proj.compositions[cIdx].layers[lIdx].outPoint = outPoint
+            proj.compositions[cIdx].layers[lIdx].startTime = startTime
+            if outPoint > proj.compositions[cIdx].duration {
+                proj.compositions[cIdx].duration = outPoint
+            }
+        }
+        documentRevision &+= 1
+    }
+
+    public func endLayerTimelineDrag(layerID: UUID, rowDelta: Int = 0) {
+        if rowDelta != 0 {
+            document.applyContinuousEdit { proj in
+                guard let cIdx = Self.activeCompositionIndex(in: proj),
+                      let currentIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                    return
+                }
+                let count = proj.compositions[cIdx].layers.count
+                let targetIdx = min(max(0, currentIdx + rowDelta), count - 1)
+                guard targetIdx != currentIdx else { return }
+                let moved = proj.compositions[cIdx].layers.remove(at: currentIdx)
+                proj.compositions[cIdx].layers.insert(moved, at: targetIdx)
+            }
+        }
+        document.commitContinuousEdit()
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func updateExportSettings(_ update: (inout ExportSettings) -> Void) {
+        document.mutate(label: "更新匯出設定") { proj in
+            update(&proj.globalExportSettings)
+            let clamped = min(
+                max(proj.globalExportSettings.customBitrateKbps, ExportSettings.minVideoBitrateKbps),
+                ExportSettings.maxVideoBitrateKbps
+            )
+            proj.globalExportSettings.customBitrateKbps = clamped
+            proj.globalExportSettings.bitrateMbps = Double(clamped) / 1000.0
+            proj.globalExportSettings.codec = proj.globalExportSettings.codec.normalizedForMP4
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    private static func applyPosition(_ newPos: Vec2, to transform: inout TransformState, localTime: RationalTime) {
+        if transform.separateDimensions {
+            if transform.positionX.keyframes.isEmpty {
+                transform.positionX.staticValue = newPos.x
+            } else if let idx = transform.positionX.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                transform.positionX.keyframes[idx].value = newPos.x
+            } else {
+                transform.positionX.staticValue = newPos.x
+            }
+            if transform.positionY.keyframes.isEmpty {
+                transform.positionY.staticValue = newPos.y
+            } else if let idx = transform.positionY.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                transform.positionY.keyframes[idx].value = newPos.y
+            } else {
+                transform.positionY.staticValue = newPos.y
+            }
+        } else {
+            if transform.position.keyframes.isEmpty {
+                transform.position.staticValue = newPos
+            } else if let idx = transform.position.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                transform.position.keyframes[idx].value = newPos
+            } else {
+                transform.position.staticValue = newPos
+            }
+        }
     }
 
     // MARK: - Media & LUT Import
@@ -1277,9 +1618,11 @@ public final class EditorStore {
         settings.width = CanvasDimensionLimits.sanitized(comp.width)
         settings.height = CanvasDimensionLimits.sanitized(comp.height)
         settings.fps = max(1.0, comp.fps)
+        settings.codec = settings.codec.normalizedForMP4
+        settings.bitrateMbps = Double(settings.effectiveVideoBitrateKbps) / 1000.0
         settings.upscaler = upscalerConfig
 
-        let fileExtension = settings.codec == .proRes422 ? "mov" : "mp4"
+        let fileExtension = "mp4"
         let safeName = Self.sanitizeFilename(currentProject.name)
         let timestamp = Int(Date().timeIntervalSince1970)
         let outputURL = FileManager.default.temporaryDirectory

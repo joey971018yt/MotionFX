@@ -10,6 +10,45 @@ public enum BlendMode: String, Codable, Sendable, CaseIterable {
     case lighten, darken, difference, exclusion, colorDodge, colorBurn
 }
 
+/// 圖層四邊裁切比例（0.0 ~ 0.95）。
+public struct LayerCrop: Codable, Sendable, Equatable {
+    public var top: Double
+    public var bottom: Double
+    public var left: Double
+    public var right: Double
+
+    public static let zero = LayerCrop()
+
+    public var isZero: Bool {
+        top <= 1e-6 && bottom <= 1e-6 && left <= 1e-6 && right <= 1e-6
+    }
+
+    public init(
+        top: Double = 0.0,
+        bottom: Double = 0.0,
+        left: Double = 0.0,
+        right: Double = 0.0
+    ) {
+        self.top = top.clamped(to: 0.0...0.95)
+        self.bottom = bottom.clamped(to: 0.0...0.95)
+        self.left = left.clamped(to: 0.0...0.95)
+        self.right = right.clamped(to: 0.0...0.95)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case top, bottom, left, right
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let t = try container.decodeIfPresent(Double.self, forKey: .top) ?? 0.0
+        let b = try container.decodeIfPresent(Double.self, forKey: .bottom) ?? 0.0
+        let l = try container.decodeIfPresent(Double.self, forKey: .left) ?? 0.0
+        let r = try container.decodeIfPresent(Double.self, forKey: .right) ?? 0.0
+        self.init(top: t, bottom: b, left: l, right: r)
+    }
+}
+
 public struct TransformState: Codable, Sendable, Equatable {
     /// 為 true 時，Position 改讀 positionX / positionY，方便分別繪製 X/Y 速度曲線。
     public var separateDimensions: Bool
@@ -25,6 +64,9 @@ public struct TransformState: Codable, Sendable, Equatable {
     /// 不透明度（0...100）
     public var opacity: AnimatableProperty<Double>
     public var shutterAngleOverride: Double?
+    public var flipHorizontal: Bool
+    public var flipVertical: Bool
+    public var crop: LayerCrop
 
     public init(
         separateDimensions: Bool = false,
@@ -36,7 +78,10 @@ public struct TransformState: Codable, Sendable, Equatable {
         uniformScaleLocked: Bool = true,
         rotation: AnimatableProperty<Double> = AnimatableProperty(staticValue: 0),
         opacity: AnimatableProperty<Double> = AnimatableProperty(staticValue: 100),
-        shutterAngleOverride: Double? = nil
+        shutterAngleOverride: Double? = nil,
+        flipHorizontal: Bool = false,
+        flipVertical: Bool = false,
+        crop: LayerCrop = .zero
     ) {
         self.separateDimensions = separateDimensions
         self.position = position
@@ -48,6 +93,42 @@ public struct TransformState: Codable, Sendable, Equatable {
         self.rotation = rotation
         self.opacity = opacity
         self.shutterAngleOverride = shutterAngleOverride
+        self.flipHorizontal = flipHorizontal
+        self.flipVertical = flipVertical
+        self.crop = crop
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case separateDimensions
+        case position
+        case positionX
+        case positionY
+        case anchorPoint
+        case scale
+        case uniformScaleLocked
+        case rotation
+        case opacity
+        case shutterAngleOverride
+        case flipHorizontal
+        case flipVertical
+        case crop
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.separateDimensions = try container.decode(Bool.self, forKey: .separateDimensions)
+        self.position = try container.decode(AnimatableProperty<Vec2>.self, forKey: .position)
+        self.positionX = try container.decode(AnimatableProperty<Double>.self, forKey: .positionX)
+        self.positionY = try container.decode(AnimatableProperty<Double>.self, forKey: .positionY)
+        self.anchorPoint = try container.decode(AnimatableProperty<Vec2>.self, forKey: .anchorPoint)
+        self.scale = try container.decode(AnimatableProperty<Vec2>.self, forKey: .scale)
+        self.uniformScaleLocked = try container.decode(Bool.self, forKey: .uniformScaleLocked)
+        self.rotation = try container.decode(AnimatableProperty<Double>.self, forKey: .rotation)
+        self.opacity = try container.decode(AnimatableProperty<Double>.self, forKey: .opacity)
+        self.shutterAngleOverride = try container.decodeIfPresent(Double.self, forKey: .shutterAngleOverride)
+        self.flipHorizontal = try container.decodeIfPresent(Bool.self, forKey: .flipHorizontal) ?? false
+        self.flipVertical = try container.decodeIfPresent(Bool.self, forKey: .flipVertical) ?? false
+        self.crop = try container.decodeIfPresent(LayerCrop.self, forKey: .crop) ?? .zero
     }
 
     public func evaluatedPosition(at time: RationalTime) -> Vec2 {
@@ -243,6 +324,7 @@ public struct Layer: Codable, Sendable, Equatable, Identifiable {
     public var masks: [MaskPath]
     public var effects: [EffectInstance]
     public var payload: LayerPayload
+    public var isReversed: Bool
 
     public init(
         id: UUID = UUID(),
@@ -263,7 +345,8 @@ public struct Layer: Codable, Sendable, Equatable, Identifiable {
         frameInterpolation: FrameInterpolationConfig = FrameInterpolationConfig(),
         masks: [MaskPath] = [],
         effects: [EffectInstance] = [],
-        payload: LayerPayload
+        payload: LayerPayload,
+        isReversed: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -284,6 +367,54 @@ public struct Layer: Codable, Sendable, Equatable, Identifiable {
         self.masks = masks
         self.effects = effects
         self.payload = payload
+        self.isReversed = isReversed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case type
+        case parentID
+        case inPoint
+        case outPoint
+        case startTime
+        case stretch
+        case blendMode
+        case isEnabled
+        case isLocked
+        case isSolo
+        case isMotionBlurEnabled
+        case transform
+        case timeRemap
+        case frameInterpolation
+        case masks
+        case effects
+        case payload
+        case isReversed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.type = try container.decode(LayerType.self, forKey: .type)
+        self.parentID = try container.decodeIfPresent(UUID.self, forKey: .parentID)
+        self.inPoint = try container.decode(RationalTime.self, forKey: .inPoint)
+        self.outPoint = try container.decode(RationalTime.self, forKey: .outPoint)
+        self.startTime = try container.decode(RationalTime.self, forKey: .startTime)
+        self.stretch = try container.decode(Double.self, forKey: .stretch)
+        self.blendMode = try container.decode(BlendMode.self, forKey: .blendMode)
+        self.isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        self.isLocked = try container.decode(Bool.self, forKey: .isLocked)
+        self.isSolo = try container.decode(Bool.self, forKey: .isSolo)
+        self.isMotionBlurEnabled = try container.decode(Bool.self, forKey: .isMotionBlurEnabled)
+        self.transform = try container.decode(TransformState.self, forKey: .transform)
+        self.timeRemap = try container.decodeIfPresent(TimeRemapTrack.self, forKey: .timeRemap)
+        self.frameInterpolation = try container.decode(FrameInterpolationConfig.self, forKey: .frameInterpolation)
+        self.masks = try container.decode([MaskPath].self, forKey: .masks)
+        self.effects = try container.decode([EffectInstance].self, forKey: .effects)
+        self.payload = try container.decode(LayerPayload.self, forKey: .payload)
+        self.isReversed = try container.decodeIfPresent(Bool.self, forKey: .isReversed) ?? false
     }
 
     public func isActive(at compositionTime: RationalTime) -> Bool {

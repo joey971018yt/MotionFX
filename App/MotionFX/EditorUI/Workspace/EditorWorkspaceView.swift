@@ -34,6 +34,14 @@ public struct EditorWorkspaceView: View {
     @State private var showingNewTextSheet: Bool = false
     @State private var newTextContent: String = "MotionFX 標題"
 
+    @AppStorage("motionfx.layout.inspectorWidthRatio") private var inspectorWidthRatio: Double = 0.28
+    @AppStorage("motionfx.layout.timelineHeightRatio") private var timelineHeightRatio: Double = 0.30
+    @AppStorage("motionfx.layout.compactTimelineHeightRatio") private var compactTimelineHeightRatio: Double = 0.32
+    @State private var dragStartInspectorWidth: CGFloat?
+    @State private var dragStartTimelineHeight: CGFloat?
+    @State private var isResizingInspector: Bool = false
+    @State private var isResizingTimeline: Bool = false
+
     private static let wideBreakpoint: CGFloat = 900
 
     public init(store: EditorStore) {
@@ -63,14 +71,19 @@ public struct EditorWorkspaceView: View {
                 if isCompactHeight {
                     iPhoneLandscapeLayout
                 } else if isWidePad {
-                    iPadWideLayout(isNarrowToolbar: false)
+                    iPadWideLayout(isNarrowToolbar: false, totalSize: geo.size)
                 } else if horizontalSizeClass == .regular {
-                    iPadNarrowLayout
+                    iPadNarrowLayout(totalSize: geo.size)
                 } else {
-                    iPhonePortraitLayout
+                    iPhonePortraitLayout(totalSize: geo.size)
                 }
 
                 keyboardShortcutLayer
+            }
+            .onChange(of: store.inspectorOpenNonce) { _, _ in
+                if !isWidePad {
+                    showNarrowInspectorDrawer = true
+                }
             }
         }
         .sheet(item: $store.activeSheet) { sheet in
@@ -246,6 +259,13 @@ public struct EditorWorkspaceView: View {
                         } label: {
                             Label("分享預設 ZIP", systemImage: "square.and.arrow.up")
                         }
+                        Divider()
+                        Button(role: .destructive) {
+                            store.deleteSelectedLayer()
+                        } label: {
+                            Label("刪除所選片段", systemImage: "trash")
+                        }
+                        .disabled(store.selectedLayer == nil)
                     } label: {
                         Image(systemName: "ellipsis.circle")
                             .frame(width: 30, height: 30)
@@ -317,6 +337,13 @@ public struct EditorWorkspaceView: View {
                         } label: {
                             Label("分割圖層 (⌘⇧D)", systemImage: "scissors")
                         }
+                        Divider()
+                        Button(role: .destructive) {
+                            store.deleteSelectedLayer()
+                        } label: {
+                            Label("刪除所選片段 (⌘⌫)", systemImage: "trash")
+                        }
+                        .disabled(store.selectedLayer == nil)
                     } label: {
                         Image(systemName: "ellipsis.circle")
                             .frame(width: 30, height: 30)
@@ -566,7 +593,19 @@ public struct EditorWorkspaceView: View {
                     .font(.subheadline)
             }
             .buttonStyle(.plain)
+            .disabled(store.selectedLayer == nil)
             .accessibilityLabel("分割選取圖層")
+
+            Button(role: .destructive) {
+                store.deleteSelectedLayer()
+            } label: {
+                Image(systemName: "trash")
+                    .font(.subheadline)
+                    .foregroundStyle(store.selectedLayer == nil ? Color.secondary : Color.red.opacity(0.9))
+            }
+            .buttonStyle(.plain)
+            .disabled(store.selectedLayer == nil)
+            .accessibilityLabel("刪除所選片段")
         }
         .foregroundStyle(Color.white)
         .padding(.horizontal, 16)
@@ -576,8 +615,12 @@ public struct EditorWorkspaceView: View {
 
     // MARK: - Adaptive Layouts
 
-    private var iPhonePortraitLayout: some View {
-        VStack(spacing: 0) {
+    private func iPhonePortraitLayout(totalSize: CGSize) -> some View {
+        let minTimelineH: CGFloat = 140
+        let maxTimelineH: CGFloat = max(170, totalSize.height * 0.58)
+        let currentTimelineH = min(max(CGFloat(compactTimelineHeightRatio) * totalSize.height, minTimelineH), maxTimelineH)
+
+        return VStack(spacing: 0) {
             topToolbar(isNarrow: true)
 
             MetalCanvasView(store: store)
@@ -585,8 +628,17 @@ public struct EditorWorkspaceView: View {
 
             transportBar
 
+            verticalSplitHandle(
+                currentHeight: currentTimelineH,
+                minHeight: minTimelineH,
+                maxHeight: maxTimelineH,
+                totalHeight: totalSize.height,
+                ratio: $compactTimelineHeightRatio,
+                defaultRatio: 0.32
+            )
+
             TimelineView(store: store)
-                .frame(height: 210)
+                .frame(height: currentTimelineH)
                 .background(Color(red: 0.06, green: 0.065, blue: 0.085))
 
             HStack(spacing: 0) {
@@ -672,8 +724,16 @@ public struct EditorWorkspaceView: View {
         }
     }
 
-    private func iPadWideLayout(isNarrowToolbar: Bool) -> some View {
-        VStack(spacing: 0) {
+    private func iPadWideLayout(isNarrowToolbar: Bool, totalSize: CGSize) -> some View {
+        let minInspectorW: CGFloat = 240
+        let maxInspectorW: CGFloat = max(260, min(totalSize.width * 0.52, totalSize.width - 320))
+        let currentInspectorW = min(max(CGFloat(inspectorWidthRatio) * totalSize.width, minInspectorW), maxInspectorW)
+
+        let minTimelineH: CGFloat = 150
+        let maxTimelineH: CGFloat = max(180, totalSize.height * 0.60)
+        let currentTimelineH = min(max(CGFloat(timelineHeightRatio) * totalSize.height, minTimelineH), maxTimelineH)
+
+        return VStack(spacing: 0) {
             topToolbar(isNarrow: isNarrowToolbar)
 
             Divider().overlay(Color.white.opacity(0.08))
@@ -684,24 +744,42 @@ public struct EditorWorkspaceView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     transportBar
                 }
+                .frame(minWidth: 280, maxWidth: .infinity)
 
-                Divider().overlay(Color.white.opacity(0.08))
+                horizontalSplitHandle(
+                    currentWidth: currentInspectorW,
+                    minWidth: minInspectorW,
+                    maxWidth: maxInspectorW,
+                    totalWidth: totalSize.width
+                )
 
                 InspectorPanelView(store: store)
-                    .frame(width: 320)
+                    .frame(width: currentInspectorW)
                     .background(Color(red: 0.065, green: 0.07, blue: 0.09))
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider().overlay(Color.white.opacity(0.08))
+            verticalSplitHandle(
+                currentHeight: currentTimelineH,
+                minHeight: minTimelineH,
+                maxHeight: maxTimelineH,
+                totalHeight: totalSize.height,
+                ratio: $timelineHeightRatio,
+                defaultRatio: 0.30
+            )
 
             TimelineView(store: store)
-                .frame(height: 240)
+                .frame(height: currentTimelineH)
                 .background(Color(red: 0.055, green: 0.06, blue: 0.078))
         }
     }
 
-    private var iPadNarrowLayout: some View {
-        VStack(spacing: 0) {
+    private func iPadNarrowLayout(totalSize: CGSize) -> some View {
+        let minTimelineH: CGFloat = 140
+        let maxTimelineH: CGFloat = max(170, totalSize.height * 0.58)
+        let currentTimelineH = min(max(CGFloat(compactTimelineHeightRatio) * totalSize.height, minTimelineH), maxTimelineH)
+
+        return VStack(spacing: 0) {
             topToolbar(isNarrow: true)
 
             Divider().overlay(Color.white.opacity(0.08))
@@ -724,12 +802,107 @@ public struct EditorWorkspaceView: View {
                 .padding(.trailing, 12)
             }
 
-            Divider().overlay(Color.white.opacity(0.08))
+            verticalSplitHandle(
+                currentHeight: currentTimelineH,
+                minHeight: minTimelineH,
+                maxHeight: maxTimelineH,
+                totalHeight: totalSize.height,
+                ratio: $compactTimelineHeightRatio,
+                defaultRatio: 0.32
+            )
 
             TimelineView(store: store)
-                .frame(height: 230)
+                .frame(height: currentTimelineH)
                 .background(Color(red: 0.055, green: 0.06, blue: 0.078))
         }
+    }
+
+    private func horizontalSplitHandle(
+        currentWidth: CGFloat,
+        minWidth: CGFloat,
+        maxWidth: CGFloat,
+        totalWidth: CGFloat
+    ) -> some View {
+        ZStack {
+            Rectangle()
+                .fill(isResizingInspector ? Color.cyan.opacity(0.18) : Color.white.opacity(0.03))
+            Rectangle()
+                .fill(isResizingInspector ? Color.cyan.opacity(0.75) : Color.white.opacity(0.10))
+                .frame(width: 1)
+            Capsule()
+                .fill(isResizingInspector ? Color.cyan : Color.white.opacity(0.38))
+                .frame(width: 3, height: 32)
+        }
+        .frame(width: 12)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStartInspectorWidth == nil {
+                        dragStartInspectorWidth = currentWidth
+                        isResizingInspector = true
+                    }
+                    let startW = dragStartInspectorWidth ?? currentWidth
+                    let nextW = min(max(startW - value.translation.width, minWidth), maxWidth)
+                    inspectorWidthRatio = Double(nextW / max(totalWidth, 1))
+                }
+                .onEnded { _ in
+                    dragStartInspectorWidth = nil
+                    isResizingInspector = false
+                }
+        )
+        .onTapGesture(count: 2) {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                inspectorWidthRatio = 0.28
+            }
+        }
+        .accessibilityLabel("調整預覽窗與控制面板寬度比例")
+    }
+
+    private func verticalSplitHandle(
+        currentHeight: CGFloat,
+        minHeight: CGFloat,
+        maxHeight: CGFloat,
+        totalHeight: CGFloat,
+        ratio: Binding<Double>,
+        defaultRatio: Double
+    ) -> some View {
+        ZStack {
+            Rectangle()
+                .fill(isResizingTimeline ? Color.cyan.opacity(0.18) : Color.white.opacity(0.03))
+            Rectangle()
+                .fill(isResizingTimeline ? Color.cyan.opacity(0.75) : Color.white.opacity(0.10))
+                .frame(height: 1)
+            Capsule()
+                .fill(isResizingTimeline ? Color.cyan : Color.white.opacity(0.38))
+                .frame(width: 36, height: 3.5)
+        }
+        .frame(height: 14)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStartTimelineHeight == nil {
+                        dragStartTimelineHeight = currentHeight
+                        isResizingTimeline = true
+                    }
+                    let startH = dragStartTimelineHeight ?? currentHeight
+                    let nextH = min(max(startH - value.translation.height, minHeight), maxHeight)
+                    ratio.wrappedValue = Double(nextH / max(totalHeight, 1))
+                }
+                .onEnded { _ in
+                    dragStartTimelineHeight = nil
+                    isResizingTimeline = false
+                }
+        )
+        .onTapGesture(count: 2) {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                ratio.wrappedValue = defaultRatio
+            }
+        }
+        .accessibilityLabel("調整時間軸高度比例")
     }
 
     private func bottomToolButton(title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -758,6 +931,8 @@ public struct EditorWorkspaceView: View {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
             Button("") { store.splitSelectedLayer() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("") { store.deleteSelectedLayer() }
+                .keyboardShortcut(.delete, modifiers: [.command])
             Button("") { store.addBeatMarkerAtPlayhead() }
                 .keyboardShortcut("m", modifiers: [])
             Button("") { focusProperty("position") }
@@ -850,7 +1025,7 @@ public struct EditorWorkspaceView: View {
             }
 
         case .export:
-            exportSheetView
+            ExportSheetView(store: store)
 
         case .sharePresetZip:
             sharePresetZipSheetView
@@ -858,92 +1033,6 @@ public struct EditorWorkspaceView: View {
         case .canvasSettings:
             CanvasSettingsSheetView(store: store)
         }
-    }
-
-    private var exportSheetView: some View {
-        let comp = store.activeComposition
-        return NavigationStack {
-            Form {
-                Section("輸出規格") {
-                    LabeledContent("解析度", value: "\(comp.width) × \(comp.height)")
-                    LabeledContent("比例", value: CanvasAspectRatio.displayRatioLabel(width: comp.width, height: comp.height))
-                    LabeledContent("幀率", value: "\(Int(comp.fps)) fps")
-                    LabeledContent("編碼", value: store.project.globalExportSettings.codec.rawValue.uppercased())
-                    LabeledContent("超分引擎", value: store.upscalerConfig.engine.rawValue)
-                    Button {
-                        store.activeSheet = .canvasSettings
-                    } label: {
-                        Label("調整畫布尺寸與比例…", systemImage: "aspectratio")
-                    }
-                }
-
-                if store.isExporting {
-                    Section("匯出進度") {
-                        ProgressView(value: store.exportProgress)
-                            .tint(Color.cyan)
-                        HStack {
-                            Text("正在以 Metal / AVAssetWriter 渲染 \(Int((store.exportProgress * 100).rounded()))%")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                            Spacer()
-                            if let eta = store.exportETA, eta > 0 {
-                                Text(String(format: "預估剩餘 %.0fs", eta))
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(Color.secondary)
-                            }
-                        }
-                        if store.isExportThermalThrottled {
-                            Label("系統散熱節流保護中，輸出速度暫時放緩", systemImage: "thermometer.high")
-                                .font(.caption2)
-                                .foregroundStyle(Color.orange)
-                        }
-                    }
-                } else if let error = store.lastExportError {
-                    Section("匯出失敗") {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(Color.red)
-                    }
-                } else if let exportedURL = store.lastExportedVideoURL {
-                    Section("匯出完成") {
-                        Label("已產生真實影片檔案：\(exportedURL.lastPathComponent)", systemImage: "checkmark.seal.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.green)
-                        ShareLink(item: exportedURL) {
-                            Label("分享或儲存影片", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-
-                Section {
-                    if store.isExporting {
-                        Button("取消匯出", role: .destructive) {
-                            store.cancelExport()
-                        }
-                    } else {
-                        Button {
-                            store.startExport()
-                        } label: {
-                            Label(
-                                store.lastExportedVideoURL == nil ? "開始匯出影片" : "重新匯出影片",
-                                systemImage: "film.stack"
-                            )
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-            }
-            .navigationTitle("匯出影片")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("關閉") { store.activeSheet = nil }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
     }
 
     private var sharePresetZipSheetView: some View {
@@ -1085,6 +1174,289 @@ private struct CanvasSettingsSheetView: View {
             }
         }
         .presentationDetents([.large])
+    }
+}
+
+private struct ExportSheetView: View {
+    @Bindable var store: EditorStore
+    @State private var bitrateText: String = ""
+    @FocusState private var isBitrateFocused: Bool
+
+    private static let quickBitratePresetsKbps: [Int] = [8_000, 20_000, 50_000, 100_000]
+
+    var body: some View {
+        let comp = store.activeComposition
+        let settings = store.project.globalExportSettings
+        let currentCodec = settings.codec.normalizedForMP4
+        let recommendedKbps = ExportSettings.recommendedBitrateKbps(
+            width: comp.width,
+            height: comp.height,
+            fps: comp.fps,
+            codec: currentCodec
+        )
+        let effectiveVideoKbps = settings.bitrateMode == .recommended
+            ? recommendedKbps
+            : min(max(settings.customBitrateKbps, ExportSettings.minVideoBitrateKbps), ExportSettings.maxVideoBitrateKbps)
+        let estimatedSizeMB = ((Double(effectiveVideoKbps) + Double(settings.audioBitrate.rawValue)) / 8.0)
+            * max(0.0, comp.duration.seconds) / 1024.0
+
+        return NavigationStack {
+            Form {
+                Section("輸出規格") {
+                    LabeledContent("解析度", value: "\(comp.width) × \(comp.height)")
+                    LabeledContent("比例", value: CanvasAspectRatio.displayRatioLabel(width: comp.width, height: comp.height))
+                    LabeledContent("幀率", value: "\(Int(comp.fps)) fps")
+                    LabeledContent("輸出格式", value: "MP4 (.mp4)")
+                    LabeledContent("超分引擎", value: store.upscalerConfig.engine.rawValue)
+                    Button {
+                        store.activeSheet = .canvasSettings
+                    } label: {
+                        Label("調整畫布尺寸與比例…", systemImage: "aspectratio")
+                    }
+                }
+
+                Section("影片編碼與碼率") {
+                    Picker("視訊編碼", selection: Binding(
+                        get: { currentCodec },
+                        set: { newCodec in
+                            store.updateExportSettings { $0.codec = newCodec }
+                        }
+                    )) {
+                        ForEach(VideoCodecPreset.mp4Codecs, id: \.self) { codec in
+                            Text(codec.displayName).tag(codec)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker("碼率模式", selection: Binding(
+                        get: { settings.bitrateMode },
+                        set: { newMode in
+                            store.updateExportSettings { target in
+                                target.bitrateMode = newMode
+                                if newMode == .custom && target.customBitrateKbps < ExportSettings.minVideoBitrateKbps {
+                                    target.customBitrateKbps = recommendedKbps
+                                }
+                            }
+                            bitrateText = "\(store.project.globalExportSettings.customBitrateKbps)"
+                        }
+                    )) {
+                        Text("推薦").tag(VideoBitrateMode.recommended)
+                        Text("自訂").tag(VideoBitrateMode.custom)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if settings.bitrateMode == .recommended {
+                        LabeledContent(
+                            "推薦編碼速率",
+                            value: "\(recommendedKbps.formatted(.number)) kbps (\(String(format: "%.2f", Double(recommendedKbps) / 1000.0)) Mbps)"
+                        )
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Text("自訂碼率")
+                                    .font(.subheadline)
+                                Spacer()
+                                TextField("kbps", text: $bitrateText)
+                                    #if canImport(UIKit)
+                                    .keyboardType(.numberPad)
+                                    #endif
+                                    .multilineTextAlignment(.trailing)
+                                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                                    .frame(width: 96)
+                                    .textFieldStyle(.roundedBorder)
+                                    .focused($isBitrateFocused)
+                                    .onSubmit {
+                                        commitBitrateText()
+                                    }
+                                    .onChange(of: isBitrateFocused) { _, focused in
+                                        if !focused {
+                                            commitBitrateText()
+                                        }
+                                    }
+                                Text("kbps")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(Color.secondary)
+                            }
+
+                            HStack {
+                                Text(String(format: "%.2f Mbps（最高 100 Mbps）", Double(settings.customBitrateKbps) / 1000.0))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(Color.secondary)
+                                Spacer()
+                                Button("套用推薦") {
+                                    setCustomBitrateKbps(recommendedKbps)
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+
+                            Slider(
+                                value: Binding(
+                                    get: { Double(settings.customBitrateKbps) },
+                                    set: { newVal in
+                                        setCustomBitrateKbps(Int(newVal.rounded()))
+                                    }
+                                ),
+                                in: Double(ExportSettings.minVideoBitrateKbps)...Double(ExportSettings.maxVideoBitrateKbps),
+                                step: 1.0
+                            )
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(Self.quickBitratePresetsKbps, id: \.self) { kbps in
+                                        let isActive = settings.customBitrateKbps == kbps
+                                        Button {
+                                            setCustomBitrateKbps(kbps)
+                                        } label: {
+                                            Text(kbps >= 1_000 ? "\(kbps / 1_000) Mbps" : "\(kbps) kbps")
+                                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 5)
+                                                .background(
+                                                    isActive ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08),
+                                                    in: Capsule()
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Picker("色彩空間", selection: Binding(
+                        get: { settings.colorSpace },
+                        set: { newCS in
+                            store.updateExportSettings { $0.colorSpace = newCS }
+                        }
+                    )) {
+                        Text("Rec.709").tag(ColorSpacePreset.rec709)
+                        Text("Display P3").tag(ColorSpacePreset.displayP3)
+                    }
+                }
+
+                Section("音訊編碼") {
+                    Picker("音訊碼率", selection: Binding(
+                        get: { settings.audioBitrate },
+                        set: { newRate in
+                            store.updateExportSettings { $0.audioBitrate = newRate }
+                        }
+                    )) {
+                        ForEach(AudioBitratePreset.allCases, id: \.self) { preset in
+                            Text(preset.displayLabel).tag(preset)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+
+                Section("預估輸出") {
+                    LabeledContent(
+                        "預估檔案大小",
+                        value: String(format: "%.1f MB", max(0.1, estimatedSizeMB))
+                    )
+                    LabeledContent(
+                        "總碼率",
+                        value: "\((effectiveVideoKbps + settings.audioBitrate.rawValue).formatted(.number)) kbps"
+                    )
+                }
+
+                if store.isExporting {
+                    Section("匯出進度") {
+                        ProgressView(value: store.exportProgress)
+                            .tint(Color.cyan)
+                        HStack {
+                            Text("正在以 Metal / AVAssetWriter 渲染 \(Int((store.exportProgress * 100).rounded()))%")
+                                .font(.caption)
+                                .foregroundStyle(Color.secondary)
+                            Spacer()
+                            if let eta = store.exportETA, eta > 0 {
+                                Text(String(format: "預估剩餘 %.0fs", eta))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Color.secondary)
+                            }
+                        }
+                        if store.isExportThermalThrottled {
+                            Label("系統散熱節流保護中，輸出速度暫時放緩", systemImage: "thermometer.high")
+                                .font(.caption2)
+                                .foregroundStyle(Color.orange)
+                        }
+                    }
+                } else if let error = store.lastExportError {
+                    Section("匯出失敗") {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(Color.red)
+                    }
+                } else if let exportedURL = store.lastExportedVideoURL {
+                    Section("匯出完成") {
+                        Label("已產生真實影片檔案：\(exportedURL.lastPathComponent)", systemImage: "checkmark.seal.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.green)
+                        ShareLink(item: exportedURL) {
+                            Label("分享或儲存影片", systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+
+                Section {
+                    if store.isExporting {
+                        Button("取消匯出", role: .destructive) {
+                            store.cancelExport()
+                        }
+                    } else {
+                        Button {
+                            if settings.bitrateMode == .custom {
+                                commitBitrateText()
+                            }
+                            store.startExport()
+                        } label: {
+                            Label(
+                                store.lastExportedVideoURL == nil ? "開始匯出 MP4 影片" : "重新匯出 MP4 影片",
+                                systemImage: "film.stack"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .navigationTitle("匯出影片")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("關閉") { store.activeSheet = nil }
+                }
+                if isBitrateFocused {
+                    ToolbarItem(placement: .keyboard) {
+                        Button("完成") {
+                            commitBitrateText()
+                            isBitrateFocused = false
+                        }
+                    }
+                }
+            }
+            .onAppear {
+                bitrateText = "\(settings.customBitrateKbps)"
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func setCustomBitrateKbps(_ kbps: Int) {
+        let clamped = min(max(kbps, ExportSettings.minVideoBitrateKbps), ExportSettings.maxVideoBitrateKbps)
+        store.updateExportSettings { $0.customBitrateKbps = clamped }
+        bitrateText = "\(clamped)"
+    }
+
+    private func commitBitrateText() {
+        let cleaned = bitrateText.filter { $0.isNumber }
+        if let parsed = Int(cleaned) {
+            setCustomBitrateKbps(parsed)
+        } else {
+            bitrateText = "\(store.project.globalExportSettings.customBitrateKbps)"
+        }
     }
 }
 #endif

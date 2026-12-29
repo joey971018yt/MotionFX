@@ -123,10 +123,21 @@ public struct InspectorPanelView: View {
 
             // Transform 控制區
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
+                HStack(spacing: 8) {
                     Text("幾何變換 (Transform)")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
+                    Button {
+                        store.resetTransform(layerID: layer.id)
+                    } label: {
+                        Label("重置", systemImage: "arrow.counterclockwise")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(.cyan)
+                    .accessibilityLabel("重置全部幾何變換")
+
                     Toggle(isOn: Binding(
                         get: { layer.transform.separateDimensions },
                         set: { store.setSeparateDimensions(layerID: layer.id, enabled: $0) }
@@ -147,7 +158,8 @@ public struct InspectorPanelView: View {
                             set: { v in mutateLayer(layer.id, label: "調整位置 X") { $0.transform.positionX.staticValue = v } }
                         ),
                         range: -1500...1500,
-                        unit: "px"
+                        unit: "px",
+                        defaultValue: 0.0
                     )
                     numericSliderRow(
                         label: "位置 Y",
@@ -156,7 +168,8 @@ public struct InspectorPanelView: View {
                             set: { v in mutateLayer(layer.id, label: "調整位置 Y") { $0.transform.positionY.staticValue = v } }
                         ),
                         range: -1500...1500,
-                        unit: "px"
+                        unit: "px",
+                        defaultValue: 0.0
                     )
                 } else {
                     numericSliderRow(
@@ -166,7 +179,8 @@ public struct InspectorPanelView: View {
                             set: { v in mutateLayer(layer.id, label: "調整位置") { $0.transform.position.staticValue.x = v } }
                         ),
                         range: -1500...1500,
-                        unit: "px"
+                        unit: "px",
+                        defaultValue: 0.0
                     )
                     numericSliderRow(
                         label: "位置 Y",
@@ -175,27 +189,78 @@ public struct InspectorPanelView: View {
                             set: { v in mutateLayer(layer.id, label: "調整位置") { $0.transform.position.staticValue.y = v } }
                         ),
                         range: -1500...1500,
-                        unit: "px"
+                        unit: "px",
+                        defaultValue: 0.0
                     )
                 }
 
-                numericSliderRow(
-                    label: "縮放",
-                    value: Binding(
-                        get: { layer.transform.scale.staticValue.x },
-                        set: { v in
-                            mutateLayer(layer.id, label: "調整縮放") { target in
-                                if target.transform.uniformScaleLocked {
-                                    target.transform.scale.staticValue = Vec2(x: v, y: v)
-                                } else {
-                                    target.transform.scale.staticValue.x = v
+                if layer.transform.uniformScaleLocked {
+                    HStack(spacing: 6) {
+                        numericSliderRow(
+                            label: "縮放",
+                            value: Binding(
+                                get: { layer.transform.scale.staticValue.x },
+                                set: { v in
+                                    mutateLayer(layer.id, label: "調整縮放") { target in
+                                        target.transform.scale.staticValue = Vec2(x: v, y: v)
+                                    }
                                 }
-                            }
+                            ),
+                            range: 0...500,
+                            unit: "%",
+                            defaultValue: 100.0
+                        )
+                        Button {
+                            mutateLayer(layer.id, label: "解除等比縮放") { $0.transform.uniformScaleLocked = false }
+                        } label: {
+                            Image(systemName: "lock.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.cyan)
+                                .frame(width: 24, height: 24)
                         }
-                    ),
-                    range: 0...500,
-                    unit: "%"
-                )
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("解除等比縮放")
+                    }
+                } else {
+                    HStack {
+                        Text("縮放 (非等比)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            mutateLayer(layer.id, label: "鎖定等比縮放") { target in
+                                let avg = (target.transform.scale.staticValue.x + target.transform.scale.staticValue.y) * 0.5
+                                target.transform.scale.staticValue = Vec2(x: avg, y: avg)
+                                target.transform.uniformScaleLocked = true
+                            }
+                        } label: {
+                            Label("鎖定比例", systemImage: "lock.open")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    numericSliderRow(
+                        label: "縮放 X",
+                        value: Binding(
+                            get: { layer.transform.scale.staticValue.x },
+                            set: { v in mutateLayer(layer.id, label: "調整縮放 X") { $0.transform.scale.staticValue.x = v } }
+                        ),
+                        range: 0...500,
+                        unit: "%",
+                        defaultValue: 100.0
+                    )
+                    numericSliderRow(
+                        label: "縮放 Y",
+                        value: Binding(
+                            get: { layer.transform.scale.staticValue.y },
+                            set: { v in mutateLayer(layer.id, label: "調整縮放 Y") { $0.transform.scale.staticValue.y = v } }
+                        ),
+                        range: 0...500,
+                        unit: "%",
+                        defaultValue: 100.0
+                    )
+                }
 
                 numericSliderRow(
                     label: "旋轉",
@@ -204,7 +269,8 @@ public struct InspectorPanelView: View {
                         set: { v in mutateLayer(layer.id, label: "調整旋轉") { $0.transform.rotation.staticValue = v } }
                     ),
                     range: -360...360,
-                    unit: "°"
+                    unit: "°",
+                    defaultValue: 0.0
                 )
 
                 numericSliderRow(
@@ -214,11 +280,192 @@ public struct InspectorPanelView: View {
                         set: { v in mutateLayer(layer.id, label: "調整不透明度") { $0.transform.opacity.staticValue = v } }
                     ),
                     range: 0...100,
-                    unit: "%"
+                    unit: "%",
+                    defaultValue: 100.0
                 )
+
+                // 快速對齊與貼合畫布
+                HStack(spacing: 6) {
+                    Button {
+                        store.centerLayerInCanvas(layerID: layer.id)
+                    } label: {
+                        Label("置中", systemImage: "align.horizontal.center")
+                            .font(.caption2.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+
+                    Button {
+                        store.fitLayerToCanvas(layerID: layer.id, fill: false)
+                    } label: {
+                        Label("貼合畫布", systemImage: "arrow.down.right.and.arrow.up.left")
+                            .font(.caption2.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+
+                    Button {
+                        store.fitLayerToCanvas(layerID: layer.id, fill: true)
+                    } label: {
+                        Label("填滿畫布", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption2.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
             }
             .padding(12)
             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+
+            // 翻轉與倒放控制區
+            VStack(alignment: .leading, spacing: 10) {
+                Text("翻轉與倒放")
+                    .font(.subheadline.weight(.semibold))
+
+                HStack(spacing: 8) {
+                    Button {
+                        store.toggleFlipHorizontal(layerID: layer.id)
+                    } label: {
+                        Label("水平反轉", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(layer.transform.flipHorizontal ? .cyan : .gray)
+
+                    Button {
+                        store.toggleFlipVertical(layerID: layer.id)
+                    } label: {
+                        Label("垂直反轉", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(layer.transform.flipVertical ? .cyan : .gray)
+                }
+
+                if layer.type == .video || layer.type == .audio || layer.type == .precomp {
+                    Toggle(isOn: Binding(
+                        get: { layer.isReversed },
+                        set: { newVal in
+                            if newVal != layer.isReversed {
+                                store.toggleReverseLayer(layerID: layer.id)
+                            }
+                        }
+                    )) {
+                        Label("片段倒放 (Reverse)", systemImage: "backward.fill")
+                            .font(.subheadline)
+                    }
+                    .tint(.purple)
+                }
+            }
+            .padding(12)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+
+            // 素材裁切 (Crop) 控制區
+            if layer.type != .audio && layer.type != .null && layer.type != .adjustment {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("素材裁切 (Crop)")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Button {
+                            store.resetCrop(layerID: layer.id)
+                        } label: {
+                            Label("重置", systemImage: "arrow.counterclockwise")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(.cyan)
+                        .disabled(layer.transform.crop.isZero)
+                        .accessibilityLabel("重置素材裁切")
+                    }
+
+                    numericSliderRow(
+                        label: "上",
+                        value: Binding(
+                            get: { layer.transform.crop.top * 100.0 },
+                            set: { v in
+                                mutateLayer(layer.id, label: "調整上邊裁切") { target in
+                                    let clamped = (v / 100.0).clamped(to: 0.0...0.95)
+                                    target.transform.crop.top = min(clamped, 0.95 - target.transform.crop.bottom)
+                                }
+                            }
+                        ),
+                        range: 0...95,
+                        unit: "%",
+                        defaultValue: 0.0
+                    )
+
+                    numericSliderRow(
+                        label: "下",
+                        value: Binding(
+                            get: { layer.transform.crop.bottom * 100.0 },
+                            set: { v in
+                                mutateLayer(layer.id, label: "調整下邊裁切") { target in
+                                    let clamped = (v / 100.0).clamped(to: 0.0...0.95)
+                                    target.transform.crop.bottom = min(clamped, 0.95 - target.transform.crop.top)
+                                }
+                            }
+                        ),
+                        range: 0...95,
+                        unit: "%",
+                        defaultValue: 0.0
+                    )
+
+                    numericSliderRow(
+                        label: "左",
+                        value: Binding(
+                            get: { layer.transform.crop.left * 100.0 },
+                            set: { v in
+                                mutateLayer(layer.id, label: "調整左邊裁切") { target in
+                                    let clamped = (v / 100.0).clamped(to: 0.0...0.95)
+                                    target.transform.crop.left = min(clamped, 0.95 - target.transform.crop.right)
+                                }
+                            }
+                        ),
+                        range: 0...95,
+                        unit: "%",
+                        defaultValue: 0.0
+                    )
+
+                    numericSliderRow(
+                        label: "右",
+                        value: Binding(
+                            get: { layer.transform.crop.right * 100.0 },
+                            set: { v in
+                                mutateLayer(layer.id, label: "調整右邊裁切") { target in
+                                    let clamped = (v / 100.0).clamped(to: 0.0...0.95)
+                                    target.transform.crop.right = min(clamped, 0.95 - target.transform.crop.left)
+                                }
+                            }
+                        ),
+                        range: 0...95,
+                        unit: "%",
+                        defaultValue: 0.0
+                    )
+                }
+                .padding(12)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            // 刪除所選素材片段
+            Button(role: .destructive) {
+                store.deleteLayer(id: layer.id)
+            } label: {
+                Label("刪除此素材片段", systemImage: "trash.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
         } else {
             noLayerSelectedCard
         }
@@ -452,7 +699,8 @@ public struct InspectorPanelView: View {
                     }
                 ),
                 range: minV...maxV,
-                unit: descriptor.unitLabel ?? ""
+                unit: descriptor.unitLabel ?? "",
+                defaultValue: descriptor.defaultValue.doubleValue
             )
 
         case .bool:
@@ -887,16 +1135,38 @@ public struct InspectorPanelView: View {
         label: String,
         value: Binding<Double>,
         range: ClosedRange<Double>,
-        unit: String
+        unit: String,
+        defaultValue: Double? = nil,
+        onReset: (() -> Void)? = nil
     ) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
+        let isModified: Bool = {
+            guard let def = defaultValue else { return false }
+            return abs(value.wrappedValue - def) > 1e-3
+        }()
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
                 Text(label)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text(String(format: unit.isEmpty ? "%.2f" : "%.1f%@", value.wrappedValue, unit))
                     .font(.caption.monospacedDigit())
+                if let def = defaultValue {
+                    Button {
+                        if let onReset {
+                            onReset()
+                        } else {
+                            value.wrappedValue = def
+                        }
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isModified ? Color.cyan : Color.white.opacity(0.22))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!isModified)
+                    .accessibilityLabel("重置 \(label)")
+                }
             }
             Slider(value: value, in: range)
                 .controlSize(.mini)

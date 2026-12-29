@@ -128,4 +128,246 @@ public enum LayerTransformResolver {
         )
         return parentWorld * local
     }
+
+    /// 計算圖層在局部座標中的原始邏輯尺寸（像素），供選取框、吸附與貼合畫布使用。
+    public static func logicalSize(
+        for layer: Layer,
+        in composition: Composition,
+        assetsByID: [UUID: AssetReference],
+        allCompositions: [Composition] = []
+    ) -> Vec2 {
+        let compFallback = Vec2(x: Double(max(1, composition.width)), y: Double(max(1, composition.height)))
+        switch layer.payload {
+        case .solid(_, let width, let height):
+            return Vec2(x: Double(max(1, width)), y: Double(max(1, height)))
+        case .video(let assetID, _):
+            if let asset = assetsByID[assetID], let w = asset.width, let h = asset.height, w > 0, h > 0 {
+                return Vec2(x: Double(w), y: Double(h))
+            }
+            return compFallback
+        case .image(let assetID):
+            if let asset = assetsByID[assetID], let w = asset.width, let h = asset.height, w > 0, h > 0 {
+                let maxDim = 4096.0
+                let dw = Double(w)
+                let dh = Double(h)
+                let largest = max(dw, dh)
+                if largest > maxDim {
+                    let ratio = maxDim / largest
+                    return Vec2(x: max(1.0, (dw * ratio).rounded()), y: max(1.0, (dh * ratio).rounded()))
+                }
+                return Vec2(x: dw, y: dh)
+            }
+            return compFallback
+        case .precomp(let compID):
+            if let subComp = allCompositions.first(where: { $0.id == compID }) {
+                return Vec2(x: Double(max(1, subComp.width)), y: Double(max(1, subComp.height)))
+            }
+            return compFallback
+        case .shape, .text, .adjustment, .null, .audio:
+            return compFallback
+        }
+    }
+
+    /// 計算圖層在世界（合成畫布）空間中的四角與 AABB（含裁切比例與 Parenting）。
+    public static func worldBounds(
+        for layer: Layer,
+        in composition: Composition,
+        assetsByID: [UUID: AssetReference],
+        allCompositions: [Composition] = [],
+        at compositionTime: RationalTime
+    ) -> LayerBounds {
+        let size = logicalSize(
+            for: layer,
+            in: composition,
+            assetsByID: assetsByID,
+            allCompositions: allCompositions
+        )
+        let crop = layer.transform.crop
+        let x0 = size.x * crop.left
+        let x1 = size.x * max(crop.left, 1.0 - crop.right)
+        let y0 = size.y * crop.top
+        let y1 = size.y * max(crop.top, 1.0 - crop.bottom)
+
+        let world = worldMatrix(for: layer.id, in: composition.layers, at: compositionTime)
+        let localCorners = [
+            Vec2(x: x0, y: y0),
+            Vec2(x: x1, y: y0),
+            Vec2(x: x1, y: y1),
+            Vec2(x: x0, y: y1)
+        ]
+        let transformed = localCorners.map { world.transformPoint($0) }
+        let xs = transformed.map(\.x)
+        let ys = transformed.map(\.y)
+        return LayerBounds(
+            minX: xs.min() ?? 0,
+            maxX: xs.max() ?? 0,
+            minY: ys.min() ?? 0,
+            maxY: ys.max() ?? 0,
+            corners: transformed
+        )
+    }
+
+    /// 將畫布世界座標的位移向量轉換為圖層局部 `position` 的位移量（正確處理父層旋轉／縮放）。
+    public static func worldDeltaToLocalDelta(
+        _ worldDelta: Vec2,
+        for layer: Layer,
+        in layers: [Layer],
+        at compositionTime: RationalTime
+    ) -> Vec2 {
+        guard let parentID = layer.parentID else {
+            return worldDelta
+        }
+        let parentWorld = worldMatrix(for: parentID, in: layers, at: compositionTime)
+        let det = parentWorld.m00 * parentWorld.m11 - parentWorld.m01 * parentWorld.m10
+        guard abs(det) > 1e-8 else {
+            return worldDelta
+        }
+        let invDet = 1.0 / det
+        return Vec2(
+            x: (parentWorld.m11 * worldDelta.x - parentWorld.m01 * worldDelta.y) * invDet,
+            y: (-parentWorld.m10 * worldDelta.x + parentWorld.m00 * worldDelta.y) * invDet
+        )
+    }
 }
+
+/// 圖層在世界空間中的真實四角與軸對齊包圍盒（AABB）。
+public struct LayerBounds: Sendable, Equatable {
+    public let minX: Double
+    public let maxX: Double
+    public let minY: Double
+    public let maxY: Double
+    public let corners: [Vec2]
+
+    public var centerX: Double { (minX + maxX) * 0.5 }
+    public var centerY: Double { (minY + maxY) * 0.5 }
+    public var width: Double { max(0, maxX - minX) }
+    public var height: Double { max(0, maxY - minY) }
+
+    public init(minX: Double, maxX: Double, minY: Double, maxY: Double, corners: [Vec2]) {
+        self.minX = minX
+        self.maxX = maxX
+        self.minY = minY
+        self.maxY = maxY
+        self.corners = corners
+    }
+}
+
+/// 監視窗口辨識吸附輔助參考線。
+public struct ViewportSnapGuide: Sendable, Equatable, Hashable {
+    public enum Axis: String, Sendable, Equatable, Hashable {
+        case vertical
+        case horizontal
+    }
+
+    public enum Kind: String, Sendable, Equatable, Hashable {
+        case leftEdge
+        case centerX
+        case rightEdge
+        case topEdge
+        case centerY
+        case bottomEdge
+    }
+
+    public let axis: Axis
+    public let kind: Kind
+    public let position: Double
+
+    public init(axis: Axis, kind: Kind, position: Double) {
+        self.axis = axis
+        self.kind = kind
+        self.position = position
+    }
+}
+
+/// 吸附運算結果：應施加的世界座標修正量與目前命中的輔助線。
+public struct ViewportSnapResult: Sendable, Equatable {
+    public let deltaX: Double
+    public let deltaY: Double
+    public let activeGuides: [ViewportSnapGuide]
+
+    public init(deltaX: Double, deltaY: Double, activeGuides: [ViewportSnapGuide]) {
+        self.deltaX = deltaX
+        self.deltaY = deltaY
+        self.activeGuides = activeGuides
+    }
+}
+
+/// 監視窗口 6 條基準線（四邊 + 水平/垂直中心線）自動磁吸引擎。
+public enum ViewportSnapEngine {
+    public static func snap(
+        bounds: LayerBounds,
+        compositionWidth: Double,
+        compositionHeight: Double,
+        threshold: Double
+    ) -> ViewportSnapResult {
+        let safeThreshold = max(0.0, threshold)
+        let w = max(1.0, compositionWidth)
+        let h = max(1.0, compositionHeight)
+
+        let vTargets: [(ViewportSnapGuide.Kind, Double)] = [
+            (.leftEdge, 0.0),
+            (.centerX, w * 0.5),
+            (.rightEdge, w)
+        ]
+        let vEdges = [bounds.minX, bounds.centerX, bounds.maxX]
+
+        var bestDX = 0.0
+        var bestVDist = safeThreshold + 1e-9
+        var snappedV = false
+        for (_, targetX) in vTargets {
+            for edgeX in vEdges {
+                let d = targetX - edgeX
+                let ad = abs(d)
+                if ad <= safeThreshold && ad < bestVDist {
+                    bestVDist = ad
+                    bestDX = d
+                    snappedV = true
+                }
+            }
+        }
+
+        let hTargets: [(ViewportSnapGuide.Kind, Double)] = [
+            (.topEdge, 0.0),
+            (.centerY, h * 0.5),
+            (.bottomEdge, h)
+        ]
+        let hEdges = [bounds.minY, bounds.centerY, bounds.maxY]
+
+        var bestDY = 0.0
+        var bestHDist = safeThreshold + 1e-9
+        var snappedH = false
+        for (_, targetY) in hTargets {
+            for edgeY in hEdges {
+                let d = targetY - edgeY
+                let ad = abs(d)
+                if ad <= safeThreshold && ad < bestHDist {
+                    bestHDist = ad
+                    bestDY = d
+                    snappedH = true
+                }
+            }
+        }
+
+        var guides: [ViewportSnapGuide] = []
+        let matchEps = 0.75
+        if snappedV {
+            let shiftedVEdges = vEdges.map { $0 + bestDX }
+            for (kind, targetX) in vTargets {
+                if shiftedVEdges.contains(where: { abs($0 - targetX) <= matchEps }) {
+                    guides.append(ViewportSnapGuide(axis: .vertical, kind: kind, position: targetX))
+                }
+            }
+        }
+        if snappedH {
+            let shiftedHEdges = hEdges.map { $0 + bestDY }
+            for (kind, targetY) in hTargets {
+                if shiftedHEdges.contains(where: { abs($0 - targetY) <= matchEps }) {
+                    guides.append(ViewportSnapGuide(axis: .horizontal, kind: kind, position: targetY))
+                }
+            }
+        }
+
+        return ViewportSnapResult(deltaX: bestDX, deltaY: bestDY, activeGuides: guides)
+    }
+}
+

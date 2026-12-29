@@ -300,20 +300,17 @@ public actor ExportBakeActor {
             withIntermediateDirectories: true
         )
 
-        let fileType: AVFileType = {
-            if settings.codec == .proRes422 {
-                return .mov
-            }
-            return outputURL.pathExtension.lowercased() == "mp4" ? .mp4 : .mov
-        }()
+        let fileType: AVFileType = .mp4
+        let effectiveCodec = settings.codec.normalizedForMP4
+        let effectiveBitrateKbps = settings.effectiveVideoBitrateKbps
 
         let writer = try Self.makeWriter(outputURL: outputURL, fileType: fileType)
         let videoSettings = Self.makeVideoSettings(
             width: width,
             height: height,
             fps: fps,
-            codec: settings.codec,
-            bitrateMbps: settings.bitrateMbps,
+            codec: effectiveCodec,
+            bitrateKbps: effectiveBitrateKbps,
             colorSpace: settings.colorSpace
         )
 
@@ -323,6 +320,25 @@ public actor ExportBakeActor {
             width: width,
             height: height
         )
+
+        let mixedAudio = try await mixCompositionAudio(
+            composition: composition,
+            assetURLs: assetURLs,
+            durationSeconds: durationSeconds
+        )
+        let audioInput: AVAssetWriterInput?
+        let audioFormatDesc: CMAudioFormatDescription?
+        if mixedAudio != nil {
+            let attached = try Self.attachAudioInput(
+                to: writer,
+                bitratePreset: settings.audioBitrate
+            )
+            audioInput = attached.input
+            audioFormatDesc = attached.formatDescription
+        } else {
+            audioInput = nil
+            audioFormatDesc = nil
+        }
 
         guard writer.startWriting() else {
             let reason = writer.error?.localizedDescription ?? "startWriting() 失敗"
@@ -340,6 +356,7 @@ public actor ExportBakeActor {
 
         let startWallTime = CFAbsoluteTimeGetCurrent()
         var frameIndex = 0
+        var audioCursorFrame = 0
 
         do {
             while frameIndex < totalFrames {
@@ -406,7 +423,14 @@ public actor ExportBakeActor {
                 )
                 withExtendedLifetime(retainedInputTextures) {}
 
-                try await waitUntilReady(videoInput: videoInput, writer: writer)
+                try await waitUntilReady(
+                    videoInput: videoInput,
+                    writer: writer,
+                    audioInput: audioInput,
+                    mixedAudio: mixedAudio,
+                    audioFormatDescription: audioFormatDesc,
+                    audioCursorFrame: &audioCursorFrame
+                )
 
                 // RenderActor.render 已於匯出模式呼叫 commandBuffer.waitUntilCompleted()，確保跨佇列零競爭寫入。
                 let appended = withExtendedLifetime(outputCVTexture) {
@@ -415,6 +439,19 @@ public actor ExportBakeActor {
                 guard appended else {
                     let message = writer.error?.localizedDescription ?? "append() 回傳 false"
                     throw ExportError.appendFrameFailed(message)
+                }
+
+                // 交錯寫入音訊取樣緩衝區，保持 AVAssetWriter 影音時間軸同步。
+                if let audioInput, let mixedAudio, let audioFormatDesc {
+                    let targetAudioFrame = Int(((Double(frameIndex + 1) / fps) * Double(Self.exportAudioSampleRate)).rounded())
+                    try Self.pumpAudioChunks(
+                        audioInput: audioInput,
+                        writer: writer,
+                        samples: mixedAudio,
+                        formatDescription: audioFormatDesc,
+                        cursorFrame: &audioCursorFrame,
+                        upToFrame: targetAudioFrame
+                    )
                 }
 
                 frameIndex += 1
@@ -435,6 +472,18 @@ public actor ExportBakeActor {
             }
 
             videoInput.markAsFinished()
+
+            if let audioInput, let mixedAudio, let audioFormatDesc {
+                try await drainAudioChunks(
+                    audioInput: audioInput,
+                    writer: writer,
+                    samples: mixedAudio,
+                    formatDescription: audioFormatDesc,
+                    cursorFrame: &audioCursorFrame
+                )
+                audioInput.markAsFinished()
+            }
+
             await writer.finishWriting()
 
             if writer.status == .cancelled {
@@ -545,13 +594,13 @@ public actor ExportBakeActor {
         Self.removeFileIfExists(at: tempURL)
         let writer = try Self.makeWriter(outputURL: tempURL, fileType: .mov)
         let pixelRatio = Double(width * height) / (1920.0 * 1080.0)
-        let bitrateMbps = max(8.0, min(60.0, pixelRatio * 20.0))
+        let bitrateKbps = max(8_000, min(60_000, Int((pixelRatio * 20_000.0).rounded())))
         let videoSettings = Self.makeVideoSettings(
             width: width,
             height: height,
             fps: fps,
             codec: .hevc,
-            bitrateMbps: bitrateMbps,
+            bitrateKbps: bitrateKbps,
             colorSpace: .rec709
         )
 
@@ -712,9 +761,15 @@ public actor ExportBakeActor {
 
             case let .precomp(compositionID):
                 if let subComp = allCompositions.first(where: { $0.id == compositionID }) {
-                    let localSeconds = max(0.0, (compositionTime - layer.startTime).seconds)
+                    let effectiveEval = layer.isReversed
+                        ? RationalTime.fromSeconds(
+                            (layer.inPoint.seconds + layer.outPoint.seconds - compositionTime.seconds)
+                                .clamped(to: layer.inPoint.seconds...max(layer.inPoint.seconds, layer.outPoint.seconds))
+                        )
+                        : compositionTime
+                    let localSeconds = max(0.0, (effectiveEval - layer.startTime).seconds)
                     let stretchFactor = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
-                    let subTime = RationalTime.fromSeconds(localSeconds / stretchFactor)
+                    let subTime = RationalTime.fromSeconds(localSeconds / abs(stretchFactor))
                     try await collectActiveTextures(
                         for: subComp,
                         allCompositions: allCompositions,
@@ -932,7 +987,7 @@ public actor ExportBakeActor {
         }
         let format: MTLPixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_64RGBAHalf
             ? .rgba16Float
-            : .bgra8Unorm
+            : .bgra8Unorm_srgb
         var cvTextureRef: CVMetalTexture?
         let status = CVMetalTextureCacheCreateTextureFromImage(
             kCFAllocatorDefault,
@@ -953,7 +1008,14 @@ public actor ExportBakeActor {
         return (cvTexture, metalTexture)
     }
 
-    private func waitUntilReady(videoInput: AVAssetWriterInput, writer: AVAssetWriter) async throws {
+    private func waitUntilReady(
+        videoInput: AVAssetWriterInput,
+        writer: AVAssetWriter,
+        audioInput: AVAssetWriterInput? = nil,
+        mixedAudio: [Int16]? = nil,
+        audioFormatDescription: CMAudioFormatDescription? = nil,
+        audioCursorFrame: inout Int
+    ) async throws {
         while !videoInput.isReadyForMoreMediaData {
             if Task.isCancelled {
                 throw ExportError.cancelled
@@ -965,8 +1027,31 @@ public actor ExportBakeActor {
             if writer.status == .cancelled {
                 throw ExportError.cancelled
             }
+            if let audioInput, let mixedAudio, let audioFormatDescription {
+                let totalFrames = mixedAudio.count / Self.exportAudioChannels
+                try Self.pumpAudioChunks(
+                    audioInput: audioInput,
+                    writer: writer,
+                    samples: mixedAudio,
+                    formatDescription: audioFormatDescription,
+                    cursorFrame: &audioCursorFrame,
+                    upToFrame: totalFrames
+                )
+            }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
+    }
+
+    private func waitUntilReady(videoInput: AVAssetWriterInput, writer: AVAssetWriter) async throws {
+        var unusedCursor = 0
+        try await waitUntilReady(
+            videoInput: videoInput,
+            writer: writer,
+            audioInput: nil,
+            mixedAudio: nil,
+            audioFormatDescription: nil,
+            audioCursorFrame: &unusedCursor
+        )
     }
 
     private func recordFailure(_ error: ExportError, runID: UUID, cleanupURL: URL) {
@@ -1147,12 +1232,350 @@ public actor ExportBakeActor {
         }
     }
 
+    // MARK: - 音訊離線混音與 AAC 編碼
+
+    private static let exportAudioSampleRate: Int = 48_000
+    private static let exportAudioChannels: Int = 2
+    private static let exportAudioChunkFrames: Int = 2_048
+
+    private static func attachAudioInput(
+        to writer: AVAssetWriter,
+        bitratePreset: AudioBitratePreset
+    ) throws -> (input: AVAssetWriterInput, formatDescription: CMAudioFormatDescription) {
+        let audioOutputSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: Double(exportAudioSampleRate),
+            AVNumberOfChannelsKey: exportAudioChannels,
+            AVEncoderBitRateKey: bitratePreset.bitsPerSecond
+        ]
+
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: Float64(exportAudioSampleRate),
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+            mBytesPerPacket: UInt32(exportAudioChannels * MemoryLayout<Int16>.size),
+            mFramesPerPacket: 1,
+            mBytesPerFrame: UInt32(exportAudioChannels * MemoryLayout<Int16>.size),
+            mChannelsPerFrame: UInt32(exportAudioChannels),
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+
+        var formatDesc: CMAudioFormatDescription?
+        let status = CMAudioFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
+            asbd: &asbd,
+            layoutSize: 0,
+            layout: nil,
+            magicCookieSize: 0,
+            magicCookie: nil,
+            extensions: nil,
+            formatDescriptionOut: &formatDesc
+        )
+        guard status == noErr, let formatDesc else {
+            throw ExportError.invalidConfiguration("無法建立音訊格式描述（status: \(status)）。")
+        }
+
+        let audioInput = AVAssetWriterInput(
+            mediaType: .audio,
+            outputSettings: audioOutputSettings,
+            sourceFormatHint: formatDesc
+        )
+        audioInput.expectsMediaDataInRealTime = false
+
+        guard writer.canAdd(audioInput) else {
+            throw ExportError.invalidConfiguration("AVAssetWriter 不接受指定的 AAC 音訊編碼設定。")
+        }
+        writer.add(audioInput)
+        return (input: audioInput, formatDescription: formatDesc)
+    }
+
+    /// 離線混音合成中所有啟用中的音訊與含音軌影片圖層（支援音量 dB、裁切區間與倒放）。
+    private func mixCompositionAudio(
+        composition: Composition,
+        assetURLs: [UUID: URL],
+        durationSeconds: Double
+    ) async throws -> [Int16]? {
+        let totalFrames = Int((max(0.0, durationSeconds) * Double(Self.exportAudioSampleRate)).rounded())
+        guard totalFrames > 0 else { return nil }
+
+        let hasSolo = composition.layers.contains { $0.isSolo && $0.isEnabled }
+        let audioBearingLayers: [(layer: Layer, assetID: UUID, volumeDB: Double)] = composition.layers.compactMap { layer in
+            guard layer.isEnabled, layer.outPoint > layer.inPoint else { return nil }
+            if hasSolo && !layer.isSolo { return nil }
+            switch layer.payload {
+            case let .audio(assetID, volumeDB):
+                return (layer, assetID, volumeDB)
+            case let .video(assetID, _):
+                return (layer, assetID, 0.0)
+            default:
+                return nil
+            }
+        }
+        guard !audioBearingLayers.isEmpty else { return nil }
+
+        var pcmCache: [UUID: [Float]] = [:]
+        var mixBuffer = [Float](repeating: 0.0, count: totalFrames * Self.exportAudioChannels)
+        var didMixAny = false
+
+        for item in audioBearingLayers {
+            if Task.isCancelled {
+                throw ExportError.cancelled
+            }
+            guard let url = assetURLs[item.assetID],
+                  FileManager.default.fileExists(atPath: url.path) else {
+                continue
+            }
+
+            let sourcePCM: [Float]
+            if let cached = pcmCache[item.assetID] {
+                sourcePCM = cached
+            } else if let decoded = try await Self.decodeAssetAudioPCM(at: url) {
+                pcmCache[item.assetID] = decoded
+                sourcePCM = decoded
+            } else {
+                pcmCache[item.assetID] = []
+                continue
+            }
+
+            let srcFrames = sourcePCM.count / Self.exportAudioChannels
+            guard srcFrames > 0 else { continue }
+
+            let layer = item.layer
+            let gain = Float(pow(10.0, item.volumeDB / 20.0))
+            let sr = Double(Self.exportAudioSampleRate)
+            let startFrame = max(0, min(totalFrames, Int((layer.inPoint.seconds * sr).rounded())))
+            let endFrame = max(startFrame, min(totalFrames, Int((layer.outPoint.seconds * sr).rounded())))
+            guard endFrame > startFrame else { continue }
+
+            let safeStretch = abs(layer.stretch) > 1e-4 ? abs(layer.stretch) : 1.0
+            let clipStartSec = layer.inPoint.seconds
+            let clipEndSec = layer.outPoint.seconds
+            let layerOriginSec = layer.startTime.seconds
+
+            didMixAny = true
+            for outFrame in startFrame..<endFrame {
+                let timelineSec = Double(outFrame) / sr
+                let effectiveSec = layer.isReversed
+                    ? (clipStartSec + clipEndSec - timelineSec)
+                    : timelineSec
+                let localSec = effectiveSec - layerOriginSec
+                let srcSec = localSec / safeStretch
+                let exactSrcFrame = srcSec * sr
+                guard exactSrcFrame >= 0.0 && exactSrcFrame < Double(srcFrames) else { continue }
+
+                let f0 = Int(floor(exactSrcFrame))
+                let f1 = min(srcFrames - 1, f0 + 1)
+                let frac = Float(exactSrcFrame - Double(f0))
+
+                let s0 = f0 * Self.exportAudioChannels
+                let s1 = f1 * Self.exportAudioChannels
+                let d = outFrame * Self.exportAudioChannels
+
+                let left = sourcePCM[s0] + (sourcePCM[s1] - sourcePCM[s0]) * frac
+                let right = sourcePCM[s0 + 1] + (sourcePCM[s1 + 1] - sourcePCM[s0 + 1]) * frac
+                mixBuffer[d] += left * gain
+                mixBuffer[d + 1] += right * gain
+            }
+        }
+
+        guard didMixAny else { return nil }
+
+        var int16Buffer = [Int16](repeating: 0, count: mixBuffer.count)
+        let scale = Float(Int16.max)
+        for i in mixBuffer.indices {
+            let clamped = max(-1.0, min(1.0, mixBuffer[i]))
+            int16Buffer[i] = Int16((clamped * scale).rounded())
+        }
+        return int16Buffer
+    }
+
+    private static func decodeAssetAudioPCM(at url: URL) async throws -> [Float]? {
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        guard !audioTracks.isEmpty else { return nil }
+
+        let reader: AVAssetReader
+        do {
+            reader = try AVAssetReader(asset: asset)
+        } catch {
+            return nil
+        }
+
+        let pcmSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+            AVNumberOfChannelsKey: exportAudioChannels,
+            AVSampleRateKey: Double(exportAudioSampleRate)
+        ]
+
+        let output = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: pcmSettings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return nil }
+        reader.add(output)
+        guard reader.startReading() else { return nil }
+
+        var samples: [Float] = []
+        while let sampleBuffer = output.copyNextSampleBuffer() {
+            if Task.isCancelled {
+                reader.cancelReading()
+                throw ExportError.cancelled
+            }
+            guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+            let length = CMBlockBufferGetDataLength(blockBuffer)
+            guard length > 0 else { continue }
+            let floatCount = length / MemoryLayout<Float>.size
+            guard floatCount > 0 else { continue }
+
+            var chunk = [Float](repeating: 0.0, count: floatCount)
+            let copyStatus = chunk.withUnsafeMutableBytes { raw -> OSStatus in
+                guard let ptr = raw.baseAddress else { return -1 }
+                return CMBlockBufferCopyDataBytes(
+                    blockBuffer,
+                    atOffset: 0,
+                    dataLength: floatCount * MemoryLayout<Float>.size,
+                    destination: ptr
+                )
+            }
+            if copyStatus == kCMBlockBufferNoErr {
+                samples.append(contentsOf: chunk)
+            }
+        }
+
+        return samples.isEmpty ? nil : samples
+    }
+
+    private static func pumpAudioChunks(
+        audioInput: AVAssetWriterInput,
+        writer: AVAssetWriter,
+        samples: [Int16],
+        formatDescription: CMAudioFormatDescription,
+        cursorFrame: inout Int,
+        upToFrame: Int
+    ) throws {
+        let totalFrames = samples.count / exportAudioChannels
+        let limitFrame = min(totalFrames, max(cursorFrame, upToFrame))
+        while cursorFrame < limitFrame && audioInput.isReadyForMoreMediaData {
+            let chunkFrames = min(exportAudioChunkFrames, limitFrame - cursorFrame)
+            let buffer = try makePCMAudioSampleBuffer(
+                samples: samples,
+                startFrame: cursorFrame,
+                frameCount: chunkFrames,
+                formatDescription: formatDescription
+            )
+            guard audioInput.append(buffer) else {
+                let message = writer.error?.localizedDescription ?? "音訊 append() 回傳 false"
+                throw ExportError.appendFrameFailed(message)
+            }
+            cursorFrame += chunkFrames
+        }
+    }
+
+    private func drainAudioChunks(
+        audioInput: AVAssetWriterInput,
+        writer: AVAssetWriter,
+        samples: [Int16],
+        formatDescription: CMAudioFormatDescription,
+        cursorFrame: inout Int
+    ) async throws {
+        let totalFrames = samples.count / Self.exportAudioChannels
+        while cursorFrame < totalFrames {
+            if Task.isCancelled {
+                throw ExportError.cancelled
+            }
+            if writer.status == .failed {
+                let message = writer.error?.localizedDescription ?? "音訊編碼器發生錯誤"
+                throw ExportError.appendFrameFailed(message)
+            }
+            if writer.status == .cancelled {
+                throw ExportError.cancelled
+            }
+            if audioInput.isReadyForMoreMediaData {
+                try Self.pumpAudioChunks(
+                    audioInput: audioInput,
+                    writer: writer,
+                    samples: samples,
+                    formatDescription: formatDescription,
+                    cursorFrame: &cursorFrame,
+                    upToFrame: totalFrames
+                )
+            } else {
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+    }
+
+    private static func makePCMAudioSampleBuffer(
+        samples: [Int16],
+        startFrame: Int,
+        frameCount: Int,
+        formatDescription: CMAudioFormatDescription
+    ) throws -> CMSampleBuffer {
+        let sampleOffset = startFrame * exportAudioChannels
+        let sampleCount = frameCount * exportAudioChannels
+        let byteCount = sampleCount * MemoryLayout<Int16>.size
+
+        var blockBufferRef: CMBlockBuffer?
+        let createStatus = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: nil,
+            blockLength: byteCount,
+            blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: byteCount,
+            flags: 0,
+            blockBufferOut: &blockBufferRef
+        )
+        guard createStatus == kCMBlockBufferNoErr, let blockBuffer = blockBufferRef else {
+            throw ExportError.appendFrameFailed("建立音訊 CMBlockBuffer 失敗（status: \(createStatus)）。")
+        }
+
+        let assureStatus = CMBlockBufferAssureBlockMemory(blockBuffer)
+        guard assureStatus == kCMBlockBufferNoErr else {
+            throw ExportError.appendFrameFailed("配置音訊緩衝區記憶體失敗（status: \(assureStatus)）。")
+        }
+
+        let replaceStatus = samples.withUnsafeBufferPointer { buf -> OSStatus in
+            guard let base = buf.baseAddress else { return -1 }
+            let srcPtr = base.advanced(by: sampleOffset)
+            return CMBlockBufferReplaceDataBytes(
+                with: srcPtr,
+                blockBuffer: blockBuffer,
+                offsetIntoDestination: 0,
+                dataLength: byteCount
+            )
+        }
+        guard replaceStatus == kCMBlockBufferNoErr else {
+            throw ExportError.appendFrameFailed("寫入音訊 PCM 資料失敗（status: \(replaceStatus)）。")
+        }
+
+        let pts = CMTime(value: Int64(startFrame), timescale: CMTimeScale(exportAudioSampleRate))
+        var sampleBufferRef: CMSampleBuffer?
+        let sbStatus = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: kCFAllocatorDefault,
+            dataBuffer: blockBuffer,
+            formatDescription: formatDescription,
+            sampleCount: frameCount,
+            presentationTimeStamp: pts,
+            packetDescriptions: nil,
+            sampleBufferOut: &sampleBufferRef
+        )
+        guard sbStatus == noErr, let sampleBuffer = sampleBufferRef else {
+            throw ExportError.appendFrameFailed("建立音訊 CMSampleBuffer 失敗（status: \(sbStatus)）。")
+        }
+        return sampleBuffer
+    }
+
     private static func makeVideoSettings(
         width: Int,
         height: Int,
         fps: Double,
         codec: VideoCodecPreset,
-        bitrateMbps: Double,
+        bitrateKbps: Int,
         colorSpace: ColorSpacePreset
     ) -> [String: Any] {
         let colorProperties: [String: String]
@@ -1177,10 +1600,11 @@ public actor ExportBakeActor {
             AVVideoColorPropertiesKey: colorProperties
         ]
 
-        let targetBitrate = max(1_000_000, Int((bitrateMbps * 1_000_000.0).rounded()))
+        let clampedKbps = min(max(bitrateKbps, ExportSettings.minVideoBitrateKbps), ExportSettings.maxVideoBitrateKbps)
+        let targetBitrate = clampedKbps * 1_000
         let keyFrameInterval = max(1, Int(fps.rounded()))
 
-        switch codec {
+        switch codec.normalizedForMP4 {
         case .h264:
             settings[AVVideoCodecKey] = AVVideoCodecType.h264
             settings[AVVideoCompressionPropertiesKey] = [
@@ -1189,15 +1613,13 @@ public actor ExportBakeActor {
                 AVVideoMaxKeyFrameIntervalKey: keyFrameInterval,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
             ]
-        case .hevc:
+        case .hevc, .proRes422:
             settings[AVVideoCodecKey] = AVVideoCodecType.hevc
             settings[AVVideoCompressionPropertiesKey] = [
                 AVVideoAverageBitRateKey: targetBitrate,
                 AVVideoExpectedSourceFrameRateKey: fps,
                 AVVideoMaxKeyFrameIntervalKey: keyFrameInterval
             ]
-        case .proRes422:
-            settings[AVVideoCodecKey] = AVVideoCodecType.proRes422
         }
 
         return settings

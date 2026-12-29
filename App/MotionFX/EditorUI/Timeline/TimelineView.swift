@@ -16,6 +16,12 @@ public struct TimelineView: View {
     @State private var pixelsPerSecond: CGFloat = 96
     @State private var snapToBeats: Bool = true
     @State private var lastSnappedBeatID: UUID?
+    @State private var draggingLayerID: UUID?
+    @State private var dragOriginInPoint: Double = 0
+    @State private var dragOriginOutPoint: Double = 0
+    @State private var dragOriginStartTime: Double = 0
+    @State private var dragRowOffset: CGFloat = 0
+    @State private var lastDragSnapTarget: Double?
 
     private let headerWidth: CGFloat = 112
     private let rulerHeight: CGFloat = 28
@@ -90,7 +96,13 @@ public struct TimelineView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
 
-            Spacer(minLength: 8)
+            // 中間欄位：點擊選取素材後顯示快速動作選單（避免與長按拖曳衝突）
+            if let selected = store.selectedLayer {
+                selectedLayerQuickActionsBar(for: selected)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 8)
+            }
 
             // 編輯操作
             HStack(spacing: 8) {
@@ -106,6 +118,20 @@ public struct TimelineView: View {
                 .buttonStyle(.plain)
                 .disabled(store.selectedLayer == nil)
                 .help("分割選取圖層 (Cmd+Shift+D)")
+
+                Button(role: .destructive) {
+                    store.deleteSelectedLayer()
+                } label: {
+                    Label("刪除片段", systemImage: "trash")
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 12))
+                        .foregroundStyle(store.selectedLayer == nil ? Color.secondary : Color.red)
+                        .frame(width: 26, height: 26)
+                        .background(Color.red.opacity(store.selectedLayer == nil ? 0.05 : 0.14), in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .disabled(store.selectedLayer == nil)
+                .help("刪除所選素材片段 (Cmd+Delete)")
 
                 Button {
                     store.addBeatMarkerAtPlayhead()
@@ -215,18 +241,30 @@ public struct TimelineView: View {
                         Divider().overlay(Color.white.opacity(0.10))
 
                         ForEach(store.activeComposition.layers) { layer in
+                            let isDragging = (draggingLayerID == layer.id)
                             TimelineTrackRowView(
                                 layer: layer,
                                 isSelected: store.selectedLayerID == layer.id,
+                                isDragging: isDragging,
+                                dragVerticalOffset: isDragging ? dragRowOffset : 0,
+                                draggingTimeLabel: isDragging
+                                    ? "\(formatTimecode(layer.inPoint.seconds)) – \(formatTimecode(layer.outPoint.seconds))"
+                                    : nil,
                                 pixelsPerSecond: pixelsPerSecond,
                                 contentWidth: contentWidth,
                                 rowHeight: trackHeight,
-                                bakeProgress: store.bakeProgressByLayer[layer.id]
+                                bakeProgress: store.bakeProgressByLayer[layer.id],
+                                onTap: {
+                                    store.selectedLayerID = layer.id
+                                },
+                                onLongPressDragChanged: { translation in
+                                    handleClipDragChanged(layer: layer, translation: translation)
+                                },
+                                onLongPressDragEnded: { translation in
+                                    handleClipDragEnded(layer: layer, translation: translation)
+                                }
                             )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                store.selectedLayerID = layer.id
-                            }
+                            .zIndex(isDragging ? 10 : 0)
                             Divider().overlay(Color.white.opacity(0.06))
                         }
 
@@ -253,6 +291,7 @@ public struct TimelineView: View {
                     playheadIndicator
                 }
                 .frame(width: contentWidth, alignment: .topLeading)
+                .coordinateSpace(name: "timelineTracks")
             }
         }
     }
@@ -287,6 +326,283 @@ public struct TimelineView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             store.selectedLayerID = layer.id
+        }
+    }
+
+    // MARK: - 時間軸上方已選素材快速動作欄
+
+    private func selectedLayerQuickActionsBar(for layer: Layer) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach(FrameInterpolationMode.allCases, id: \.self) { mode in
+                        Button {
+                            var next = layer.frameInterpolation
+                            next.mode = mode
+                            store.updateInterpolation(layerID: layer.id, config: next)
+                        } label: {
+                            if layer.frameInterpolation.mode == mode {
+                                Label(interpolationLabel(mode), systemImage: "checkmark")
+                            } else {
+                                Text(interpolationLabel(mode))
+                            }
+                        }
+                    }
+                    if layer.type == .video {
+                        Divider()
+                        Button {
+                            store.triggerPrebake(layerID: layer.id)
+                        } label: {
+                            Label("立即預烘焙此片段", systemImage: "flame.fill")
+                        }
+                    }
+                } label: {
+                    quickBarPill(
+                        title: "補幀",
+                        icon: "waveform.path.ecg",
+                        tint: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x ? .green : .white.opacity(0.88),
+                        isActive: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x
+                    )
+                }
+
+                Menu {
+                    ForEach(UpscalerEngineType.allCases, id: \.self) { engine in
+                        Button {
+                            store.upscalerConfig.engine = engine
+                        } label: {
+                            if store.upscalerConfig.engine == engine {
+                                Label(upscalerMenuLabel(engine), systemImage: "checkmark")
+                            } else {
+                                Text(upscalerMenuLabel(engine))
+                            }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        store.openInspector(tab: .upscaler)
+                    } label: {
+                        Label("開啟超分面板…", systemImage: "slider.horizontal.3")
+                    }
+                } label: {
+                    quickBarPill(
+                        title: "超分",
+                        icon: "sparkles.tv",
+                        tint: store.upscalerConfig.engine != .none ? .cyan : .white.opacity(0.88),
+                        isActive: store.upscalerConfig.engine != .none
+                    )
+                }
+
+                Button {
+                    store.activeSheet = .velocityEditor
+                } label: {
+                    quickBarPill(title: "變速", icon: "gauge.with.dots.needle.67percent", tint: .mint, isActive: layer.timeRemap != nil && layer.timeRemap?.mode != .disabled)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.activeSheet = .graphEditor
+                } label: {
+                    quickBarPill(title: "曲線", icon: "point.topleft.down.to.point.bottomright.curvepath", tint: .cyan, isActive: false)
+                }
+                .buttonStyle(.plain)
+
+                if layer.type == .video || layer.type == .audio || layer.type == .precomp {
+                    Button {
+                        store.toggleReverseLayer(layerID: layer.id)
+                    } label: {
+                        quickBarPill(title: "倒放", icon: "backward.fill", tint: .purple, isActive: layer.isReversed)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if layer.type != .audio && layer.type != .null && layer.type != .adjustment {
+                    Menu {
+                        Button {
+                            store.toggleFlipHorizontal(layerID: layer.id)
+                        } label: {
+                            Label(
+                                layer.transform.flipHorizontal ? "取消水平反轉" : "水平反轉",
+                                systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right"
+                            )
+                        }
+                        Button {
+                            store.toggleFlipVertical(layerID: layer.id)
+                        } label: {
+                            Label(
+                                layer.transform.flipVertical ? "取消垂直反轉" : "垂直反轉",
+                                systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down"
+                            )
+                        }
+                    } label: {
+                        quickBarPill(
+                            title: "反轉",
+                            icon: "arrow.left.and.right.righttriangle.left.righttriangle.right",
+                            tint: .teal,
+                            isActive: layer.transform.flipHorizontal || layer.transform.flipVertical
+                        )
+                    }
+
+                    Button {
+                        store.openInspector(tab: .properties)
+                    } label: {
+                        quickBarPill(title: "裁切", icon: "crop", tint: .yellow, isActive: !layer.transform.crop.isZero)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    store.updateMotionBlur(layerID: layer.id, enabled: !layer.isMotionBlurEnabled)
+                } label: {
+                    quickBarPill(title: "MB", icon: "wind", tint: .orange, isActive: layer.isMotionBlurEnabled)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.toggleLayerEnabled(layerID: layer.id)
+                } label: {
+                    quickBarPill(
+                        title: layer.isEnabled ? "顯示" : "隱藏",
+                        icon: layer.isEnabled ? "eye" : "eye.slash",
+                        tint: layer.isEnabled ? .white.opacity(0.88) : .orange,
+                        isActive: !layer.isEnabled
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button(role: .destructive) {
+                    store.deleteLayer(id: layer.id)
+                } label: {
+                    quickBarPill(title: "刪除", icon: "trash", tint: .red, isActive: true)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(height: 26)
+    }
+
+    private func quickBarPill(title: String, icon: String, tint: Color, isActive: Bool) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(isActive ? tint : Color.white.opacity(0.88))
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(isActive ? tint.opacity(0.20) : Color.white.opacity(0.08), in: Capsule())
+        .overlay(
+            Capsule().stroke(isActive ? tint.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.75)
+        )
+    }
+
+    // MARK: - 長按拖曳片段時間與軌道
+
+    private func handleClipDragChanged(layer: Layer, translation: CGSize) {
+        guard !layer.isLocked else { return }
+        if draggingLayerID != layer.id {
+            store.selectedLayerID = layer.id
+            draggingLayerID = layer.id
+            dragOriginInPoint = layer.inPoint.seconds
+            dragOriginOutPoint = layer.outPoint.seconds
+            dragOriginStartTime = layer.startTime.seconds
+            dragRowOffset = 0
+            lastDragSnapTarget = nil
+            store.beginLayerTimelineDrag(layerID: layer.id)
+            triggerMediumHaptic()
+        }
+
+        let duration = max(0.05, dragOriginOutPoint - dragOriginInPoint)
+        let rawDeltaSec = Double(translation.width) / Double(max(1, pixelsPerSecond))
+        let rawIn = max(0.0, dragOriginInPoint + rawDeltaSec)
+        let snappedIn = snappedClipInPoint(rawIn: rawIn, duration: duration)
+        let actualDelta = snappedIn - dragOriginInPoint
+
+        let newIn = RationalTime.fromSeconds(snappedIn)
+        let newOut = RationalTime.fromSeconds(snappedIn + duration)
+        let newStart = RationalTime.fromSeconds(dragOriginStartTime + actualDelta)
+        store.updateLayerTimelineTiming(
+            layerID: layer.id,
+            inPoint: newIn,
+            outPoint: newOut,
+            startTime: newStart
+        )
+        dragRowOffset = translation.height
+    }
+
+    private func handleClipDragEnded(layer: Layer, translation: CGSize) {
+        guard draggingLayerID == layer.id else { return }
+        let rowDelta = Int((translation.height / max(1, trackHeight)).rounded())
+        store.endLayerTimelineDrag(layerID: layer.id, rowDelta: rowDelta)
+        draggingLayerID = nil
+        dragRowOffset = 0
+        lastDragSnapTarget = nil
+    }
+
+    private func snappedClipInPoint(rawIn: Double, duration: Double) -> Double {
+        guard snapToBeats else {
+            lastDragSnapTarget = nil
+            return rawIn
+        }
+        let threshold = Double(10.0 / max(1, pixelsPerSecond))
+        var targets: [Double] = sortedBeats.map { $0.time.seconds }
+        targets.append(store.playheadTime.seconds)
+
+        let rawOut = rawIn + duration
+        var bestIn = rawIn
+        var bestDist = threshold + 1e-9
+        var hitTarget: Double?
+
+        for target in targets {
+            let startDist = abs(rawIn - target)
+            if startDist <= threshold && startDist < bestDist {
+                bestDist = startDist
+                bestIn = max(0.0, target)
+                hitTarget = target
+            }
+            let endDist = abs(rawOut - target)
+            if endDist <= threshold && endDist < bestDist {
+                bestDist = endDist
+                bestIn = max(0.0, target - duration)
+                hitTarget = target
+            }
+        }
+
+        if let hitTarget {
+            if lastDragSnapTarget == nil || abs((lastDragSnapTarget ?? -1) - hitTarget) > 1e-4 {
+                lastDragSnapTarget = hitTarget
+                triggerLightHaptic()
+            }
+        } else {
+            lastDragSnapTarget = nil
+        }
+        return bestIn
+    }
+
+    private func triggerMediumHaptic() {
+        #if canImport(UIKit)
+        let generator = UIImpactFeedbackGenerator(style: .medium)
+        generator.impactOccurred()
+        #endif
+    }
+
+    private func interpolationLabel(_ mode: FrameInterpolationMode) -> String {
+        switch mode {
+        case .nearest: return "無插補 (Nearest)"
+        case .frameBlend: return "影格混合 (Frame Blend)"
+        case .rife: return "RIFE AI 補幀"
+        case .metalFX2x: return "MetalFX 2x"
+        }
+    }
+
+    private func upscalerMenuLabel(_ engine: UpscalerEngineType) -> String {
+        switch engine {
+        case .none: return "關閉"
+        case .amdFSR1: return "AMD FSR 1.0"
+        case .metalFXSpatial: return "MetalFX Spatial"
+        case .metalFXTemporal: return "MetalFX Temporal"
         }
     }
 
@@ -450,10 +766,16 @@ private struct TimelineRulerView: View {
 private struct TimelineTrackRowView: View {
     let layer: Layer
     let isSelected: Bool
+    let isDragging: Bool
+    let dragVerticalOffset: CGFloat
+    let draggingTimeLabel: String?
     let pixelsPerSecond: CGFloat
     let contentWidth: CGFloat
     let rowHeight: CGFloat
     let bakeProgress: Double?
+    let onTap: () -> Void
+    let onLongPressDragChanged: (CGSize) -> Void
+    let onLongPressDragEnded: (CGSize) -> Void
 
     private var keyframeTimes: [Double] {
         var times: [Double] = []
@@ -490,17 +812,41 @@ private struct TimelineTrackRowView: View {
         let startX = CGFloat(max(0, layer.inPoint.seconds)) * pixelsPerSecond
         let durationWidth = max(18, CGFloat(max(0, layer.outPoint.seconds - layer.inPoint.seconds)) * pixelsPerSecond)
         let barColor = trackColor(for: layer.type)
+        let clampedOffsetY = max(-rowHeight * 2, min(rowHeight * 2, dragVerticalOffset))
+        let longPressDrag = LongPressGesture(minimumDuration: 0.25)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTracks")))
+            .onChanged { value in
+                switch value {
+                case .second(true, let drag):
+                    onLongPressDragChanged(drag?.translation ?? .zero)
+                default:
+                    break
+                }
+            }
+            .onEnded { value in
+                switch value {
+                case .second(true, let drag):
+                    onLongPressDragEnded(drag?.translation ?? .zero)
+                default:
+                    break
+                }
+            }
 
         ZStack(alignment: .leading) {
             Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
 
             // 片段條
             ZStack(alignment: .bottomLeading) {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(barColor.opacity(layer.isEnabled ? 0.34 : 0.14))
+                    .fill(barColor.opacity(isDragging ? 0.56 : (layer.isEnabled ? 0.34 : 0.14)))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
-                            .stroke(isSelected ? Color.white : barColor.opacity(0.75), lineWidth: isSelected ? 1.5 : 1)
+                            .stroke(
+                                isDragging ? Color.cyan : (isSelected ? Color.white : barColor.opacity(0.75)),
+                                lineWidth: isDragging ? 2.2 : (isSelected ? 1.5 : 1)
+                            )
                     )
 
                 // 片段名稱與插值徽章
@@ -509,6 +855,33 @@ private struct TimelineTrackRowView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .lineLimit(1)
                         .foregroundStyle(.white.opacity(layer.isEnabled ? 0.92 : 0.45))
+
+                    if layer.isReversed {
+                        Text("倒放")
+                            .font(.system(size: 8, weight: .bold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.purple.opacity(0.38), in: Capsule())
+                            .foregroundStyle(.purple)
+                    }
+
+                    if layer.transform.flipHorizontal || layer.transform.flipVertical {
+                        Text("反轉")
+                            .font(.system(size: 8, weight: .bold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.teal.opacity(0.32), in: Capsule())
+                            .foregroundStyle(.teal)
+                    }
+
+                    if !layer.transform.crop.isZero {
+                        Text("裁切")
+                            .font(.system(size: 8, weight: .bold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.yellow.opacity(0.28), in: Capsule())
+                            .foregroundStyle(.yellow)
+                    }
 
                     if layer.frameInterpolation.mode == .rife {
                         Text(isBaked ? "RIFE 已烘焙" : "RIFE")
@@ -546,7 +919,25 @@ private struct TimelineTrackRowView: View {
                 }
             }
             .frame(width: durationWidth, height: rowHeight - 8)
-            .offset(x: startX)
+            .scaleEffect(isDragging ? 1.02 : 1.0)
+            .shadow(color: isDragging ? Color.cyan.opacity(0.45) : .clear, radius: isDragging ? 8 : 0)
+            .overlay(alignment: .topLeading) {
+                if isDragging, let label = draggingTimeLabel {
+                    Text(label)
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.cyan, in: Capsule())
+                        .offset(y: -18)
+                        .fixedSize()
+                        .allowsHitTesting(false)
+                }
+            }
+            .offset(x: startX, y: isDragging ? clampedOffsetY : 0)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .gesture(longPressDrag)
 
             // 關鍵幀菱形
             ForEach(Array(keyframeTimes.enumerated()), id: \.offset) { _, timeSec in
@@ -555,7 +946,8 @@ private struct TimelineTrackRowView: View {
                     .overlay(Rectangle().stroke(Color.black.opacity(0.75), lineWidth: 0.7))
                     .frame(width: 7, height: 7)
                     .rotationEffect(.degrees(45))
-                    .offset(x: CGFloat(timeSec) * pixelsPerSecond - 3.5)
+                    .offset(x: CGFloat(timeSec) * pixelsPerSecond - 3.5, y: isDragging ? clampedOffsetY : 0)
+                    .allowsHitTesting(false)
             }
         }
         .frame(width: contentWidth, height: rowHeight)

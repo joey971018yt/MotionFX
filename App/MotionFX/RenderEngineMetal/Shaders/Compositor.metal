@@ -11,11 +11,16 @@ struct LayerCompositeParams {
     int blendMode;    // 0..12 對應 EditorCore.BlendMode
     int layerWidth;
     int layerHeight;
+    float4 cropInsets; // x = left, y = top, z = right, w = bottom
+    int flipFlags;     // bit 0 = flipHorizontal, bit 1 = flipVertical
+    int pad0;
+    int pad1;
+    int pad2;
 };
 
 struct OutputTransformParams {
     int colorSpace;      // 0 = Rec.709, 1 = Display P3
-    int enableToneMap;   // 0 = off, 1 = soft ACES-like
+    int enableToneMap;   // 0 = off, 1 = HDR-only soft highlight compression
     float ditherAmount;  // 預設 1.0 / 512.0
 };
 
@@ -61,7 +66,7 @@ static inline float3 blendChannel(float3 base, float3 src, int mode) {
     }
 }
 
-/// 2D 仿射矩陣反變換 + Premultiplied Alpha 13 種混合模式合成著色器
+/// 2D 仿射矩陣反變換 + 裁切/翻轉 + Premultiplied Alpha 13 種混合模式合成著色器
 kernel void layer_composite_kernel(
     texture2d<half, access::read> baseTex [[texture(0)]],
     texture2d<half, access::sample> layerTex [[texture(1)]],
@@ -88,8 +93,27 @@ kernel void layer_composite_kernel(
         return;
     }
 
+    // 依視覺圖層座標裁切（0.0 ~ 0.99）
+    float cropLeft = clamp(params.cropInsets.x, 0.0f, 0.99f);
+    float cropTop = clamp(params.cropInsets.y, 0.0f, 0.99f);
+    float cropRight = clamp(params.cropInsets.z, 0.0f, 0.99f);
+    float cropBottom = clamp(params.cropInsets.w, 0.0f, 0.99f);
+    if (uv.x < cropLeft || uv.x > (1.0f - cropRight) || uv.y < cropTop || uv.y > (1.0f - cropBottom)) {
+        outputTex.write(basePremul, gid);
+        return;
+    }
+
+    // 水平 / 垂直翻轉取樣座標
+    float2 sampleUV = uv;
+    if ((params.flipFlags & 1) != 0) {
+        sampleUV.x = 1.0f - sampleUV.x;
+    }
+    if ((params.flipFlags & 2) != 0) {
+        sampleUV.y = 1.0f - sampleUV.y;
+    }
+
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-    half4 srcPremul = layerTex.sample(linearSampler, uv);
+    half4 srcPremul = layerTex.sample(linearSampler, sampleUV);
     float srcA = clamp(float(srcPremul.a) * params.opacity, 0.0f, 1.0f);
     if (srcA <= 1e-5f) {
         outputTex.write(basePremul, gid);
@@ -110,18 +134,19 @@ kernel void layer_composite_kernel(
     outputTex.write(half4(half3(max(outPremulRGB, 0.0f)), half(outA)), gid);
 }
 
-static inline float3 acesToneMap(float3 x) {
-    const float a = 2.51f;
-    const float b = 0.03f;
-    const float c = 2.43f;
-    const float d = 0.59f;
-    const float e = 0.14f;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0f, 1.0f);
+/// 僅對超過 1.0 的 HDR 高光做連續軟壓縮，確保 SDR [0, 1] 原色直通不發灰。
+static inline float3 softCompressHDR(float3 x) {
+    float maxC = max(x.r, max(x.g, x.b));
+    if (maxC <= 1.0f) {
+        return max(x, 0.0f);
+    }
+    float desat = 1.0f - 1.0f / (1.0f + (maxC - 1.0f) * 0.5f);
+    return clamp(mix(max(x, 0.0f) / maxC, float3(1.0f), desat * 0.35f), 0.0f, 1.0f);
 }
 
-/// 最終輸出色彩空間轉換（Linear FP16 -> Tone Mapping -> Rec.709 / Display P3）
+/// 最終輸出色彩空間轉換（Linear FP16 -> UV 雙線性縮放取樣 -> HDR 軟壓縮 -> Rec.709 / Display P3）
 kernel void output_transform_kernel(
-    texture2d<half, access::read> inputTex [[texture(0)]],
+    texture2d<half, access::sample> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],
     constant OutputTransformParams &params [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]]
@@ -132,10 +157,12 @@ kernel void output_transform_kernel(
         return;
     }
 
-    half4 src = inputTex.read(gid);
+    float2 uv = (float2(gid) + 0.5f) / float2(max(width, 1u), max(height, 1u));
+    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+    half4 src = inputTex.sample(linearSampler, uv);
     float3 rgb = max(float3(src.rgb), 0.0f);
     if (params.enableToneMap != 0) {
-        rgb = acesToneMap(rgb);
+        rgb = softCompressHDR(rgb);
     }
 
     // 線性 sRGB -> Display P3 矩陣轉換（當輸出色彩空間設為 P3）

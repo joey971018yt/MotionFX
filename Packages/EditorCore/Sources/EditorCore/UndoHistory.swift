@@ -189,7 +189,8 @@ public final class EditorDocument {
                 frameInterpolation: original.frameInterpolation,
                 masks: original.masks,
                 effects: original.effects,
-                payload: original.payload
+                payload: original.payload,
+                isReversed: original.isReversed
             )
             proj.compositions[cIdx].layers[lIdx] = firstHalf
             proj.compositions[cIdx].layers.insert(secondHalf, at: lIdx + 1)
