@@ -1,8 +1,8 @@
 {
   "name": "MotionFX Official Source",
   "identifier": "com.motionfx.editor.source",
-  "subtitle": "MotionFX iOS 26/27 動效剪輯自動更新來源（Xcode 26）",
-  "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode 26 (Apple Silicon) CI 建置成功後自動更新，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
+  "subtitle": "MotionFX iOS 26/27 動效剪輯自動更新來源（Xcode 27.2）",
+  "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode 27.2 (Apple Silicon) CI 建置成功後自動更新，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
   "iconURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
   "website": "https://github.com/joey971018yt/MotionFX",
   "tintColor": "#00D4FF",
@@ -21,13 +21,13 @@
       "category": "utilities",
       "versions": [
         {
-          "version": "1.0.35",
-          "buildVersion": "35",
-          "date": "2026-12-29T16:46:05Z",
-          "localizedDescription": "新增 16 款特效，包含星芒閃光、體積光線、數位故障與 VHS 磁帶。加入斷訊卡點、逆光星芒、午夜錄影帶、暖調底片 4 組預設。Xcode 26 (Apple Silicon) 自動建置更新 v1.0.35（build 35，commit 553895d，CI Run 52558124469）。",
+          "version": "1.0.38",
+          "buildVersion": "38",
+          "date": "2026-12-29T22:53:45Z",
+          "localizedDescription": "曲線編輯器新增即時預覽、逐格播放和固定時間軸。長按菱形可移動關鍵幀，支援磁吸與單次復原。Xcode 27.2 (Apple Silicon) 建置 v1.0.38（build 38，commit ac4c54d，CI Run 52585627802）。",
           "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/latest/MotionFX-unsigned.ipa",
-          "size": 4797083,
-          "sha256": "6bc1d35161a0be7cd40c13c53270fefea34af9458125c73bc2f75da9ecbb5fac",
+          "size": 4802877,
+          "sha256": "f28cd61888ee6bde5f6636929bee30230f813bc1967cab476cb6c98573aca6a8",
           "minOSVersion": "26.0"
         }
       ],
@@ -39,10 +39,10 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.35 已發布",
-      "identifier": "motionfx-1.0.35-553895d",
-      "caption": "Xcode 26 (Apple Silicon) 自動建置（commit 553895d），支援 BariStore 一鍵更新。",
-      "date": "2026-12-29T16:46:05Z",
+      "title": "MotionFX v1.0.38 已發布",
+      "identifier": "motionfx-1.0.38-ac4c54d",
+      "caption": "曲線編輯器支援即時預覽與長按拖曳關鍵幀。",
+      "date": "2026-12-29T22:53:45Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
       "url": "https://github.com/joey971018yt/MotionFX/releases/tag/latest",
