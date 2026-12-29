@@ -142,7 +142,11 @@ public struct TimelineView: View {
 
             // 中間欄位：點擊選取素材後顯示快速動作選單（避免與長按拖曳衝突）
             if let selected = store.selectedLayer {
-                selectedLayerQuickActionsBar(for: selected)
+                TimelineSelectedLayerQuickActionsBar(
+                    store: store,
+                    layer: selected,
+                    onLightHaptic: triggerLightHaptic
+                )
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Spacer(minLength: 8)
@@ -429,353 +433,6 @@ public struct TimelineView: View {
         }
     }
 
-    // MARK: - 時間軸上方已選素材快速動作欄（嚴格依素材類型過濾）
-
-    private func selectedLayerQuickActionsBar(for layer: Layer) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                if layer.type == .audio {
-                    audioQuickActions(for: layer)
-                } else {
-                    nonAudioQuickActions(for: layer)
-                }
-            }
-            .padding(.horizontal, 2)
-        }
-        .frame(height: 26)
-    }
-
-    @ViewBuilder
-    private func audioQuickActions(for layer: Layer) -> some View {
-        let hasAutoBeatsForLayer = store.project.beatMarkers.contains {
-            $0.sourceLayerID == layer.id || ($0.isAutoDetected && $0.sourceLayerID == nil)
-        }
-
-        Button {
-            store.toggleLayerEnabled(layerID: layer.id)
-        } label: {
-            quickBarPill(
-                title: layer.isEnabled ? "靜音" : "啟用",
-                icon: layer.isEnabled ? "speaker.slash" : "speaker.wave.2.fill",
-                tint: layer.isEnabled ? .white.opacity(0.88) : .orange,
-                isActive: !layer.isEnabled
-            )
-        }
-        .buttonStyle(.plain)
-
-        Button {
-            store.detectBeatsForAudioLayer(layerID: layer.id)
-        } label: {
-            quickBarPill(
-                title: "🎵 自動偵測節拍點",
-                icon: "waveform.path.ecg",
-                tint: .cyan,
-                isActive: store.isAnalyzingAudio || hasAutoBeatsForLayer
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(store.isAnalyzingAudio)
-
-        Button {
-            store.clearAutoBeatMarkers(forLayerID: layer.id)
-        } label: {
-            quickBarPill(
-                title: "清除節拍點",
-                icon: "bookmark.slash",
-                tint: .orange,
-                isActive: hasAutoBeatsForLayer
-            )
-        }
-        .buttonStyle(.plain)
-
-        Button(role: .destructive) {
-            store.deleteLayer(id: layer.id)
-        } label: {
-            quickBarPill(title: "刪除", icon: "trash", tint: .red, isActive: true)
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func nonAudioQuickActions(for layer: Layer) -> some View {
-        let supportsCropAndUpscale = (layer.type == .video || layer.type == .image)
-        let supportsVideoTemporal = (layer.type == .video)
-        let supportsVisualFlipAndMB = (
-            layer.type == .video ||
-            layer.type == .image ||
-            layer.type == .solid ||
-            layer.type == .shape ||
-            layer.type == .text ||
-            layer.type == .precomp
-        )
-
-        if supportsCropAndUpscale {
-            cropAndUpscaleQuickActions(for: layer)
-        }
-
-        if supportsVideoTemporal {
-            videoTemporalQuickActions(for: layer)
-        }
-
-        Button {
-            store.activeSheet = .graphEditor
-        } label: {
-            quickBarPill(title: "曲線", icon: "point.topleft.down.to.point.bottomright.curvepath", tint: .cyan, isActive: false)
-        }
-        .buttonStyle(.plain)
-
-        timelineKeyframeQuickControls(for: layer)
-
-        if supportsVisualFlipAndMB {
-            Menu {
-                Button {
-                    store.toggleFlipHorizontal(layerID: layer.id)
-                } label: {
-                    Label(
-                        layer.transform.flipHorizontal ? "取消水平反轉" : "水平反轉",
-                        systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right"
-                    )
-                }
-                Button {
-                    store.toggleFlipVertical(layerID: layer.id)
-                } label: {
-                    Label(
-                        layer.transform.flipVertical ? "取消垂直反轉" : "垂直反轉",
-                        systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down"
-                    )
-                }
-            } label: {
-                quickBarPill(
-                    title: "反轉",
-                    icon: "arrow.left.and.right.righttriangle.left.righttriangle.right",
-                    tint: .teal,
-                    isActive: layer.transform.flipHorizontal || layer.transform.flipVertical
-                )
-            }
-
-            Button {
-                store.updateMotionBlur(layerID: layer.id, enabled: !layer.isMotionBlurEnabled)
-            } label: {
-                quickBarPill(title: "MB", icon: "wind", tint: .orange, isActive: layer.isMotionBlurEnabled)
-            }
-            .buttonStyle(.plain)
-        }
-
-        Button {
-            store.toggleLayerEnabled(layerID: layer.id)
-        } label: {
-            quickBarPill(
-                title: layer.isEnabled ? "顯示" : "隱藏",
-                icon: layer.isEnabled ? "eye" : "eye.slash",
-                tint: layer.isEnabled ? .white.opacity(0.88) : .orange,
-                isActive: !layer.isEnabled
-            )
-        }
-        .buttonStyle(.plain)
-
-        Button(role: .destructive) {
-            store.deleteLayer(id: layer.id)
-        } label: {
-            quickBarPill(title: "刪除", icon: "trash", tint: .red, isActive: true)
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func cropAndUpscaleQuickActions(for layer: Layer) -> some View {
-        Button {
-            store.openInspector(tab: .properties)
-        } label: {
-            quickBarPill(title: "裁切", icon: "crop", tint: .yellow, isActive: !layer.transform.crop.isZero)
-        }
-        .buttonStyle(.plain)
-
-        Menu {
-            ForEach(UpscalerEngineType.allCases, id: \.self) { engine in
-                Button {
-                    store.upscalerConfig.engine = engine
-                } label: {
-                    if store.upscalerConfig.engine == engine {
-                        Label(upscalerMenuLabel(engine), systemImage: "checkmark")
-                    } else {
-                        Text(upscalerMenuLabel(engine))
-                    }
-                }
-            }
-            Divider()
-            Button {
-                store.openInspector(tab: .upscaler)
-            } label: {
-                Label("開啟超分面板…", systemImage: "slider.horizontal.3")
-            }
-        } label: {
-            quickBarPill(
-                title: "超分",
-                icon: "sparkles.tv",
-                tint: store.upscalerConfig.engine != .none ? .cyan : .white.opacity(0.88),
-                isActive: store.upscalerConfig.engine != .none
-            )
-        }
-    }
-
-    @ViewBuilder
-    private func videoTemporalQuickActions(for layer: Layer) -> some View {
-        Menu {
-            ForEach(FrameInterpolationMode.allCases, id: \.self) { mode in
-                Button {
-                    var next = layer.frameInterpolation
-                    next.mode = mode
-                    store.updateInterpolation(layerID: layer.id, config: next)
-                } label: {
-                    if layer.frameInterpolation.mode == mode {
-                        Label(interpolationLabel(mode), systemImage: "checkmark")
-                    } else {
-                        Text(interpolationLabel(mode))
-                    }
-                }
-            }
-            Divider()
-            Button {
-                store.triggerPrebake(layerID: layer.id)
-            } label: {
-                Label("立即預烘焙此片段", systemImage: "flame.fill")
-            }
-        } label: {
-            quickBarPill(
-                title: "補幀",
-                icon: "waveform.path.ecg",
-                tint: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x ? .green : .white.opacity(0.88),
-                isActive: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x
-            )
-        }
-
-        Button {
-            store.toggleReverseLayer(layerID: layer.id)
-        } label: {
-            quickBarPill(title: "倒放", icon: "backward.fill", tint: .purple, isActive: layer.isReversed)
-        }
-        .buttonStyle(.plain)
-
-        Button {
-            store.activeSheet = .velocityEditor
-        } label: {
-            quickBarPill(
-                title: "變速",
-                icon: "gauge.with.dots.needle.67percent",
-                tint: .mint,
-                isActive: layer.timeRemap != nil && layer.timeRemap?.mode != .disabled
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func timelineKeyframeQuickControls(for layer: Layer) -> some View {
-        let hasSelectedCluster = !store.selectedTimelineKeyframeMembers.isEmpty
-            && store.selectedTimelineKeyframeLayerID == layer.id
-        let hasKeyframeAtPlayhead = store.hasKeyframeAtPlayhead(
-            layerID: layer.id,
-            target: store.activeGraphTarget
-        )
-
-        HStack(spacing: 3) {
-            Button {
-                store.stepToKeyframe(layerID: layer.id, target: store.activeGraphTarget, next: false)
-                triggerLightHaptic()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.9))
-                    .frame(width: 22, height: 24)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("上一顆關鍵幀")
-            .help("跳至上一顆關鍵幀")
-
-            if hasSelectedCluster {
-                Button(role: .destructive) {
-                    store.deleteSelectedTimelineKeyframes()
-                    triggerLightHaptic()
-                } label: {
-                    quickBarPill(
-                        title: "刪除關鍵幀",
-                        icon: "diamond.fill",
-                        tint: .red,
-                        isActive: true
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("刪除選取的關鍵幀")
-                .help("刪除時間軸上已選取的關鍵幀")
-            } else if hasKeyframeAtPlayhead {
-                Button {
-                    store.toggleKeyframeAtPlayhead(layerID: layer.id, target: store.activeGraphTarget)
-                    triggerLightHaptic()
-                } label: {
-                    quickBarPill(
-                        title: "刪除關鍵幀",
-                        icon: "diamond.fill",
-                        tint: .yellow,
-                        isActive: true
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("刪除播放頭關鍵幀")
-                .help("刪除播放頭位置的關鍵幀")
-            } else {
-                Button {
-                    store.toggleKeyframeAtPlayhead(layerID: layer.id, target: store.activeGraphTarget)
-                    triggerLightHaptic()
-                } label: {
-                    quickBarPill(
-                        title: "＋關鍵幀",
-                        icon: "diamond",
-                        tint: .cyan,
-                        isActive: true
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("新增關鍵幀")
-                .help("在播放頭位置新增關鍵幀")
-            }
-
-            Button {
-                store.stepToKeyframe(layerID: layer.id, target: store.activeGraphTarget, next: true)
-                triggerLightHaptic()
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.9))
-                    .frame(width: 22, height: 24)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("下一顆關鍵幀")
-            .help("跳至下一顆關鍵幀")
-        }
-    }
-
-    private func quickBarPill(title: String, icon: String, tint: Color, isActive: Bool) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-            Text(title)
-                .font(.system(size: 10, weight: .semibold))
-                .lineLimit(1)
-        }
-        .foregroundStyle(isActive ? tint : Color.white.opacity(0.88))
-        .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(isActive ? tint.opacity(0.20) : Color.white.opacity(0.08), in: Capsule())
-        .overlay(
-            Capsule().stroke(isActive ? tint.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.75)
-        )
-    }
 
     // MARK: - 統一磁吸輔助回饋
 
@@ -1120,24 +777,6 @@ public struct TimelineView: View {
         #endif
     }
 
-    private func interpolationLabel(_ mode: FrameInterpolationMode) -> String {
-        switch mode {
-        case .nearest: return "無插補 (Nearest)"
-        case .frameBlend: return "影格混合 (Frame Blend)"
-        case .rife: return "RIFE AI 補幀"
-        case .metalFX2x: return "MetalFX 2x"
-        }
-    }
-
-    private func upscalerMenuLabel(_ engine: UpscalerEngineType) -> String {
-        switch engine {
-        case .none: return "關閉"
-        case .amdFSR1: return "AMD FSR 1.0"
-        case .metalFXSpatial: return "MetalFX Spatial"
-        case .metalFXTemporal: return "MetalFX Temporal"
-        }
-    }
-
     private var waveformHeaderCell: some View {
         HStack(spacing: 6) {
             Image(systemName: "waveform")
@@ -1235,6 +874,384 @@ public struct TimelineView: View {
     }
 }
 
+
+// MARK: - 子元件：時間軸上方已選素材快速動作欄（非泛型獨立 View 防火牆）
+
+@MainActor
+private struct TimelineSelectedLayerQuickActionsBar: View {
+    let store: EditorStore
+    let layer: Layer
+    let onLightHaptic: () -> Void
+
+    var body: some View {
+        selectedLayerQuickActionsBar(for: layer)
+    }
+
+    private func selectedLayerQuickActionsBar(for layer: Layer) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                if layer.type == .audio {
+                    audioQuickActions(for: layer)
+                } else {
+                    nonAudioQuickActions(for: layer)
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(height: 26)
+    }
+
+    @ViewBuilder
+    private func audioQuickActions(for layer: Layer) -> some View {
+        let hasAutoBeatsForLayer = store.project.beatMarkers.contains {
+            $0.sourceLayerID == layer.id || ($0.isAutoDetected && $0.sourceLayerID == nil)
+        }
+
+        Button {
+            store.toggleLayerEnabled(layerID: layer.id)
+        } label: {
+            quickBarPill(
+                title: layer.isEnabled ? "靜音" : "啟用",
+                icon: layer.isEnabled ? "speaker.slash" : "speaker.wave.2.fill",
+                tint: layer.isEnabled ? .white.opacity(0.88) : .orange,
+                isActive: !layer.isEnabled
+            )
+        }
+        .buttonStyle(.plain)
+
+        Button {
+            store.detectBeatsForAudioLayer(layerID: layer.id)
+        } label: {
+            quickBarPill(
+                title: "🎵 自動偵測節拍點",
+                icon: "waveform.path.ecg",
+                tint: .cyan,
+                isActive: store.isAnalyzingAudio || hasAutoBeatsForLayer
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isAnalyzingAudio)
+
+        Button {
+            store.clearAutoBeatMarkers(forLayerID: layer.id)
+        } label: {
+            quickBarPill(
+                title: "清除節拍點",
+                icon: "bookmark.slash",
+                tint: .orange,
+                isActive: hasAutoBeatsForLayer
+            )
+        }
+        .buttonStyle(.plain)
+
+        Button(role: .destructive) {
+            store.deleteLayer(id: layer.id)
+        } label: {
+            quickBarPill(title: "刪除", icon: "trash", tint: .red, isActive: true)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func nonAudioQuickActions(for layer: Layer) -> some View {
+        let supportsCropAndUpscale = (layer.type == .video || layer.type == .image)
+        let supportsVideoTemporal = (layer.type == .video)
+        let supportsVisualFlipAndMB = (
+            layer.type == .video ||
+            layer.type == .image ||
+            layer.type == .solid ||
+            layer.type == .shape ||
+            layer.type == .text ||
+            layer.type == .precomp
+        )
+
+        if supportsCropAndUpscale {
+            cropAndUpscaleQuickActions(for: layer)
+        }
+
+        if supportsVideoTemporal {
+            videoTemporalQuickActions(for: layer)
+        }
+
+        Button {
+            store.activeSheet = .graphEditor
+        } label: {
+            quickBarPill(title: "曲線", icon: "point.topleft.down.to.point.bottomright.curvepath", tint: .cyan, isActive: false)
+        }
+        .buttonStyle(.plain)
+
+        timelineKeyframeQuickControls(for: layer)
+
+        if supportsVisualFlipAndMB {
+            Menu {
+                Button {
+                    store.toggleFlipHorizontal(layerID: layer.id)
+                } label: {
+                    Label(
+                        layer.transform.flipHorizontal ? "取消水平反轉" : "水平反轉",
+                        systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right"
+                    )
+                }
+                Button {
+                    store.toggleFlipVertical(layerID: layer.id)
+                } label: {
+                    Label(
+                        layer.transform.flipVertical ? "取消垂直反轉" : "垂直反轉",
+                        systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down"
+                    )
+                }
+            } label: {
+                quickBarPill(
+                    title: "反轉",
+                    icon: "arrow.left.and.right.righttriangle.left.righttriangle.right",
+                    tint: .teal,
+                    isActive: layer.transform.flipHorizontal || layer.transform.flipVertical
+                )
+            }
+
+            Button {
+                store.updateMotionBlur(layerID: layer.id, enabled: !layer.isMotionBlurEnabled)
+            } label: {
+                quickBarPill(title: "MB", icon: "wind", tint: .orange, isActive: layer.isMotionBlurEnabled)
+            }
+            .buttonStyle(.plain)
+        }
+
+        Button {
+            store.toggleLayerEnabled(layerID: layer.id)
+        } label: {
+            quickBarPill(
+                title: layer.isEnabled ? "顯示" : "隱藏",
+                icon: layer.isEnabled ? "eye" : "eye.slash",
+                tint: layer.isEnabled ? .white.opacity(0.88) : .orange,
+                isActive: !layer.isEnabled
+            )
+        }
+        .buttonStyle(.plain)
+
+        Button(role: .destructive) {
+            store.deleteLayer(id: layer.id)
+        } label: {
+            quickBarPill(title: "刪除", icon: "trash", tint: .red, isActive: true)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func cropAndUpscaleQuickActions(for layer: Layer) -> some View {
+        Button {
+            store.openInspector(tab: .properties)
+        } label: {
+            quickBarPill(title: "裁切", icon: "crop", tint: .yellow, isActive: !layer.transform.crop.isZero)
+        }
+        .buttonStyle(.plain)
+
+        Menu {
+            ForEach(UpscalerEngineType.allCases, id: \.self) { engine in
+                Button {
+                    store.upscalerConfig.engine = engine
+                } label: {
+                    if store.upscalerConfig.engine == engine {
+                        Label(upscalerMenuLabel(engine), systemImage: "checkmark")
+                    } else {
+                        Text(upscalerMenuLabel(engine))
+                    }
+                }
+            }
+            Divider()
+            Button {
+                store.openInspector(tab: .upscaler)
+            } label: {
+                Label("開啟超分面板…", systemImage: "slider.horizontal.3")
+            }
+        } label: {
+            quickBarPill(
+                title: "超分",
+                icon: "sparkles.tv",
+                tint: store.upscalerConfig.engine != .none ? .cyan : .white.opacity(0.88),
+                isActive: store.upscalerConfig.engine != .none
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func videoTemporalQuickActions(for layer: Layer) -> some View {
+        Menu {
+            ForEach(FrameInterpolationMode.allCases, id: \.self) { mode in
+                Button {
+                    var next = layer.frameInterpolation
+                    next.mode = mode
+                    store.updateInterpolation(layerID: layer.id, config: next)
+                } label: {
+                    if layer.frameInterpolation.mode == mode {
+                        Label(interpolationLabel(mode), systemImage: "checkmark")
+                    } else {
+                        Text(interpolationLabel(mode))
+                    }
+                }
+            }
+            Divider()
+            Button {
+                store.triggerPrebake(layerID: layer.id)
+            } label: {
+                Label("立即預烘焙此片段", systemImage: "flame.fill")
+            }
+        } label: {
+            quickBarPill(
+                title: "補幀",
+                icon: "waveform.path.ecg",
+                tint: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x ? .green : .white.opacity(0.88),
+                isActive: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x
+            )
+        }
+
+        Button {
+            store.toggleReverseLayer(layerID: layer.id)
+        } label: {
+            quickBarPill(title: "倒放", icon: "backward.fill", tint: .purple, isActive: layer.isReversed)
+        }
+        .buttonStyle(.plain)
+
+        Button {
+            store.activeSheet = .velocityEditor
+        } label: {
+            quickBarPill(
+                title: "變速",
+                icon: "gauge.with.dots.needle.67percent",
+                tint: .mint,
+                isActive: layer.timeRemap != nil && layer.timeRemap?.mode != .disabled
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func timelineKeyframeQuickControls(for layer: Layer) -> some View {
+        let hasSelectedCluster = !store.selectedTimelineKeyframeMembers.isEmpty
+            && store.selectedTimelineKeyframeLayerID == layer.id
+        let hasKeyframeAtPlayhead = store.hasKeyframeAtPlayhead(
+            layerID: layer.id,
+            target: store.activeGraphTarget
+        )
+
+        HStack(spacing: 3) {
+            Button {
+                store.stepToKeyframe(layerID: layer.id, target: store.activeGraphTarget, next: false)
+                onLightHaptic()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .frame(width: 22, height: 24)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("上一顆關鍵幀")
+            .help("跳至上一顆關鍵幀")
+
+            if hasSelectedCluster {
+                Button(role: .destructive) {
+                    store.deleteSelectedTimelineKeyframes()
+                    onLightHaptic()
+                } label: {
+                    quickBarPill(
+                        title: "刪除關鍵幀",
+                        icon: "diamond.fill",
+                        tint: .red,
+                        isActive: true
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("刪除選取的關鍵幀")
+                .help("刪除時間軸上已選取的關鍵幀")
+            } else if hasKeyframeAtPlayhead {
+                Button {
+                    store.toggleKeyframeAtPlayhead(layerID: layer.id, target: store.activeGraphTarget)
+                    onLightHaptic()
+                } label: {
+                    quickBarPill(
+                        title: "刪除關鍵幀",
+                        icon: "diamond.fill",
+                        tint: .yellow,
+                        isActive: true
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("刪除播放頭關鍵幀")
+                .help("刪除播放頭位置的關鍵幀")
+            } else {
+                Button {
+                    store.toggleKeyframeAtPlayhead(layerID: layer.id, target: store.activeGraphTarget)
+                    onLightHaptic()
+                } label: {
+                    quickBarPill(
+                        title: "＋關鍵幀",
+                        icon: "diamond",
+                        tint: .cyan,
+                        isActive: true
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("新增關鍵幀")
+                .help("在播放頭位置新增關鍵幀")
+            }
+
+            Button {
+                store.stepToKeyframe(layerID: layer.id, target: store.activeGraphTarget, next: true)
+                onLightHaptic()
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .frame(width: 22, height: 24)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("下一顆關鍵幀")
+            .help("跳至下一顆關鍵幀")
+        }
+    }
+
+    private func quickBarPill(title: String, icon: String, tint: Color, isActive: Bool) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(isActive ? tint : Color.white.opacity(0.88))
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(isActive ? tint.opacity(0.20) : Color.white.opacity(0.08), in: Capsule())
+        .overlay(
+            Capsule().stroke(isActive ? tint.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.75)
+        )
+    }
+
+
+    private func interpolationLabel(_ mode: FrameInterpolationMode) -> String {
+        switch mode {
+        case .nearest: return "無插補 (Nearest)"
+        case .frameBlend: return "影格混合 (Frame Blend)"
+        case .rife: return "RIFE AI 補幀"
+        case .metalFX2x: return "MetalFX 2x"
+        }
+    }
+
+    private func upscalerMenuLabel(_ engine: UpscalerEngineType) -> String {
+        switch engine {
+        case .none: return "關閉"
+        case .amdFSR1: return "AMD FSR 1.0"
+        case .metalFXSpatial: return "MetalFX Spatial"
+        case .metalFXTemporal: return "MetalFX Temporal"
+        }
+    }
+}
 // MARK: - 子元件：時間尺規
 
 private struct TimelineRulerView: View {

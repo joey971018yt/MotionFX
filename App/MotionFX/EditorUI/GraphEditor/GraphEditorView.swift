@@ -9,7 +9,73 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Value / Speed Graph 曲線編輯器：支援 Transform（含旋轉錨點）與所有特效參數的視覺化迷你時間軸、即時數值滑桿、關鍵幀管理、插值模式切換（貝茲／線性／定格）、雙手把拖曳、Smooth/Broken 切換、iPhone 48pt 防遮擋放大鏡與曲線複製貼上。
+fileprivate enum GraphActiveHandle: Sendable {
+    case p1
+    case p2
+}
+
+fileprivate struct GraphPresetItem: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let curve: CubicBezierCurve
+}
+
+fileprivate struct GraphInterpolationOption: Identifiable, Sendable {
+    let mode: KeyframeInterpolation
+    let title: String
+    var id: KeyframeInterpolation { mode }
+}
+
+fileprivate struct GraphKeyframeChip: Identifiable, Sendable {
+    let id: UUID
+    let index: Int
+    let time: RationalTime
+}
+
+fileprivate struct GraphSegmentDetail: Sendable {
+    let count: Int
+    let index: Int
+    let startCompTime: Double
+    let endCompTime: Double
+    let startValue: Double
+    let endValue: Double
+
+    var dt: Double { max(0.01, endCompTime - startCompTime) }
+    var dv: Double { endValue - startValue }
+}
+
+fileprivate struct GraphTargetMenuItem: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let target: GraphCurveTarget
+    let keyframeCount: Int
+}
+
+fileprivate struct GraphEffectMenuSection: Identifiable, Sendable {
+    let id: UUID
+    let title: String
+    let items: [GraphTargetMenuItem]
+}
+
+fileprivate let graphEditorPresets: [GraphPresetItem] = [
+    GraphPresetItem(id: "linear", title: "Linear", curve: .linear),
+    GraphPresetItem(id: "easyEase", title: "EasyEase", curve: .easyEase),
+    GraphPresetItem(id: "easeIn", title: "EaseIn", curve: .easeIn),
+    GraphPresetItem(id: "easeOut", title: "EaseOut", curve: .easeOut),
+    GraphPresetItem(id: "fastOut", title: "FastOut", curve: .fastOutSlowIn),
+    GraphPresetItem(id: "expoOut", title: "ExpoOut", curve: .expoOut),
+    GraphPresetItem(id: "overshoot", title: "Overshoot", curve: .overshoot),
+    GraphPresetItem(id: "anticipate", title: "Anticipate", curve: .anticipate)
+]
+
+fileprivate let graphEditorInterpolationOptions: [GraphInterpolationOption] = [
+    GraphInterpolationOption(mode: .bezier, title: "貝茲"),
+    GraphInterpolationOption(mode: .linear, title: "線性"),
+    GraphInterpolationOption(mode: .hold, title: "定格")
+]
+
+/// Value / Speed Graph 曲線編輯器。
+/// 所有主要區塊拆為非泛型具體 `private struct ...: View`，避免單一 View 泛類型嵌套過深導致 Swift runtime `TypeDecoder` 堆疊溢位。
 @MainActor
 public struct GraphEditorView: View {
     public enum GraphMode: String, CaseIterable, Sendable {
@@ -17,80 +83,14 @@ public struct GraphEditorView: View {
         case speed = "Speed Graph"
     }
 
-    private enum ActiveHandle: Sendable {
-        case p1
-        case p2
-    }
-
-    private struct PresetItem: Identifiable, Sendable {
-        let id: String
-        let title: String
-        let curve: CubicBezierCurve
-    }
-
-    private struct InterpolationOption: Identifiable, Sendable {
-        let mode: KeyframeInterpolation
-        let title: String
-        var id: KeyframeInterpolation { mode }
-    }
-
-    private struct KeyframeChip: Identifiable, Sendable {
-        let id: UUID
-        let index: Int
-        let time: RationalTime
-    }
-
-    private struct SegmentDetail: Sendable {
-        let count: Int
-        let index: Int
-        let startCompTime: Double
-        let endCompTime: Double
-        let startValue: Double
-        let endValue: Double
-
-        var dt: Double { max(0.01, endCompTime - startCompTime) }
-        var dv: Double { endValue - startValue }
-    }
-
-    private struct TargetMenuItem: Identifiable, Sendable {
-        let id: String
-        let title: String
-        let target: GraphCurveTarget
-        let keyframeCount: Int
-    }
-
-    private struct EffectMenuSection: Identifiable, Sendable {
-        let id: UUID
-        let title: String
-        let items: [TargetMenuItem]
-    }
-
-    private static let presets: [PresetItem] = [
-        PresetItem(id: "linear", title: "Linear", curve: .linear),
-        PresetItem(id: "easyEase", title: "EasyEase", curve: .easyEase),
-        PresetItem(id: "easeIn", title: "EaseIn", curve: .easeIn),
-        PresetItem(id: "easeOut", title: "EaseOut", curve: .easeOut),
-        PresetItem(id: "fastOut", title: "FastOut", curve: .fastOutSlowIn),
-        PresetItem(id: "expoOut", title: "ExpoOut", curve: .expoOut),
-        PresetItem(id: "overshoot", title: "Overshoot", curve: .overshoot),
-        PresetItem(id: "anticipate", title: "Anticipate", curve: .anticipate)
-    ]
-
-    private static let interpolationOptions: [InterpolationOption] = [
-        InterpolationOption(mode: .bezier, title: "貝茲"),
-        InterpolationOption(mode: .linear, title: "線性"),
-        InterpolationOption(mode: .hold, title: "定格")
-    ]
-
     @Bindable private var store: EditorStore
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var graphMode: GraphMode = .value
     @State private var segmentInterpolation: KeyframeInterpolation = .bezier
     @State private var handleLock: HandleLockMode = .smooth
     @State private var segmentIndex: Int = 0
     @State private var workingCurve: CubicBezierCurve = .easyEase
-    @State private var activeHandle: ActiveHandle?
+    @State private var activeHandle: GraphActiveHandle?
     @State private var dragPointInCanvas: CGPoint = .zero
     @State private var isDragging: Bool = false
 
@@ -117,6 +117,7 @@ public struct GraphEditorView: View {
         }
         return target
     }
+
 
     private var isPositionTarget: Bool {
         switch effectiveTarget {
@@ -152,7 +153,7 @@ public struct GraphEditorView: View {
                   let param = desc.parameters.first(where: { $0.key == key }) else {
                 return key
             }
-            let suffix = Self.componentSuffix(for: param.type, component: component)
+            let suffix = GraphEditorView.componentSuffix(for: param.type, component: component)
             return "\(desc.displayName) · \(param.displayName)\(suffix)"
         }
     }
@@ -171,50 +172,50 @@ public struct GraphEditorView: View {
         return desc.displayName
     }
 
-    private var activeKeyframeChips: [KeyframeChip] {
+    private var activeKeyframeChips: [GraphKeyframeChip] {
         guard let layer = currentLayer else { return [] }
         switch effectiveTarget {
         case .transform(let channel):
             switch channel {
             case .positionX:
                 if !layer.transform.separateDimensions && !layer.transform.position.keyframes.isEmpty {
-                    return layer.transform.position.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                    return layer.transform.position.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
                 }
-                return layer.transform.positionX.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                return layer.transform.positionX.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
             case .positionY:
                 if !layer.transform.separateDimensions && !layer.transform.position.keyframes.isEmpty {
-                    return layer.transform.position.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                    return layer.transform.position.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
                 }
-                return layer.transform.positionY.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                return layer.transform.positionY.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
             case .scale:
-                return layer.transform.scale.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                return layer.transform.scale.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
             case .scaleX:
                 if !layer.transform.separateScaleDimensions && !layer.transform.scale.keyframes.isEmpty {
-                    return layer.transform.scale.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                    return layer.transform.scale.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
                 }
-                return layer.transform.scaleX.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                return layer.transform.scaleX.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
             case .scaleY:
                 if !layer.transform.separateScaleDimensions && !layer.transform.scale.keyframes.isEmpty {
-                    return layer.transform.scale.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                    return layer.transform.scale.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
                 }
-                return layer.transform.scaleY.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                return layer.transform.scaleY.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
             case .rotation:
-                return layer.transform.rotation.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                return layer.transform.rotation.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
             case .anchorX, .anchorY:
-                return layer.transform.anchorPoint.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                return layer.transform.anchorPoint.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
             case .opacity:
-                return layer.transform.opacity.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+                return layer.transform.opacity.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
             }
         case .effectParameter(let fxID, let key, _):
             guard let fx = layer.effects.first(where: { $0.id == fxID }),
                   let prop = fx.parameters[key] else {
                 return []
             }
-            return prop.keyframes.enumerated().map { KeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
+            return prop.keyframes.enumerated().map { GraphKeyframeChip(id: $0.element.id, index: $0.offset, time: $0.element.time) }
         }
     }
 
-    private var currentSegmentDetail: SegmentDetail? {
+    private var currentSegmentDetail: GraphSegmentDetail? {
         guard let layer = currentLayer else { return nil }
         let startOffset = layer.startTime.seconds
         switch effectiveTarget {
@@ -222,28 +223,28 @@ public struct GraphEditorView: View {
             switch channel {
             case .positionX:
                 if !layer.transform.separateDimensions && !layer.transform.position.keyframes.isEmpty {
-                    return Self.vec2SegmentDetail(layer.transform.position.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: false)
+                    return GraphEditorView.vec2SegmentDetail(layer.transform.position.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: false)
                 }
-                return Self.scalarSegmentDetail(layer.transform.positionX.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
+                return GraphEditorView.scalarSegmentDetail(layer.transform.positionX.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
             case .positionY:
                 if !layer.transform.separateDimensions && !layer.transform.position.keyframes.isEmpty {
-                    return Self.vec2SegmentDetail(layer.transform.position.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: true)
+                    return GraphEditorView.vec2SegmentDetail(layer.transform.position.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: true)
                 }
-                return Self.scalarSegmentDetail(layer.transform.positionY.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
+                return GraphEditorView.scalarSegmentDetail(layer.transform.positionY.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
             case .scale:
-                return Self.vec2SegmentDetail(layer.transform.scale.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: false)
+                return GraphEditorView.vec2SegmentDetail(layer.transform.scale.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: false)
             case .scaleX:
                 if !layer.transform.separateScaleDimensions && !layer.transform.scale.keyframes.isEmpty {
-                    return Self.vec2SegmentDetail(layer.transform.scale.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: false)
+                    return GraphEditorView.vec2SegmentDetail(layer.transform.scale.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: false)
                 }
-                return Self.scalarSegmentDetail(layer.transform.scaleX.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
+                return GraphEditorView.scalarSegmentDetail(layer.transform.scaleX.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
             case .scaleY:
                 if !layer.transform.separateScaleDimensions && !layer.transform.scale.keyframes.isEmpty {
-                    return Self.vec2SegmentDetail(layer.transform.scale.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: true)
+                    return GraphEditorView.vec2SegmentDetail(layer.transform.scale.keyframes, startOffset: startOffset, segmentIndex: segmentIndex, useY: true)
                 }
-                return Self.scalarSegmentDetail(layer.transform.scaleY.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
+                return GraphEditorView.scalarSegmentDetail(layer.transform.scaleY.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
             case .rotation:
-                return Self.scalarSegmentDetail(layer.transform.rotation.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
+                return GraphEditorView.scalarSegmentDetail(layer.transform.rotation.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
             case .anchorX, .anchorY:
                 let kfs = layer.transform.anchorPoint.keyframes
                 guard kfs.count >= 2 else { return nil }
@@ -252,7 +253,7 @@ public struct GraphEditorView: View {
                 let t1 = startOffset + kfs[idx + 1].time.seconds
                 let v0 = store.evaluatedScalarValue(for: layer, target: .transform(channel), at: .fromSeconds(t0))
                 let v1 = store.evaluatedScalarValue(for: layer, target: .transform(channel), at: .fromSeconds(t1))
-                return SegmentDetail(
+                return GraphSegmentDetail(
                     count: kfs.count - 1,
                     index: idx,
                     startCompTime: t0,
@@ -261,7 +262,7 @@ public struct GraphEditorView: View {
                     endValue: v1
                 )
             case .opacity:
-                return Self.scalarSegmentDetail(layer.transform.opacity.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
+                return GraphEditorView.scalarSegmentDetail(layer.transform.opacity.keyframes, startOffset: startOffset, segmentIndex: segmentIndex)
             }
         case .effectParameter(let fxID, let key, let component):
             guard let fx = layer.effects.first(where: { $0.id == fxID }),
@@ -273,8 +274,8 @@ public struct GraphEditorView: View {
             let idx = min(max(0, segmentIndex), kfs.count - 2)
             let t0 = startOffset + kfs[idx].time.seconds
             let t1 = startOffset + kfs[idx + 1].time.seconds
-            let (v0, v1) = Self.propertySegmentValues(from: kfs[idx].value, to: kfs[idx + 1].value, component: component)
-            return SegmentDetail(
+            let (v0, v1) = GraphEditorView.propertySegmentValues(from: kfs[idx].value, to: kfs[idx + 1].value, component: component)
+            return GraphSegmentDetail(
                 count: kfs.count - 1,
                 index: idx,
                 startCompTime: t0,
@@ -292,14 +293,14 @@ public struct GraphEditorView: View {
         return false
     }
 
-    private var animatedMenuItems: [TargetMenuItem] {
+    private var animatedMenuItems: [GraphTargetMenuItem] {
         guard let layer = currentLayer else { return [] }
-        var items: [TargetMenuItem] = []
+        var items: [GraphTargetMenuItem] = []
 
         for channel in TransformCurveChannel.allCases {
-            let count = Self.keyframeCount(in: layer.transform, channel: channel)
+            let count = GraphEditorView.keyframeCount(in: layer.transform, channel: channel)
             if count > 0 {
-                items.append(TargetMenuItem(
+                items.append(GraphTargetMenuItem(
                     id: "anim.transform.\(channel.rawValue)",
                     title: channel.rawValue,
                     target: .transform(channel),
@@ -313,8 +314,8 @@ public struct GraphEditorView: View {
             for param in desc.parameters where param.isAnimatable {
                 let count = fx.parameters[param.key]?.keyframes.count ?? 0
                 guard count > 0 else { continue }
-                for (component, suffix) in Self.components(for: param.type) {
-                    items.append(TargetMenuItem(
+                for (component, suffix) in GraphEditorView.components(for: param.type) {
+                    items.append(GraphTargetMenuItem(
                         id: "anim.fx.\(fx.id.uuidString).\(param.key).\(component.rawValue)",
                         title: "\(desc.displayName) · \(param.displayName)\(suffix)",
                         target: .effectParameter(effectInstanceID: fx.id, parameterKey: param.key, component: component),
@@ -327,15 +328,15 @@ public struct GraphEditorView: View {
         return items
     }
 
-    private var effectMenuSections: [EffectMenuSection] {
+    private var effectMenuSections: [GraphEffectMenuSection] {
         guard let layer = currentLayer else { return [] }
         return layer.effects.compactMap { fx in
             guard let desc = EffectRegistry.shared.descriptor(for: fx.effectID) else { return nil }
-            var items: [TargetMenuItem] = []
+            var items: [GraphTargetMenuItem] = []
             for param in desc.parameters where param.isAnimatable {
                 let count = fx.parameters[param.key]?.keyframes.count ?? 0
-                for (component, suffix) in Self.components(for: param.type) {
-                    items.append(TargetMenuItem(
+                for (component, suffix) in GraphEditorView.components(for: param.type) {
+                    items.append(GraphTargetMenuItem(
                         id: "fx.\(fx.id.uuidString).\(param.key).\(component.rawValue)",
                         title: "\(param.displayName)\(suffix)",
                         target: .effectParameter(effectInstanceID: fx.id, parameterKey: param.key, component: component),
@@ -344,26 +345,100 @@ public struct GraphEditorView: View {
                 }
             }
             guard !items.isEmpty else { return nil }
-            return EffectMenuSection(id: fx.id, title: desc.displayName, items: items)
+            return GraphEffectMenuSection(id: fx.id, title: desc.displayName, items: items)
         }
     }
+
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(spacing: 10) {
-                headerBar
-                targetAndModeRow
-                miniTimelineScrubberSection
+                GraphEditorHeaderBar(
+                    store: store,
+                    currentLayer: currentLayer,
+                    workingCurve: $workingCurve,
+                    segmentInterpolation: $segmentInterpolation,
+                    onCommitCurve: { curve, interp, label in
+                        commitCurveToSelection(curve, interpolation: interp, label: label)
+                    }
+                )
+
+                GraphEditorTargetAndModeRow(
+                    store: store,
+                    graphMode: $graphMode,
+                    segmentIndex: $segmentIndex,
+                    currentLayer: currentLayer,
+                    activeTargetTitle: activeTargetTitle,
+                    activeKeyframeCount: activeKeyframeChips.count,
+                    animatedMenuItems: animatedMenuItems,
+                    effectMenuSections: effectMenuSections,
+                    currentSegmentDetail: currentSegmentDetail,
+                    shouldShowTargetSecondaryRow: shouldShowTargetSecondaryRow,
+                    isPositionTarget: isPositionTarget,
+                    isScaleTarget: isScaleTarget,
+                    activeEffectBadge: activeEffectBadge,
+                    onReloadCurve: loadCurveFromSelection
+                )
+
+                GraphEditorMiniTimelineSection(
+                    store: store,
+                    currentLayer: currentLayer,
+                    activeKeyframeChips: activeKeyframeChips,
+                    segmentIndex: $segmentIndex,
+                    isScrubbingMiniTimeline: $isScrubbingMiniTimeline,
+                    miniTimelineSnapTime: $miniTimelineSnapTime,
+                    lastMiniTimelineSnapTime: $lastMiniTimelineSnapTime,
+                    onReloadCurve: loadCurveFromSelection,
+                    onLightHaptic: triggerLightHaptic
+                )
+
                 if let layer = currentLayer {
-                    valueControlAndKeyframeActionSection(layer: layer)
+                    GraphEditorValueControlSection(
+                        store: store,
+                        layer: layer,
+                        effectiveTarget: effectiveTarget,
+                        activeTargetTitle: activeTargetTitle,
+                        isTransformTarget: isTransformTarget,
+                        activeKeyframeChips: activeKeyframeChips,
+                        isValueSliderDragging: $isValueSliderDragging,
+                        valueSliderEditingTransform: $valueSliderEditingTransform,
+                        onClampSegment: clampSegmentIndexIfNeeded,
+                        onReloadCurve: loadCurveFromSelection,
+                        onFocusSegment: focusSegmentForCurrentPlayhead,
+                        onClearAllKeyframes: clearAllKeyframes,
+                        onLightHaptic: triggerLightHaptic
+                    )
                 }
-                interpolationModeBar
-                if currentLayer != nil && activeKeyframeChips.count < 2 {
-                    guidedEmptyStateBanner
-                }
-                graphCanvasContainer
-                presetStrip
-                bottomToolBar
+
+                GraphEditorCanvasSection(
+                    store: store,
+                    graphMode: graphMode,
+                    segmentInterpolation: segmentInterpolation,
+                    workingCurve: workingCurve,
+                    activeHandle: activeHandle,
+                    dragPointInCanvas: dragPointInCanvas,
+                    isDragging: isDragging,
+                    currentLayer: currentLayer,
+                    effectiveTarget: effectiveTarget,
+                    currentSegmentDetail: currentSegmentDetail,
+                    onHandleDragChanged: handleDragChanged,
+                    onHandleDragEnded: handleDragEnded
+                )
+
+                GraphEditorFooterSection(
+                    segmentInterpolation: $segmentInterpolation,
+                    handleLock: $handleLock,
+                    workingCurve: $workingCurve,
+                    currentSegmentDetail: currentSegmentDetail,
+                    hasCurrentLayer: currentLayer != nil,
+                    activeKeyframeCount: activeKeyframeChips.count,
+                    onCommitInterpolation: commitInterpolationToSelection,
+                    onInsertStarterKeyframes: insertStarterKeyframes,
+                    onCommitCurve: { curve, interp, label in
+                        commitCurveToSelection(curve, interpolation: interp, label: label)
+                    },
+                    onUpdateHandleLock: updateHandleLockOnSelection
+                )
             }
             .padding(14)
         }
@@ -390,1450 +465,6 @@ public struct GraphEditorView: View {
             clampSegmentIndexIfNeeded()
             loadCurveFromSelection()
         }
-    }
-
-    // MARK: - 頂部操作列
-
-    private var headerBar: some View {
-        HStack(spacing: 8) {
-            if store.activeSheet == .graphEditor {
-                if let layer = currentLayer {
-                    Label(layer.name, systemImage: "square.stack.3d.up")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.78))
-                        .lineLimit(1)
-                } else {
-                    Text("尚未選取圖層")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
-                }
-            } else {
-                Label("曲線編輯器", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
-                    .font(.headline)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 6) {
-                Button {
-                    store.copiedCurve = workingCurve
-                } label: {
-                    Label("複製", systemImage: "doc.on.doc")
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button {
-                    if let copied = store.copiedCurve {
-                        workingCurve = copied
-                        segmentInterpolation = .bezier
-                        commitCurveToSelection(copied, interpolation: .bezier, label: "貼上貝茲曲線")
-                    }
-                } label: {
-                    Label("貼上", systemImage: "doc.on.clipboard")
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(store.copiedCurve == nil)
-            }
-        }
-    }
-
-    // MARK: - 曲線模式與雙行目標屬性列
-
-    private var targetAndModeRow: some View {
-        VStack(spacing: 8) {
-            Picker("模式", selection: $graphMode) {
-                ForEach(GraphMode.allCases, id: \.self) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            // Row 1: 全寬度目標屬性選擇器
-            Menu {
-                let animated = animatedMenuItems
-                if !animated.isEmpty {
-                    Section("已建立關鍵幀") {
-                        ForEach(animated) { item in
-                            Button("\(item.title) (◆ \(item.keyframeCount))") {
-                                store.activeGraphTarget = item.target
-                            }
-                        }
-                    }
-                }
-
-                Section("變換 (Transform)") {
-                    ForEach(TransformCurveChannel.allCases) { channel in
-                        let count = currentLayer.map { Self.keyframeCount(in: $0.transform, channel: channel) } ?? 0
-                        let label = count > 0 ? "\(channel.rawValue) (◆ \(count))" : channel.rawValue
-                        Button(label) {
-                            store.activeGraphTarget = .transform(channel)
-                        }
-                    }
-                }
-
-                ForEach(effectMenuSections) { section in
-                    Section(section.title) {
-                        ForEach(section.items) { item in
-                            let label = item.keyframeCount > 0 ? "\(item.title) (◆ \(item.keyframeCount))" : item.title
-                            Button(label) {
-                                store.activeGraphTarget = item.target
-                            }
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Text("目標：\(activeTargetTitle)")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer(minLength: 4)
-
-                    if !activeKeyframeChips.isEmpty {
-                        Text("◆ \(activeKeyframeChips.count)")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color.yellow)
-                            .lineLimit(1)
-                    }
-
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
-                )
-            }
-            .foregroundStyle(Color.white)
-
-            // Row 2: 區段切換 Stepper + Spacer + X/Y 分離切換或特效單位徽章
-            if shouldShowTargetSecondaryRow {
-                HStack(spacing: 8) {
-                    if let info = currentSegmentDetail, info.count > 1 {
-                        Stepper(
-                            "區段 \(min(segmentIndex + 1, info.count))/\(info.count)",
-                            value: Binding(
-                                get: { min(max(0, segmentIndex), info.count - 1) },
-                                set: { segmentIndex = min(max(0, $0), info.count - 1) }
-                            ),
-                            in: 0...(info.count - 1)
-                        )
-                        .font(.caption)
-                        .lineLimit(1)
-                        .fixedSize()
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if isPositionTarget, let layer = currentLayer {
-                        Toggle(isOn: Binding(
-                            get: { layer.transform.separateDimensions },
-                            set: { enabled in
-                                store.setSeparateDimensions(layerID: layer.id, enabled: enabled)
-                                loadCurveFromSelection()
-                            }
-                        )) {
-                            Text("位置 X/Y 分離")
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        .toggleStyle(.button)
-                        .controlSize(.small)
-                        .tint(layer.transform.separateDimensions ? .cyan : .gray)
-                    } else if isScaleTarget, let layer = currentLayer {
-                        Toggle(isOn: Binding(
-                            get: { layer.transform.separateScaleDimensions },
-                            set: { enabled in
-                                store.setSeparateScaleDimensions(layerID: layer.id, enabled: enabled)
-                                loadCurveFromSelection()
-                            }
-                        )) {
-                            Text("縮放 X/Y 分離")
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        .toggleStyle(.button)
-                        .controlSize(.small)
-                        .tint(layer.transform.separateScaleDimensions ? .cyan : .gray)
-                    } else if let badge = activeEffectBadge {
-                        Text(badge)
-                            .font(.system(size: 10, weight: .semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.cyan.opacity(0.18), in: Capsule())
-                            .foregroundStyle(Color.cyan)
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - 視覺化片段迷你時間軸（含區段高亮、關鍵幀菱形與磁吸播放頭）
-
-    @ViewBuilder
-    private var miniTimelineScrubberSection: some View {
-        if let layer = currentLayer {
-            miniTimelineCard(layer: layer)
-        } else {
-            HStack {
-                Image(systemName: "timeline.selection")
-                    .foregroundStyle(Color.secondary)
-                Text("請先在時間軸選取圖層")
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(10)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-        }
-    }
-
-    private func miniTimelineCard(layer: Layer) -> some View {
-        let clipStart = layer.inPoint.seconds
-        let clipEnd = max(clipStart + 0.1, layer.outPoint.seconds)
-        let clipDuration = max(0.1, clipEnd - clipStart)
-        let chips = activeKeyframeChips
-        let clampedSegIdx = chips.count >= 2 ? min(max(0, segmentIndex), chips.count - 2) : 0
-        let snapEnabled = store.isTimelineSnapEnabled
-        let snapFill: Color = snapEnabled ? Color.cyan.opacity(0.20) : Color.white.opacity(0.07)
-        let snapFg: Color = snapEnabled ? Color.cyan : Color.secondary
-        let footerHint: String = chips.isEmpty ? "拖曳白色指針移動播放頭" : "點擊兩點之間可切換編輯區段"
-
-        return VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Label("片段時間軸", systemImage: "timeline.selection")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.82))
-                    .lineLimit(1)
-
-                if chips.count >= 2 {
-                    Text("◆\(clampedSegIdx + 1) ──► ◆\(clampedSegIdx + 2)")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color.cyan)
-                        .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.cyan.opacity(0.16), in: Capsule())
-                }
-
-                Spacer(minLength: 4)
-
-                if miniTimelineSnapTime != nil {
-                    Text("已磁吸")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(Color.black)
-                        .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.cyan, in: Capsule())
-                }
-
-                Button {
-                    store.isTimelineSnapEnabled.toggle()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "magnet")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text("磁吸")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(snapFill, in: Capsule())
-                    .foregroundStyle(snapFg)
-                }
-                .buttonStyle(.plain)
-            }
-
-            miniTimelineTrack(
-                layer: layer,
-                clipStart: clipStart,
-                clipEnd: clipEnd,
-                clipDuration: clipDuration,
-                chips: chips,
-                clampedSegIdx: clampedSegIdx
-            )
-
-            HStack {
-                Text(String(format: "%.2fs", clipStart))
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
-
-                Spacer()
-
-                Text(footerHint)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Color.secondary.opacity(0.85))
-                    .lineLimit(1)
-
-                Spacer()
-
-                Text(String(format: "%.2fs", clipEnd))
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.white.opacity(0.10), lineWidth: 0.8)
-        )
-    }
-
-    private func miniTimelineTrack(
-        layer: Layer,
-        clipStart: Double,
-        clipEnd: Double,
-        clipDuration: Double,
-        chips: [KeyframeChip],
-        clampedSegIdx: Int
-    ) -> some View {
-        GeometryReader { geo in
-            let inset: CGFloat = 10
-            let trackWidth = max(1, geo.size.width - inset * 2)
-            let trackMinX = inset
-            let trackCenterY: CGFloat = 29
-            let xForCompTime: (Double) -> CGFloat = { compSec in
-                let nx = ((compSec - clipStart) / clipDuration).clamped(to: 0.0...1.0)
-                return trackMinX + CGFloat(nx) * trackWidth
-            }
-            let playheadX = xForCompTime(store.playheadTime.seconds)
-            let isSnapped = miniTimelineSnapTime != nil
-
-            ZStack(alignment: .topLeading) {
-                Canvas { context, _ in
-                    drawMiniTimelineCanvas(
-                        context: &context,
-                        layer: layer,
-                        trackMinX: trackMinX,
-                        trackWidth: trackWidth,
-                        trackCenterY: trackCenterY,
-                        chips: chips,
-                        clampedSegIdx: clampedSegIdx,
-                        xForCompTime: xForCompTime
-                    )
-                }
-                .contentShape(Rectangle())
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            isScrubbingMiniTimeline = true
-                            let nx = Double((value.location.x - trackMinX) / trackWidth).clamped(to: 0.0...1.0)
-                            let rawCompSec = clipStart + nx * clipDuration
-                            scrubMiniTimeline(
-                                rawCompTime: rawCompSec,
-                                clipStart: clipStart,
-                                clipEnd: clipEnd,
-                                clipDuration: clipDuration,
-                                trackWidth: trackWidth
-                            )
-                        }
-                        .onEnded { value in
-                            let wasTap = hypot(Double(value.translation.width), Double(value.translation.height)) < 6.0
-                            if wasTap && chips.count >= 2 {
-                                let nx = Double((value.location.x - trackMinX) / trackWidth).clamped(to: 0.0...1.0)
-                                let tappedCompSec = clipStart + nx * clipDuration
-                                if let tappedSeg = segmentIndex(containing: tappedCompSec, layer: layer, chips: chips) {
-                                    segmentIndex = tappedSeg
-                                    loadCurveFromSelection()
-                                }
-                            }
-                            isScrubbingMiniTimeline = false
-                            miniTimelineSnapTime = nil
-                            lastMiniTimelineSnapTime = nil
-                        }
-                )
-
-                // 依時間比例排列的關鍵幀菱形 ◆
-                ForEach(chips) { chip in
-                    let compSec = layer.startTime.seconds + chip.time.seconds
-                    let dx = xForCompTime(compSec)
-                    miniTimelineDiamondButton(
-                        chip: chip,
-                        layer: layer,
-                        compSec: compSec,
-                        dx: dx,
-                        trackCenterY: trackCenterY,
-                        chipsCount: chips.count,
-                        clampedSegIdx: clampedSegIdx
-                    )
-                }
-
-                // 可拖曳播放頭指針（白色垂直線＋頂部把手；不攔截下方菱形點擊，頂部把手區域直接由軌道拖曳手勢承接）
-                miniTimelinePlayheadNeedle(playheadX: playheadX, isSnapped: isSnapped)
-            }
-        }
-        .frame(height: 46)
-    }
-
-    private func drawMiniTimelineCanvas(
-        context: inout GraphicsContext,
-        layer: Layer,
-        trackMinX: CGFloat,
-        trackWidth: CGFloat,
-        trackCenterY: CGFloat,
-        chips: [KeyframeChip],
-        clampedSegIdx: Int,
-        xForCompTime: (Double) -> CGFloat
-    ) {
-        // 背景軌道條
-        let trackRect = CGRect(x: trackMinX, y: trackCenterY - 11, width: trackWidth, height: 22)
-        let trackPath = Path(roundedRect: trackRect, cornerRadius: 6)
-        context.fill(trackPath, with: .color(.black.opacity(0.48)))
-        context.stroke(trackPath, with: .color(.white.opacity(0.14)), lineWidth: 1)
-
-        // 四等分刻度線
-        for tick in 1...3 {
-            let tx = trackMinX + trackWidth * (CGFloat(tick) / 4.0)
-            var tickPath = Path()
-            tickPath.move(to: CGPoint(x: tx, y: trackRect.minY + 4))
-            tickPath.addLine(to: CGPoint(x: tx, y: trackRect.maxY - 4))
-            context.stroke(tickPath, with: .color(.white.opacity(0.10)), lineWidth: 1)
-        }
-
-        // 區段高亮條（青色標示目前編輯的 [segmentIndex -> segmentIndex + 1]）
-        if chips.count >= 2 {
-            for idx in 0..<(chips.count - 1) {
-                let t0 = layer.startTime.seconds + chips[idx].time.seconds
-                let t1 = layer.startTime.seconds + chips[idx + 1].time.seconds
-                let x0 = xForCompTime(t0)
-                let x1 = xForCompTime(t1)
-                let spanRect = CGRect(
-                    x: min(x0, x1),
-                    y: trackCenterY - 10,
-                    width: max(2, abs(x1 - x0)),
-                    height: 20
-                )
-                let spanPath = Path(roundedRect: spanRect, cornerRadius: 4)
-                if idx == clampedSegIdx {
-                    context.fill(spanPath, with: .color(.cyan.opacity(0.32)))
-                    context.stroke(spanPath, with: .color(.cyan), lineWidth: 1.5)
-                    var centerLine = Path()
-                    centerLine.move(to: CGPoint(x: x0, y: trackCenterY))
-                    centerLine.addLine(to: CGPoint(x: x1, y: trackCenterY))
-                    context.stroke(centerLine, with: .color(.cyan.opacity(0.85)), lineWidth: 2)
-                } else {
-                    context.fill(spanPath, with: .color(.white.opacity(0.08)))
-                    var centerLine = Path()
-                    centerLine.move(to: CGPoint(x: x0, y: trackCenterY))
-                    centerLine.addLine(to: CGPoint(x: x1, y: trackCenterY))
-                    context.stroke(centerLine, with: .color(.white.opacity(0.24)), lineWidth: 1)
-                }
-            }
-        }
-
-        // 磁吸輔助光暈線
-        if let snapSec = miniTimelineSnapTime {
-            let sx = xForCompTime(snapSec)
-            var halo = Path()
-            halo.move(to: CGPoint(x: sx, y: 2))
-            halo.addLine(to: CGPoint(x: sx, y: 46))
-            context.stroke(halo, with: .color(.cyan.opacity(0.30)), lineWidth: 6)
-
-            var snapLine = Path()
-            snapLine.move(to: CGPoint(x: sx, y: 2))
-            snapLine.addLine(to: CGPoint(x: sx, y: 46))
-            context.stroke(snapLine, with: .color(.cyan), lineWidth: 1.6)
-        }
-    }
-
-    private func miniTimelineDiamondButton(
-        chip: KeyframeChip,
-        layer: Layer,
-        compSec: Double,
-        dx: CGFloat,
-        trackCenterY: CGFloat,
-        chipsCount: Int,
-        clampedSegIdx: Int
-    ) -> some View {
-        let isEndpoint = chipsCount >= 2 && (chip.index == clampedSegIdx || chip.index == clampedSegIdx + 1)
-        let isAtPlayhead = abs(compSec - store.playheadTime.seconds) < 0.015
-        let diamondSize: CGFloat = isEndpoint ? 11 : 9
-        let strokeColor: Color = isEndpoint ? .cyan : (isAtPlayhead ? .white : Color.black.opacity(0.7))
-        let strokeWidth: CGFloat = isEndpoint ? 2.0 : 1.2
-        let shadowColor: Color = isEndpoint ? Color.cyan.opacity(0.75) : Color.black.opacity(0.5)
-        let shadowRadius: CGFloat = isEndpoint ? 4 : 2
-
-        return Button {
-            store.playheadTime = max(.zero, layer.startTime + chip.time)
-            if chipsCount >= 2 {
-                segmentIndex = min(chip.index, chipsCount - 2)
-                loadCurveFromSelection()
-            }
-            triggerLightHaptic()
-        } label: {
-            ZStack {
-                if isEndpoint {
-                    Rectangle()
-                        .fill(Color.cyan.opacity(0.35))
-                        .frame(width: 15, height: 15)
-                        .rotationEffect(.degrees(45))
-                }
-                Rectangle()
-                    .fill(Color.yellow)
-                    .frame(width: diamondSize, height: diamondSize)
-                    .overlay(Rectangle().stroke(strokeColor, lineWidth: strokeWidth))
-                    .rotationEffect(.degrees(45))
-                    .shadow(color: shadowColor, radius: shadowRadius)
-            }
-            .frame(width: 24, height: 24)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .position(x: dx, y: trackCenterY)
-        .accessibilityLabel("關鍵幀 \(chip.index + 1)")
-    }
-
-    private func miniTimelinePlayheadNeedle(playheadX: CGFloat, isSnapped: Bool) -> some View {
-        let needleColor: Color = isSnapped ? .cyan : .white
-        let shadowColor: Color = needleColor.opacity(0.45)
-
-        return ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(needleColor)
-                .frame(width: 14, height: 11)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 3)
-                        .stroke(Color.black.opacity(0.45), lineWidth: 0.8)
-                )
-                .shadow(color: shadowColor, radius: 3)
-
-            Rectangle()
-                .fill(needleColor)
-                .frame(width: 2, height: 35)
-                .offset(y: 10)
-        }
-        .frame(width: 16, height: 46, alignment: .top)
-        .position(x: playheadX, y: 23)
-        .allowsHitTesting(false)
-    }
-
-    // MARK: - 即時「當前時間＆參數數值滑桿」＋白話關鍵幀動作列
-
-    private func valueControlAndKeyframeActionSection(layer: Layer) -> some View {
-        let target = effectiveTarget
-        let meta = store.scalarValueMetadata(for: layer, target: target)
-        let currentVal = store.evaluatedScalarValue(for: layer, target: target, at: store.playheadTime)
-        let sliderMin = meta.min.isFinite ? meta.min : 0.0
-        let sliderMax = (meta.max.isFinite && meta.max > sliderMin) ? meta.max : (sliderMin + 1.0)
-        let hasKFAtPlayhead = store.hasKeyframeAtPlayhead(layerID: layer.id, target: target)
-        let chips = activeKeyframeChips
-        let localSec = max(0.0, (store.playheadTime - layer.startTime).seconds)
-        let hasPrev = chips.contains { $0.time.seconds < localSec - 0.005 }
-        let hasNext = chips.contains { $0.time.seconds > localSec + 0.005 }
-        let hasAnyKeyframes = !chips.isEmpty
-
-        return VStack(spacing: 8) {
-            valueControlHeader(
-                currentVal: currentVal,
-                unit: meta.unit,
-                hasKFAtPlayhead: hasKFAtPlayhead
-            )
-
-            valueControlSlider(
-                layer: layer,
-                target: target,
-                currentVal: currentVal,
-                sliderMin: sliderMin,
-                sliderMax: sliderMax,
-                hasKFAtPlayhead: hasKFAtPlayhead,
-                hasAnyKeyframes: hasAnyKeyframes
-            )
-
-            keyframeActionRow(
-                layer: layer,
-                target: target,
-                hasKFAtPlayhead: hasKFAtPlayhead,
-                hasPrev: hasPrev,
-                hasNext: hasNext,
-                hasAnyKeyframes: hasAnyKeyframes
-            )
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.white.opacity(0.10), lineWidth: 0.8)
-        )
-    }
-
-    private func valueControlHeader(
-        currentVal: Double,
-        unit: String,
-        hasKFAtPlayhead: Bool
-    ) -> some View {
-        let accentColor: Color = hasKFAtPlayhead ? .yellow : .cyan
-        let badgeFill: Color = accentColor.opacity(0.16)
-        let formattedValue = Self.formattedScalarValue(currentVal, unit: unit)
-
-        return HStack(spacing: 8) {
-            Label("當前時間 \(store.currentTimecodeFormatted)", systemImage: "clock")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.92))
-                .lineLimit(1)
-
-            Spacer(minLength: 6)
-
-            Text(formattedValue)
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .foregroundStyle(accentColor)
-                .lineLimit(1)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(badgeFill, in: Capsule())
-        }
-    }
-
-    private func valueControlSlider(
-        layer: Layer,
-        target: GraphCurveTarget,
-        currentVal: Double,
-        sliderMin: Double,
-        sliderMax: Double,
-        hasKFAtPlayhead: Bool,
-        hasAnyKeyframes: Bool
-    ) -> some View {
-        let tintColor: Color = hasKFAtPlayhead ? .yellow : .cyan
-        let hintText: String = hasAnyKeyframes
-            ? "移動播放頭後拉動此滑桿，將自動新增／更新關鍵幀"
-            : "先建立起點關鍵幀，再移至別的時間拉動滑桿即可自動插幀"
-        let rangeLabel = "\(Self.formattedCompactBound(sliderMin))–\(Self.formattedCompactBound(sliderMax))"
-        let sliderBinding = Binding<Double>(
-            get: { currentVal.clamped(to: sliderMin...sliderMax) },
-            set: { newVal in
-                store.setScalarValue(
-                    layerID: layer.id,
-                    target: target,
-                    value: newVal,
-                    isContinuous: isValueSliderDragging
-                )
-            }
-        )
-
-        return VStack(alignment: .leading, spacing: 3) {
-            Slider(
-                value: sliderBinding,
-                in: sliderMin...sliderMax,
-                onEditingChanged: { editing in
-                    if editing {
-                        isValueSliderDragging = true
-                        valueSliderEditingTransform = isTransformTarget
-                        if valueSliderEditingTransform {
-                            store.beginTransformSliderEdit(label: "調整\(activeTargetTitle)")
-                        } else {
-                            store.beginEffectParameterEdit(label: "調整\(activeTargetTitle)")
-                        }
-                    } else {
-                        isValueSliderDragging = false
-                        if valueSliderEditingTransform {
-                            store.endTransformSliderEdit()
-                        } else {
-                            store.endEffectParameterEdit()
-                        }
-                        clampSegmentIndexIfNeeded()
-                        loadCurveFromSelection()
-                    }
-                }
-            )
-            .tint(tintColor)
-
-            HStack(spacing: 6) {
-                Text(hintText)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Text(rangeLabel)
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(Color.secondary.opacity(0.8))
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private func keyframeActionRow(
-        layer: Layer,
-        target: GraphCurveTarget,
-        hasKFAtPlayhead: Bool,
-        hasPrev: Bool,
-        hasNext: Bool,
-        hasAnyKeyframes: Bool
-    ) -> some View {
-        let prevFg: Color = hasPrev ? .white : Color.white.opacity(0.3)
-        let nextFg: Color = hasNext ? .white : Color.white.opacity(0.3)
-        let primaryTint: Color = hasKFAtPlayhead ? .orange : .cyan
-        let primaryFill: Color = primaryTint.opacity(0.22)
-        let primaryStroke: Color = primaryTint.opacity(0.85)
-        let primaryIcon: String = hasKFAtPlayhead ? "trash" : "diamond.fill"
-        let primaryTitle: String = hasKFAtPlayhead ? "刪除此關鍵幀" : "＋ 在此時間新增關鍵幀"
-        let clearFill: Color = hasAnyKeyframes ? Color.red.opacity(0.16) : Color.white.opacity(0.04)
-        let clearStroke: Color = hasAnyKeyframes ? Color.red.opacity(0.6) : Color.white.opacity(0.08)
-        let clearFg: Color = hasAnyKeyframes ? .red : Color.white.opacity(0.3)
-
-        return HStack(spacing: 6) {
-            Button {
-                store.stepToKeyframe(layerID: layer.id, target: target, next: false)
-                focusSegmentForCurrentPlayhead()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 12, weight: .bold))
-                    .frame(minWidth: 32, minHeight: 32)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(prevFg)
-            .disabled(!hasPrev)
-            .accessibilityLabel("上一個關鍵幀")
-
-            Button {
-                store.toggleKeyframeAtPlayhead(layerID: layer.id, target: target)
-                clampSegmentIndexIfNeeded()
-                loadCurveFromSelection()
-                triggerLightHaptic()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: primaryIcon)
-                        .font(.system(size: 11, weight: .bold))
-                    Text(primaryTitle)
-                        .font(.system(size: 12, weight: .bold))
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, minHeight: 32)
-                .padding(.horizontal, 8)
-                .background(primaryFill, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(primaryStroke, lineWidth: 1))
-                .foregroundStyle(primaryTint)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                store.stepToKeyframe(layerID: layer.id, target: target, next: true)
-                focusSegmentForCurrentPlayhead()
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .frame(minWidth: 32, minHeight: 32)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(nextFg)
-            .disabled(!hasNext)
-            .accessibilityLabel("下一個關鍵幀")
-
-            Button {
-                clearAllKeyframes()
-            } label: {
-                Text("清除")
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
-                    .frame(minWidth: 42, minHeight: 32)
-                    .padding(.horizontal, 6)
-                    .background(clearFill, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(clearStroke, lineWidth: 0.9))
-                    .foregroundStyle(clearFg)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!hasAnyKeyframes)
-        }
-    }
-
-    // MARK: - 插值模式切換
-
-    private var interpolationModeBar: some View {
-        let hasSegment = currentSegmentDetail != nil
-        return HStack(spacing: 6) {
-            Text("插值")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.secondary)
-                .lineLimit(1)
-
-            ForEach(Self.interpolationOptions) { option in
-                interpolationModePill(option: option, hasSegment: hasSegment)
-            }
-
-            Spacer(minLength: 6)
-
-            if let info = currentSegmentDetail {
-                Text(String(format: "Δt %.2fs · Δv %.2f", info.dt, info.dv))
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private func interpolationModePill(option: InterpolationOption, hasSegment: Bool) -> some View {
-        let isSelected = segmentInterpolation == option.mode
-        let pillFill: Color = isSelected ? Color.cyan.opacity(0.26) : Color.white.opacity(0.07)
-        let pillStroke: Color = isSelected ? Color.cyan : Color.white.opacity(0.14)
-
-        return Button {
-            segmentInterpolation = option.mode
-            commitInterpolationToSelection(option.mode)
-        } label: {
-            Text(option.title)
-                .font(.system(size: 11, weight: .semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(pillFill, in: Capsule())
-                .overlay(Capsule().stroke(pillStroke, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .disabled(!hasSegment)
-    }
-
-    // MARK: - 少於 2 顆關鍵幀時的三步教學引導卡
-
-    private var guidedEmptyStateBanner: some View {
-        let count = activeKeyframeChips.count
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.cyan)
-                Text(count == 0 ? "需至少 2 顆關鍵幀才能編輯曲線（3 步上手）" : "已建立 1 顆關鍵幀，再新增第 2 顆即可調整曲線")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.white)
-                    .lineLimit(2)
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                guideStepRow(
-                    text: "① 在上方時間條移至起點，點擊「＋ 在此時間新增關鍵幀」",
-                    isHighlighted: count == 0
-                )
-                guideStepRow(
-                    text: "② 拖曳播放頭到終點，直接拉動「當前數值滑桿」自動產生第 2 顆關鍵幀",
-                    isHighlighted: count == 1
-                )
-                guideStepRow(
-                    text: "③ 拖曳畫布上的青色 (Out) 與橘色 (In) 手把，調整加減速曲線",
-                    isHighlighted: false
-                )
-            }
-
-            Button {
-                insertStarterKeyframes()
-            } label: {
-                Label("一鍵建立起終示範關鍵幀", systemImage: "diamond.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.black)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.cyan)
-            .controlSize(.small)
-        }
-        .padding(10)
-        .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.cyan.opacity(0.32), lineWidth: 1)
-        )
-    }
-
-    private func guideStepRow(text: String, isHighlighted: Bool) -> some View {
-        Text(text)
-            .font(.system(size: 11, weight: isHighlighted ? .semibold : .regular))
-            .foregroundStyle(isHighlighted ? Color.cyan : Color.white.opacity(0.80))
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    // MARK: - 曲線畫布、實數角標、即時進度點與防遮擋放大鏡
-
-    private var graphCanvasContainer: some View {
-        let seg = currentSegmentDetail
-        let dt = seg?.dt ?? 1.0
-        let dv = seg?.dv ?? 100.0
-        let unit = currentLayer.map { store.scalarValueMetadata(for: $0, target: effectiveTarget).unit } ?? ""
-        let speedHandles = GraphConverter.speedHandles(from: workingCurve, deltaValue: dv, deltaTime: dt)
-        let speedSamples = GraphConverter.sampleSpeedProfile(deltaValue: dv, deltaTime: dt, curve: workingCurve, sampleCount: 64)
-        let linearSpeed = dv / max(dt, 1e-6)
-
-        let minY: Double = min(0.0, workingCurve.p1.y, workingCurve.p2.y, -0.1)
-        let maxY: Double = max(1.0, workingCurve.p1.y, workingCurve.p2.y, 1.1)
-        let ySpan = max(1.0, maxY - minY)
-
-        return GeometryReader { geo in
-            let inset: CGFloat = 28
-            let plotRect = CGRect(
-                x: inset,
-                y: inset,
-                width: max(40, geo.size.width - inset * 2),
-                height: max(40, geo.size.height - inset * 2)
-            )
-
-            let toCanvas: (Double, Double) -> CGPoint = { nx, ny in
-                let px = plotRect.minX + CGFloat(nx) * plotRect.width
-                let normalizedY = (ny - minY) / ySpan
-                let py = plotRect.maxY - CGFloat(normalizedY) * plotRect.height
-                return CGPoint(x: px, y: py)
-            }
-
-            let speedMax = max(abs(linearSpeed) * 2.5, speedSamples.map { abs($0.y) }.max() ?? 100.0, 1.0)
-            let speedToCanvas: (Double, Double) -> CGPoint = { t, spd in
-                let nx = t / max(dt, 1e-6)
-                let ny = 0.5 + (spd / (2.0 * speedMax))
-                return CGPoint(
-                    x: plotRect.minX + CGFloat(nx) * plotRect.width,
-                    y: plotRect.maxY - CGFloat(ny.clamped(to: 0.0...1.0)) * plotRect.height
-                )
-            }
-
-            let p1Pos: CGPoint = graphMode == .value
-                ? toCanvas(workingCurve.p1.x, workingCurve.p1.y)
-                : speedToCanvas(speedHandles.outInfluence * dt, speedHandles.outSpeed)
-
-            let p2Pos: CGPoint = graphMode == .value
-                ? toCanvas(workingCurve.p2.x, workingCurve.p2.y)
-                : speedToCanvas((1.0 - speedHandles.inInfluence) * dt, speedHandles.inSpeed)
-
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.black.opacity(0.45))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                    )
-
-                Canvas { context, _ in
-                    drawCurveCanvas(
-                        context: &context,
-                        plotRect: plotRect,
-                        seg: seg,
-                        dt: dt,
-                        dv: dv,
-                        linearSpeed: linearSpeed,
-                        speedHandles: speedHandles,
-                        speedSamples: speedSamples,
-                        p1Pos: p1Pos,
-                        p2Pos: p2Pos,
-                        toCanvas: toCanvas,
-                        speedToCanvas: speedToCanvas
-                    )
-                }
-
-                if segmentInterpolation == .bezier {
-                    // 拖曳手把 1 (Out Influence)
-                    handleKnob(color: .cyan, isActive: activeHandle == .p1)
-                        .position(p1Pos)
-                        .highPriorityGesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { gesture in
-                                    handleDragChanged(
-                                        handle: .p1,
-                                        location: gesture.location,
-                                        plotRect: plotRect,
-                                        minY: minY,
-                                        ySpan: ySpan,
-                                        dt: dt,
-                                        dv: dv,
-                                        speedMax: speedMax
-                                    )
-                                }
-                                .onEnded { _ in handleDragEnded() }
-                        )
-
-                    // 拖曳手把 2 (In Influence)
-                    handleKnob(color: .orange, isActive: activeHandle == .p2)
-                        .position(p2Pos)
-                        .highPriorityGesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { gesture in
-                                    handleDragChanged(
-                                        handle: .p2,
-                                        location: gesture.location,
-                                        plotRect: plotRect,
-                                        minY: minY,
-                                        ySpan: ySpan,
-                                        dt: dt,
-                                        dv: dv,
-                                        speedMax: speedMax
-                                    )
-                                }
-                                .onEnded { _ in handleDragEnded() }
-                        )
-
-                    // iPhone 手指上方 48pt 局部放大鏡防遮擋
-                    if isDragging && horizontalSizeClass == .compact {
-                        magnifierLoupe(
-                            outPct: Int((workingCurve.p1.x * 100).rounded()),
-                            inPct: Int(((1.0 - workingCurve.p2.x) * 100).rounded()),
-                            handleColor: activeHandle == .p1 ? .cyan : .orange
-                        )
-                        .position(
-                            x: min(max(64, dragPointInCanvas.x), geo.size.width - 64),
-                            y: max(36, dragPointInCanvas.y - 48)
-                        )
-                        .allowsHitTesting(false)
-                    }
-                }
-
-                // 左上角數值讀數
-                canvasTopLeftReadout(linearSpeed: linearSpeed)
-
-                // 起點 P0（左下）與終點 P3（右上）真實時間與數值角標
-                if let seg {
-                    cornerValueTag(
-                        dotColor: .cyan,
-                        text: "\(String(format: "%.2fs", seg.startCompTime)) · \(Self.formattedScalarValue(seg.startValue, unit: unit))"
-                    )
-                    .padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .allowsHitTesting(false)
-
-                    cornerValueTag(
-                        dotColor: .orange,
-                        text: "\(String(format: "%.2fs", seg.endCompTime)) · \(Self.formattedScalarValue(seg.endValue, unit: unit))"
-                    )
-                    .padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .allowsHitTesting(false)
-                }
-            }
-        }
-        .frame(minHeight: 210, idealHeight: 235, maxHeight: 300)
-    }
-
-    private func drawCurveCanvas(
-        context: inout GraphicsContext,
-        plotRect: CGRect,
-        seg: SegmentDetail?,
-        dt: Double,
-        dv: Double,
-        linearSpeed: Double,
-        speedHandles: SpeedGraphHandles,
-        speedSamples: [Vec2],
-        p1Pos: CGPoint,
-        p2Pos: CGPoint,
-        toCanvas: (Double, Double) -> CGPoint,
-        speedToCanvas: (Double, Double) -> CGPoint
-    ) {
-        // 網格線
-        for i in 0...4 {
-            let f = CGFloat(i) / 4.0
-            let gx = plotRect.minX + f * plotRect.width
-            var vLine = Path()
-            vLine.move(to: CGPoint(x: gx, y: plotRect.minY))
-            vLine.addLine(to: CGPoint(x: gx, y: plotRect.maxY))
-            context.stroke(vLine, with: .color(.white.opacity(0.08)), lineWidth: 1)
-        }
-
-        if graphMode == .value {
-            // 0% 與 100% 基準虛線（Overshoot 提示）
-            let y0 = toCanvas(0, 0).y
-            let y1 = toCanvas(0, 1).y
-            let dashStyle = StrokeStyle(lineWidth: 1, dash: [5, 4])
-
-            var base0 = Path()
-            base0.move(to: CGPoint(x: plotRect.minX, y: y0))
-            base0.addLine(to: CGPoint(x: plotRect.maxX, y: y0))
-            context.stroke(base0, with: .color(.white.opacity(0.28)), style: dashStyle)
-
-            var base1 = Path()
-            base1.move(to: CGPoint(x: plotRect.minX, y: y1))
-            base1.addLine(to: CGPoint(x: plotRect.maxX, y: y1))
-            context.stroke(base1, with: .color(.white.opacity(0.28)), style: dashStyle)
-
-            let p0 = toCanvas(0, 0)
-            let p3 = toCanvas(1, 1)
-
-            switch segmentInterpolation {
-            case .linear:
-                var linePath = Path()
-                linePath.move(to: p0)
-                linePath.addLine(to: p3)
-                context.stroke(linePath, with: .color(.cyan), lineWidth: 2.8)
-
-            case .hold:
-                let corner = CGPoint(x: p3.x, y: p0.y)
-                var stepPath = Path()
-                stepPath.move(to: p0)
-                stepPath.addLine(to: corner)
-                stepPath.addLine(to: p3)
-                context.stroke(stepPath, with: .color(.yellow), lineWidth: 2.8)
-
-            case .bezier:
-                var curvePath = Path()
-                curvePath.move(to: p0)
-                curvePath.addCurve(to: p3, control1: p1Pos, control2: p2Pos)
-                context.stroke(curvePath, with: .color(.cyan), lineWidth: 2.8)
-
-                var t1 = Path()
-                t1.move(to: p0)
-                t1.addLine(to: p1Pos)
-                context.stroke(t1, with: .color(.cyan.opacity(0.65)), lineWidth: 1.4)
-
-                var t2 = Path()
-                t2.move(to: p3)
-                t2.addLine(to: p2Pos)
-                context.stroke(t2, with: .color(.orange.opacity(0.65)), lineWidth: 1.4)
-            }
-
-            // 起終點 P0 / P3 端點圓點
-            let p0Rect = CGRect(x: p0.x - 4, y: p0.y - 4, width: 8, height: 8)
-            context.fill(Path(ellipseIn: p0Rect), with: .color(.cyan))
-            context.stroke(Path(ellipseIn: p0Rect), with: .color(.white), lineWidth: 1.4)
-
-            let p3Rect = CGRect(x: p3.x - 4, y: p3.y - 4, width: 8, height: 8)
-            context.fill(Path(ellipseIn: p3Rect), with: .color(.orange))
-            context.stroke(Path(ellipseIn: p3Rect), with: .color(.white), lineWidth: 1.4)
-        } else {
-            // 零速度基準線
-            let zeroY = speedToCanvas(0, 0).y
-            var zeroLine = Path()
-            zeroLine.move(to: CGPoint(x: plotRect.minX, y: zeroY))
-            zeroLine.addLine(to: CGPoint(x: plotRect.maxX, y: zeroY))
-            context.stroke(zeroLine, with: .color(.white.opacity(0.28)), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-
-            switch segmentInterpolation {
-            case .linear:
-                let start = speedToCanvas(0, linearSpeed)
-                let end = speedToCanvas(dt, linearSpeed)
-                var fillPath = Path()
-                fillPath.move(to: CGPoint(x: start.x, y: zeroY))
-                fillPath.addLine(to: start)
-                fillPath.addLine(to: end)
-                fillPath.addLine(to: CGPoint(x: end.x, y: zeroY))
-                fillPath.closeSubpath()
-                context.fill(fillPath, with: .color(Color.mint.opacity(0.18)))
-
-                var linePath = Path()
-                linePath.move(to: start)
-                linePath.addLine(to: end)
-                context.stroke(linePath, with: .color(.mint), lineWidth: 2.6)
-
-            case .hold:
-                let start = speedToCanvas(0, 0)
-                let end = speedToCanvas(dt, 0)
-                var linePath = Path()
-                linePath.move(to: start)
-                linePath.addLine(to: end)
-                context.stroke(linePath, with: .color(.yellow), lineWidth: 2.6)
-
-            case .bezier:
-                if let first = speedSamples.first {
-                    var linePath = Path()
-                    var fillPath = Path()
-                    let firstPt = speedToCanvas(first.x, first.y)
-                    linePath.move(to: firstPt)
-                    fillPath.move(to: CGPoint(x: firstPt.x, y: zeroY))
-                    fillPath.addLine(to: firstPt)
-                    for sample in speedSamples.dropFirst() {
-                        let pt = speedToCanvas(sample.x, sample.y)
-                        linePath.addLine(to: pt)
-                        fillPath.addLine(to: pt)
-                    }
-                    if let last = speedSamples.last {
-                        fillPath.addLine(to: CGPoint(x: speedToCanvas(last.x, 0).x, y: zeroY))
-                    }
-                    fillPath.closeSubpath()
-                    context.fill(fillPath, with: .color(Color.mint.opacity(0.18)))
-                    context.stroke(linePath, with: .color(.mint), lineWidth: 2.6)
-                }
-
-                let s0 = speedToCanvas(0, speedHandles.outSpeed)
-                let s1 = speedToCanvas(dt, speedHandles.inSpeed)
-                var h1 = Path()
-                h1.move(to: s0)
-                h1.addLine(to: p1Pos)
-                context.stroke(h1, with: .color(.cyan.opacity(0.75)), lineWidth: 1.4)
-
-                var h2 = Path()
-                h2.move(to: s1)
-                h2.addLine(to: p2Pos)
-                context.stroke(h2, with: .color(.orange.opacity(0.75)), lineWidth: 1.4)
-            }
-        }
-
-        // 播放頭落於目前區段 [t0, t1] 時繪製即時進度點
-        if let seg {
-            let playheadSec = store.playheadTime.seconds
-            if playheadSec >= seg.startCompTime - 1e-4 && playheadSec <= seg.endCompTime + 1e-4 {
-                let nx = ((playheadSec - seg.startCompTime) / seg.dt).clamped(to: 0.0...1.0)
-                let guideX = plotRect.minX + CGFloat(nx) * plotRect.width
-                var playheadLine = Path()
-                playheadLine.move(to: CGPoint(x: guideX, y: plotRect.minY))
-                playheadLine.addLine(to: CGPoint(x: guideX, y: plotRect.maxY))
-                context.stroke(
-                    playheadLine,
-                    with: .color(.white.opacity(0.32)),
-                    style: StrokeStyle(lineWidth: 1, dash: [3, 3])
-                )
-
-                let dotPos: CGPoint
-                if graphMode == .value {
-                    let ny: Double
-                    switch segmentInterpolation {
-                    case .linear:
-                        ny = nx
-                    case .hold:
-                        ny = nx >= 1.0 - 1e-6 ? 1.0 : 0.0
-                    case .bezier:
-                        ny = workingCurve.evaluate(atX: nx)
-                    }
-                    dotPos = toCanvas(nx, ny)
-                } else {
-                    let instSpeed: Double
-                    switch segmentInterpolation {
-                    case .linear:
-                        instSpeed = linearSpeed
-                    case .hold:
-                        instSpeed = 0.0
-                    case .bezier:
-                        instSpeed = GraphConverter.instantSpeed(
-                            deltaValue: dv,
-                            deltaTime: dt,
-                            curve: workingCurve,
-                            atNormalizedX: nx
-                        )
-                    }
-                    dotPos = speedToCanvas(nx * dt, instSpeed)
-                }
-
-                let haloRect = CGRect(x: dotPos.x - 9, y: dotPos.y - 9, width: 18, height: 18)
-                context.fill(Path(ellipseIn: haloRect), with: .color(.yellow.opacity(0.28)))
-
-                let dotRect = CGRect(x: dotPos.x - 4.5, y: dotPos.y - 4.5, width: 9, height: 9)
-                context.fill(Path(ellipseIn: dotRect), with: .color(.yellow))
-                context.stroke(Path(ellipseIn: dotRect), with: .color(.white), lineWidth: 1.6)
-            }
-        }
-    }
-
-    private func canvasTopLeftReadout(linearSpeed: Double) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            switch segmentInterpolation {
-            case .bezier:
-                Text(String(format: "Out: %.0f%%  In: %.0f%%", workingCurve.p1.x * 100, (1.0 - workingCurve.p2.x) * 100))
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                Text(String(format: "P1(%.2f, %.2f)  P2(%.2f, %.2f)", workingCurve.p1.x, workingCurve.p1.y, workingCurve.p2.x, workingCurve.p2.y))
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(Color.secondary)
-            case .linear:
-                Text("Linear (等速線性)")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                Text(String(format: "平均速度: %.2f /s", linearSpeed))
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(Color.secondary)
-            case .hold:
-                Text("Hold (定格跳變)")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color.yellow)
-                Text("於下一關鍵幀瞬間切換")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(Color.secondary)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
-        .padding(8)
-        .allowsHitTesting(false)
-    }
-
-    private func cornerValueTag(dotColor: Color, text: String) -> some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(dotColor)
-                .frame(width: 6, height: 6)
-            Text(text)
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3.5)
-        .background(Color.black.opacity(0.72), in: Capsule())
-        .overlay(Capsule().stroke(dotColor.opacity(0.55), lineWidth: 0.8))
-        .foregroundStyle(Color.white)
-    }
-
-    private func handleKnob(color: Color, isActive: Bool) -> some View {
-        Circle()
-            .fill(color)
-            .frame(width: isActive ? 20 : 16, height: isActive ? 20 : 16)
-            .overlay(Circle().stroke(Color.white, lineWidth: 2))
-            .shadow(color: color.opacity(0.55), radius: isActive ? 8 : 3)
-            .padding(10)
-            .contentShape(Circle())
-    }
-
-    private func magnifierLoupe(outPct: Int, inPct: Int, handleColor: Color) -> some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(Color.black.opacity(0.88))
-                    .frame(width: 48, height: 48)
-                    .overlay(Circle().stroke(handleColor, lineWidth: 2))
-                Path { path in
-                    path.move(to: CGPoint(x: 24, y: 8))
-                    path.addLine(to: CGPoint(x: 24, y: 40))
-                    path.move(to: CGPoint(x: 8, y: 24))
-                    path.addLine(to: CGPoint(x: 40, y: 24))
-                }
-                .stroke(Color.white.opacity(0.35), lineWidth: 0.8)
-                .frame(width: 48, height: 48)
-                Circle()
-                    .fill(handleColor)
-                    .frame(width: 8, height: 8)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Out \(outPct)%")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Color.cyan)
-                Text("In \(inPct)%")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Color.orange)
-            }
-            .padding(.trailing, 6)
-        }
-        .padding(4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
-        .shadow(radius: 10)
-    }
-
-    // MARK: - 預設膠囊與底部列
-
-    private var presetStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Self.presets) { preset in
-                    presetPill(preset: preset)
-                }
-            }
-        }
-    }
-
-    private func presetPill(preset: PresetItem) -> some View {
-        let isSelected = segmentInterpolation == .bezier && workingCurve == preset.curve
-        let pillFill: Color = isSelected ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08)
-        let pillStroke: Color = isSelected ? Color.cyan : Color.white.opacity(0.14)
-
-        return Button {
-            workingCurve = preset.curve
-            segmentInterpolation = .bezier
-            commitCurveToSelection(preset.curve, interpolation: .bezier, label: "套用曲線預設 \(preset.title)")
-        } label: {
-            Text(preset.title)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(pillFill, in: Capsule())
-                .overlay(Capsule().stroke(pillStroke, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var bottomToolBar: some View {
-        let isSmooth = handleLock == .smooth
-        let lockTitle: String = isSmooth ? "Smooth 鎖定" : "Broken 獨立"
-        let lockIcon: String = isSmooth ? "link" : "scissors"
-        let lockTint: Color = isSmooth ? .cyan : .orange
-
-        return HStack(spacing: 10) {
-            Button {
-                handleLock = isSmooth ? .broken : .smooth
-                updateHandleLockOnSelection(handleLock)
-            } label: {
-                Label(lockTitle, systemImage: lockIcon)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-            }
-            .buttonStyle(.bordered)
-            .tint(lockTint)
-            .controlSize(.small)
-            .disabled(segmentInterpolation != .bezier)
-
-            Spacer()
-
-            if let seg = currentSegmentDetail {
-                Text(String(format: "區段 %d：%.2fs → %.2fs", seg.index + 1, seg.startCompTime, seg.endCompTime))
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    // MARK: - 迷你時間軸磁吸與關鍵幀操作
-
-    private func scrubMiniTimeline(
-        rawCompTime: Double,
-        clipStart: Double,
-        clipEnd: Double,
-        clipDuration: Double,
-        trackWidth: CGFloat
-    ) {
-        let clampedRaw = rawCompTime.clamped(to: clipStart...clipEnd)
-        if store.isTimelineSnapEnabled {
-            let threshold = max(0.02, (10.0 / max(1.0, Double(trackWidth))) * clipDuration)
-            let targets = store.timelineSnapTargets(excludingPlayhead: true)
-            let result = TimelineSnapEngine.snap(
-                rawTime: clampedRaw,
-                targets: targets,
-                threshold: threshold,
-                minTime: clipStart,
-                maxTime: clipEnd
-            )
-            store.playheadTime = .fromSeconds(result.snappedTime)
-            if result.didSnap {
-                miniTimelineSnapTime = result.snappedTime
-                if lastMiniTimelineSnapTime == nil || abs((lastMiniTimelineSnapTime ?? -1.0) - result.snappedTime) > 1e-4 {
-                    lastMiniTimelineSnapTime = result.snappedTime
-                    triggerLightHaptic()
-                }
-            } else {
-                miniTimelineSnapTime = nil
-                lastMiniTimelineSnapTime = nil
-            }
-        } else {
-            store.playheadTime = .fromSeconds(clampedRaw)
-            miniTimelineSnapTime = nil
-            lastMiniTimelineSnapTime = nil
-        }
-    }
-
-    private func segmentIndex(containing compTime: Double, layer: Layer, chips: [KeyframeChip]) -> Int? {
-        guard chips.count >= 2 else { return nil }
-        for idx in 0..<(chips.count - 1) {
-            let t0 = layer.startTime.seconds + chips[idx].time.seconds
-            let t1 = layer.startTime.seconds + chips[idx + 1].time.seconds
-            if compTime >= min(t0, t1) && compTime <= max(t0, t1) {
-                return idx
-            }
-        }
-        return nil
     }
 
     private func focusSegmentForCurrentPlayhead() {
@@ -1924,7 +555,7 @@ public struct GraphEditorView: View {
     // MARK: - 手勢計算與模型同步
 
     private func handleDragChanged(
-        handle: ActiveHandle,
+        handle: GraphActiveHandle,
         location: CGPoint,
         plotRect: CGRect,
         minY: Double,
@@ -2271,7 +902,7 @@ public struct GraphEditorView: View {
 
     // MARK: - 靜態輔助函式
 
-    private static func keyframeCount(in transform: TransformState, channel: TransformCurveChannel) -> Int {
+    fileprivate static func keyframeCount(in transform: TransformState, channel: TransformCurveChannel) -> Int {
         switch channel {
         case .positionX, .positionY:
             if !transform.separateDimensions && !transform.position.keyframes.isEmpty {
@@ -2298,10 +929,10 @@ public struct GraphEditorView: View {
         _ kfs: [Keyframe<Double>],
         startOffset: Double,
         segmentIndex: Int
-    ) -> SegmentDetail? {
+    ) -> GraphSegmentDetail? {
         guard kfs.count >= 2 else { return nil }
         let idx = min(max(0, segmentIndex), kfs.count - 2)
-        return SegmentDetail(
+        return GraphSegmentDetail(
             count: kfs.count - 1,
             index: idx,
             startCompTime: startOffset + kfs[idx].time.seconds,
@@ -2316,12 +947,12 @@ public struct GraphEditorView: View {
         startOffset: Double,
         segmentIndex: Int,
         useY: Bool
-    ) -> SegmentDetail? {
+    ) -> GraphSegmentDetail? {
         guard kfs.count >= 2 else { return nil }
         let idx = min(max(0, segmentIndex), kfs.count - 2)
         let v0 = useY ? kfs[idx].value.y : kfs[idx].value.x
         let v1 = useY ? kfs[idx + 1].value.y : kfs[idx + 1].value.x
-        return SegmentDetail(
+        return GraphSegmentDetail(
             count: kfs.count - 1,
             index: idx,
             startCompTime: startOffset + kfs[idx].time.seconds,
@@ -2359,7 +990,7 @@ public struct GraphEditorView: View {
         }
     }
 
-    private static func formattedScalarValue(_ value: Double, unit: String) -> String {
+    fileprivate static func formattedScalarValue(_ value: Double, unit: String) -> String {
         let safeVal = value.isFinite ? value : 0.0
         if unit == "%" || unit == "px" || unit == "°" {
             return "\(String(format: "%.1f", safeVal))\(unit)"
@@ -2373,7 +1004,7 @@ public struct GraphEditorView: View {
         return "\(numberText) \(unit)"
     }
 
-    private static func formattedCompactBound(_ value: Double) -> String {
+    fileprivate static func formattedCompactBound(_ value: Double) -> String {
         if abs(value - value.rounded()) < 0.005 {
             return String(format: "%.0f", value.rounded())
         }
@@ -2489,5 +1120,1535 @@ public struct GraphEditorView: View {
             return (baseValue, baseValue, .hold)
         }
     }
+}
+
+
+// MARK: - Concrete Non-Generic View Firewalls
+
+@MainActor
+private struct GraphEditorHeaderBar: View {
+    let store: EditorStore
+    let currentLayer: Layer?
+    @Binding var workingCurve: CubicBezierCurve
+    @Binding var segmentInterpolation: KeyframeInterpolation
+    let onCommitCurve: (CubicBezierCurve, KeyframeInterpolation, String) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if store.activeSheet == .graphEditor {
+                if let layer = currentLayer {
+                    Label(layer.name, systemImage: "square.stack.3d.up")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.white.opacity(0.78))
+                        .lineLimit(1)
+                } else {
+                    Text("尚未選取圖層")
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                Label("曲線編輯器", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                    .font(.headline)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                Button {
+                    store.copiedCurve = workingCurve
+                } label: {
+                    Label("複製", systemImage: "doc.on.doc")
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    if let copied = store.copiedCurve {
+                        workingCurve = copied
+                        segmentInterpolation = .bezier
+                        onCommitCurve(copied, .bezier, "貼上貝茲曲線")
+                    }
+                } label: {
+                    Label("貼上", systemImage: "doc.on.clipboard")
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(store.copiedCurve == nil)
+            }
+        }
+    }
+}
+
+@MainActor
+private struct GraphEditorTargetAndModeRow: View {
+    let store: EditorStore
+    @Binding var graphMode: GraphEditorView.GraphMode
+    @Binding var segmentIndex: Int
+    let currentLayer: Layer?
+    let activeTargetTitle: String
+    let activeKeyframeCount: Int
+    let animatedMenuItems: [GraphTargetMenuItem]
+    let effectMenuSections: [GraphEffectMenuSection]
+    let currentSegmentDetail: GraphSegmentDetail?
+    let shouldShowTargetSecondaryRow: Bool
+    let isPositionTarget: Bool
+    let isScaleTarget: Bool
+    let activeEffectBadge: String?
+    let onReloadCurve: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Picker("模式", selection: $graphMode) {
+                ForEach(GraphEditorView.GraphMode.allCases, id: \.self) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Menu {
+                if !animatedMenuItems.isEmpty {
+                    Section("已建立關鍵幀") {
+                        ForEach(animatedMenuItems) { item in
+                            Button("\(item.title) (◆ \(item.keyframeCount))") {
+                                store.activeGraphTarget = item.target
+                            }
+                        }
+                    }
+                }
+
+                Section("變換 (Transform)") {
+                    ForEach(TransformCurveChannel.allCases) { channel in
+                        let count = currentLayer.map { GraphEditorView.keyframeCount(in: $0.transform, channel: channel) } ?? 0
+                        let label = count > 0 ? "\(channel.rawValue) (◆ \(count))" : channel.rawValue
+                        Button(label) {
+                            store.activeGraphTarget = .transform(channel)
+                        }
+                    }
+                }
+
+                ForEach(effectMenuSections) { section in
+                    Section(section.title) {
+                        ForEach(section.items) { item in
+                            let label = item.keyframeCount > 0 ? "\(item.title) (◆ \(item.keyframeCount))" : item.title
+                            Button(label) {
+                                store.activeGraphTarget = item.target
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("目標：\(activeTargetTitle)")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 4)
+
+                    if activeKeyframeCount > 0 {
+                        Text("◆ \(activeKeyframeCount)")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color.yellow)
+                            .lineLimit(1)
+                    }
+
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
+                )
+            }
+            .foregroundStyle(Color.white)
+
+            if shouldShowTargetSecondaryRow {
+                HStack(spacing: 8) {
+                    if let info = currentSegmentDetail, info.count > 1 {
+                        Stepper(
+                            "區段 \(min(segmentIndex + 1, info.count))/\(info.count)",
+                            value: Binding(
+                                get: { min(max(0, segmentIndex), info.count - 1) },
+                                set: { segmentIndex = min(max(0, $0), info.count - 1) }
+                            ),
+                            in: 0...(info.count - 1)
+                        )
+                        .font(.caption)
+                        .lineLimit(1)
+                        .fixedSize()
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if isPositionTarget, let layer = currentLayer {
+                        Toggle(isOn: Binding(
+                            get: { layer.transform.separateDimensions },
+                            set: { enabled in
+                                store.setSeparateDimensions(layerID: layer.id, enabled: enabled)
+                                onReloadCurve()
+                            }
+                        )) {
+                            Text("位置 X/Y 分離")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+                        .tint(layer.transform.separateDimensions ? .cyan : .gray)
+                    } else if isScaleTarget, let layer = currentLayer {
+                        Toggle(isOn: Binding(
+                            get: { layer.transform.separateScaleDimensions },
+                            set: { enabled in
+                                store.setSeparateScaleDimensions(layerID: layer.id, enabled: enabled)
+                                onReloadCurve()
+                            }
+                        )) {
+                            Text("縮放 X/Y 分離")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+                        .tint(layer.transform.separateScaleDimensions ? .cyan : .gray)
+                    } else if let badge = activeEffectBadge {
+                        Text(badge)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.cyan.opacity(0.18), in: Capsule())
+                            .foregroundStyle(Color.cyan)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct GraphEditorMiniTimelineSection: View {
+    let store: EditorStore
+    let currentLayer: Layer?
+    let activeKeyframeChips: [GraphKeyframeChip]
+    @Binding var segmentIndex: Int
+    @Binding var isScrubbingMiniTimeline: Bool
+    @Binding var miniTimelineSnapTime: Double?
+    @Binding var lastMiniTimelineSnapTime: Double?
+    let onReloadCurve: () -> Void
+    let onLightHaptic: () -> Void
+
+    var body: some View {
+        if let layer = currentLayer {
+            miniTimelineCard(layer: layer)
+        } else {
+            HStack {
+                Image(systemName: "timeline.selection")
+                    .foregroundStyle(Color.secondary)
+                Text("請先在時間軸選取圖層")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(10)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+private func miniTimelineCard(layer: Layer) -> some View {
+    let clipStart = layer.inPoint.seconds
+    let clipEnd = max(clipStart + 0.1, layer.outPoint.seconds)
+    let clipDuration = max(0.1, clipEnd - clipStart)
+    let chips = activeKeyframeChips
+    let clampedSegIdx = chips.count >= 2 ? min(max(0, segmentIndex), chips.count - 2) : 0
+    let snapEnabled = store.isTimelineSnapEnabled
+    let snapFill: Color = snapEnabled ? Color.cyan.opacity(0.20) : Color.white.opacity(0.07)
+    let snapFg: Color = snapEnabled ? Color.cyan : Color.secondary
+    let footerHint: String = chips.isEmpty ? "拖曳白色指針移動播放頭" : "點擊兩點之間可切換編輯區段"
+
+    return VStack(spacing: 6) {
+        HStack(spacing: 6) {
+            Label("片段時間軸", systemImage: "timeline.selection")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.82))
+                .lineLimit(1)
+
+            if chips.count >= 2 {
+                Text("◆\(clampedSegIdx + 1) ──► ◆\(clampedSegIdx + 2)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color.cyan)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.cyan.opacity(0.16), in: Capsule())
+            }
+
+            Spacer(minLength: 4)
+
+            if miniTimelineSnapTime != nil {
+                Text("已磁吸")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(Color.black)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.cyan, in: Capsule())
+            }
+
+            Button {
+                store.isTimelineSnapEnabled.toggle()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "magnet")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("磁吸")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(snapFill, in: Capsule())
+                .foregroundStyle(snapFg)
+            }
+            .buttonStyle(.plain)
+        }
+
+        miniTimelineTrack(
+            layer: layer,
+            clipStart: clipStart,
+            clipEnd: clipEnd,
+            clipDuration: clipDuration,
+            chips: chips,
+            clampedSegIdx: clampedSegIdx
+        )
+
+        HStack {
+            Text(String(format: "%.2fs", clipStart))
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+
+            Spacer()
+
+            Text(footerHint)
+                .font(.system(size: 9.5))
+                .foregroundStyle(Color.secondary.opacity(0.85))
+                .lineLimit(1)
+
+            Spacer()
+
+            Text(String(format: "%.2fs", clipEnd))
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+        }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 8)
+    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    .overlay(
+        RoundedRectangle(cornerRadius: 10)
+            .stroke(Color.white.opacity(0.10), lineWidth: 0.8)
+    )
+}
+
+private func miniTimelineTrack(
+    layer: Layer,
+    clipStart: Double,
+    clipEnd: Double,
+    clipDuration: Double,
+    chips: [GraphKeyframeChip],
+    clampedSegIdx: Int
+) -> some View {
+    GeometryReader { geo in
+        let inset: CGFloat = 10
+        let trackWidth = max(1, geo.size.width - inset * 2)
+        let trackMinX = inset
+        let trackCenterY: CGFloat = 29
+        let xForCompTime: (Double) -> CGFloat = { compSec in
+            let nx = ((compSec - clipStart) / clipDuration).clamped(to: 0.0...1.0)
+            return trackMinX + CGFloat(nx) * trackWidth
+        }
+        let playheadX = xForCompTime(store.playheadTime.seconds)
+        let isSnapped = miniTimelineSnapTime != nil
+
+        ZStack(alignment: .topLeading) {
+            Canvas { context, _ in
+                drawMiniTimelineCanvas(
+                    context: &context,
+                    layer: layer,
+                    trackMinX: trackMinX,
+                    trackWidth: trackWidth,
+                    trackCenterY: trackCenterY,
+                    chips: chips,
+                    clampedSegIdx: clampedSegIdx,
+                    xForCompTime: xForCompTime
+                )
+            }
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        isScrubbingMiniTimeline = true
+                        let nx = Double((value.location.x - trackMinX) / trackWidth).clamped(to: 0.0...1.0)
+                        let rawCompSec = clipStart + nx * clipDuration
+                        scrubMiniTimeline(
+                            rawCompTime: rawCompSec,
+                            clipStart: clipStart,
+                            clipEnd: clipEnd,
+                            clipDuration: clipDuration,
+                            trackWidth: trackWidth
+                        )
+                    }
+                    .onEnded { value in
+                        let wasTap = hypot(Double(value.translation.width), Double(value.translation.height)) < 6.0
+                        if wasTap && chips.count >= 2 {
+                            let nx = Double((value.location.x - trackMinX) / trackWidth).clamped(to: 0.0...1.0)
+                            let tappedCompSec = clipStart + nx * clipDuration
+                            if let tappedSeg = segmentIndex(containing: tappedCompSec, layer: layer, chips: chips) {
+                                segmentIndex = tappedSeg
+                                onReloadCurve()
+                            }
+                        }
+                        isScrubbingMiniTimeline = false
+                        miniTimelineSnapTime = nil
+                        lastMiniTimelineSnapTime = nil
+                    }
+            )
+
+            // 依時間比例排列的關鍵幀菱形 ◆
+            ForEach(chips) { chip in
+                let compSec = layer.startTime.seconds + chip.time.seconds
+                let dx = xForCompTime(compSec)
+                miniTimelineDiamondButton(
+                    chip: chip,
+                    layer: layer,
+                    compSec: compSec,
+                    dx: dx,
+                    trackCenterY: trackCenterY,
+                    chipsCount: chips.count,
+                    clampedSegIdx: clampedSegIdx
+                )
+            }
+
+            // 可拖曳播放頭指針（白色垂直線＋頂部把手；不攔截下方菱形點擊，頂部把手區域直接由軌道拖曳手勢承接）
+            miniTimelinePlayheadNeedle(playheadX: playheadX, isSnapped: isSnapped)
+        }
+    }
+    .frame(height: 46)
+}
+
+private func drawMiniTimelineCanvas(
+    context: inout GraphicsContext,
+    layer: Layer,
+    trackMinX: CGFloat,
+    trackWidth: CGFloat,
+    trackCenterY: CGFloat,
+    chips: [GraphKeyframeChip],
+    clampedSegIdx: Int,
+    xForCompTime: (Double) -> CGFloat
+) {
+    // 背景軌道條
+    let trackRect = CGRect(x: trackMinX, y: trackCenterY - 11, width: trackWidth, height: 22)
+    let trackPath = Path(roundedRect: trackRect, cornerRadius: 6)
+    context.fill(trackPath, with: .color(.black.opacity(0.48)))
+    context.stroke(trackPath, with: .color(.white.opacity(0.14)), lineWidth: 1)
+
+    // 四等分刻度線
+    for tick in 1...3 {
+        let tx = trackMinX + trackWidth * (CGFloat(tick) / 4.0)
+        var tickPath = Path()
+        tickPath.move(to: CGPoint(x: tx, y: trackRect.minY + 4))
+        tickPath.addLine(to: CGPoint(x: tx, y: trackRect.maxY - 4))
+        context.stroke(tickPath, with: .color(.white.opacity(0.10)), lineWidth: 1)
+    }
+
+    // 區段高亮條（青色標示目前編輯的 [segmentIndex -> segmentIndex + 1]）
+    if chips.count >= 2 {
+        for idx in 0..<(chips.count - 1) {
+            let t0 = layer.startTime.seconds + chips[idx].time.seconds
+            let t1 = layer.startTime.seconds + chips[idx + 1].time.seconds
+            let x0 = xForCompTime(t0)
+            let x1 = xForCompTime(t1)
+            let spanRect = CGRect(
+                x: min(x0, x1),
+                y: trackCenterY - 10,
+                width: max(2, abs(x1 - x0)),
+                height: 20
+            )
+            let spanPath = Path(roundedRect: spanRect, cornerRadius: 4)
+            if idx == clampedSegIdx {
+                context.fill(spanPath, with: .color(.cyan.opacity(0.32)))
+                context.stroke(spanPath, with: .color(.cyan), lineWidth: 1.5)
+                var centerLine = Path()
+                centerLine.move(to: CGPoint(x: x0, y: trackCenterY))
+                centerLine.addLine(to: CGPoint(x: x1, y: trackCenterY))
+                context.stroke(centerLine, with: .color(.cyan.opacity(0.85)), lineWidth: 2)
+            } else {
+                context.fill(spanPath, with: .color(.white.opacity(0.08)))
+                var centerLine = Path()
+                centerLine.move(to: CGPoint(x: x0, y: trackCenterY))
+                centerLine.addLine(to: CGPoint(x: x1, y: trackCenterY))
+                context.stroke(centerLine, with: .color(.white.opacity(0.24)), lineWidth: 1)
+            }
+        }
+    }
+
+    // 磁吸輔助光暈線
+    if let snapSec = miniTimelineSnapTime {
+        let sx = xForCompTime(snapSec)
+        var halo = Path()
+        halo.move(to: CGPoint(x: sx, y: 2))
+        halo.addLine(to: CGPoint(x: sx, y: 46))
+        context.stroke(halo, with: .color(.cyan.opacity(0.30)), lineWidth: 6)
+
+        var snapLine = Path()
+        snapLine.move(to: CGPoint(x: sx, y: 2))
+        snapLine.addLine(to: CGPoint(x: sx, y: 46))
+        context.stroke(snapLine, with: .color(.cyan), lineWidth: 1.6)
+    }
+}
+
+private func miniTimelineDiamondButton(
+    chip: GraphKeyframeChip,
+    layer: Layer,
+    compSec: Double,
+    dx: CGFloat,
+    trackCenterY: CGFloat,
+    chipsCount: Int,
+    clampedSegIdx: Int
+) -> some View {
+    let isEndpoint = chipsCount >= 2 && (chip.index == clampedSegIdx || chip.index == clampedSegIdx + 1)
+    let isAtPlayhead = abs(compSec - store.playheadTime.seconds) < 0.015
+    let diamondSize: CGFloat = isEndpoint ? 11 : 9
+    let strokeColor: Color = isEndpoint ? .cyan : (isAtPlayhead ? .white : Color.black.opacity(0.7))
+    let strokeWidth: CGFloat = isEndpoint ? 2.0 : 1.2
+    let shadowColor: Color = isEndpoint ? Color.cyan.opacity(0.75) : Color.black.opacity(0.5)
+    let shadowRadius: CGFloat = isEndpoint ? 4 : 2
+
+    return Button {
+        store.playheadTime = max(.zero, layer.startTime + chip.time)
+        if chipsCount >= 2 {
+            segmentIndex = min(chip.index, chipsCount - 2)
+            onReloadCurve()
+        }
+        onLightHaptic()
+    } label: {
+        ZStack {
+            if isEndpoint {
+                Rectangle()
+                    .fill(Color.cyan.opacity(0.35))
+                    .frame(width: 15, height: 15)
+                    .rotationEffect(.degrees(45))
+            }
+            Rectangle()
+                .fill(Color.yellow)
+                .frame(width: diamondSize, height: diamondSize)
+                .overlay(Rectangle().stroke(strokeColor, lineWidth: strokeWidth))
+                .rotationEffect(.degrees(45))
+                .shadow(color: shadowColor, radius: shadowRadius)
+        }
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .position(x: dx, y: trackCenterY)
+    .accessibilityLabel("關鍵幀 \(chip.index + 1)")
+}
+
+private func miniTimelinePlayheadNeedle(playheadX: CGFloat, isSnapped: Bool) -> some View {
+    let needleColor: Color = isSnapped ? .cyan : .white
+    let shadowColor: Color = needleColor.opacity(0.45)
+
+    return ZStack(alignment: .top) {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(needleColor)
+            .frame(width: 14, height: 11)
+            .overlay(
+                RoundedRectangle(cornerRadius: 3)
+                    .stroke(Color.black.opacity(0.45), lineWidth: 0.8)
+            )
+            .shadow(color: shadowColor, radius: 3)
+
+        Rectangle()
+            .fill(needleColor)
+            .frame(width: 2, height: 35)
+            .offset(y: 10)
+    }
+    .frame(width: 16, height: 46, alignment: .top)
+    .position(x: playheadX, y: 23)
+    .allowsHitTesting(false)
+}
+
+private func scrubMiniTimeline(
+    rawCompTime: Double,
+    clipStart: Double,
+    clipEnd: Double,
+    clipDuration: Double,
+    trackWidth: CGFloat
+) {
+    let clampedRaw = rawCompTime.clamped(to: clipStart...clipEnd)
+    if store.isTimelineSnapEnabled {
+        let threshold = max(0.02, (10.0 / max(1.0, Double(trackWidth))) * clipDuration)
+        let targets = store.timelineSnapTargets(excludingPlayhead: true)
+        let result = TimelineSnapEngine.snap(
+            rawTime: clampedRaw,
+            targets: targets,
+            threshold: threshold,
+            minTime: clipStart,
+            maxTime: clipEnd
+        )
+        store.playheadTime = .fromSeconds(result.snappedTime)
+        if result.didSnap {
+            miniTimelineSnapTime = result.snappedTime
+            if lastMiniTimelineSnapTime == nil || abs((lastMiniTimelineSnapTime ?? -1.0) - result.snappedTime) > 1e-4 {
+                lastMiniTimelineSnapTime = result.snappedTime
+                onLightHaptic()
+            }
+        } else {
+            miniTimelineSnapTime = nil
+            lastMiniTimelineSnapTime = nil
+        }
+    } else {
+        store.playheadTime = .fromSeconds(clampedRaw)
+        miniTimelineSnapTime = nil
+        lastMiniTimelineSnapTime = nil
+    }
+}
+
+private func segmentIndex(containing compTime: Double, layer: Layer, chips: [GraphKeyframeChip]) -> Int? {
+    guard chips.count >= 2 else { return nil }
+    for idx in 0..<(chips.count - 1) {
+        let t0 = layer.startTime.seconds + chips[idx].time.seconds
+        let t1 = layer.startTime.seconds + chips[idx + 1].time.seconds
+        if compTime >= min(t0, t1) && compTime <= max(t0, t1) {
+            return idx
+        }
+    }
+    return nil
+}
+}
+
+@MainActor
+private struct GraphEditorValueControlSection: View {
+    let store: EditorStore
+    let layer: Layer
+    let effectiveTarget: GraphCurveTarget
+    let activeTargetTitle: String
+    let isTransformTarget: Bool
+    let activeKeyframeChips: [GraphKeyframeChip]
+    @Binding var isValueSliderDragging: Bool
+    @Binding var valueSliderEditingTransform: Bool
+    let onClampSegment: () -> Void
+    let onReloadCurve: () -> Void
+    let onFocusSegment: () -> Void
+    let onClearAllKeyframes: () -> Void
+    let onLightHaptic: () -> Void
+
+    var body: some View {
+        let target = effectiveTarget
+        let meta = store.scalarValueMetadata(for: layer, target: target)
+        let currentVal = store.evaluatedScalarValue(for: layer, target: target, at: store.playheadTime)
+        let sliderMin = meta.min.isFinite ? meta.min : 0.0
+        let sliderMax = (meta.max.isFinite && meta.max > sliderMin) ? meta.max : (sliderMin + 1.0)
+        let hasKFAtPlayhead = store.hasKeyframeAtPlayhead(layerID: layer.id, target: target)
+        let chips = activeKeyframeChips
+        let localSec = max(0.0, (store.playheadTime - layer.startTime).seconds)
+        let hasPrev = chips.contains { $0.time.seconds < localSec - 0.005 }
+        let hasNext = chips.contains { $0.time.seconds > localSec + 0.005 }
+        let hasAnyKeyframes = !chips.isEmpty
+
+        VStack(spacing: 8) {
+            valueControlHeader(
+                currentVal: currentVal,
+                unit: meta.unit,
+                hasKFAtPlayhead: hasKFAtPlayhead
+            )
+
+            valueControlSlider(
+                layer: layer,
+                target: target,
+                currentVal: currentVal,
+                sliderMin: sliderMin,
+                sliderMax: sliderMax,
+                hasKFAtPlayhead: hasKFAtPlayhead,
+                hasAnyKeyframes: hasAnyKeyframes
+            )
+
+            keyframeActionRow(
+                layer: layer,
+                target: target,
+                hasKFAtPlayhead: hasKFAtPlayhead,
+                hasPrev: hasPrev,
+                hasNext: hasNext,
+                hasAnyKeyframes: hasAnyKeyframes
+            )
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.white.opacity(0.10), lineWidth: 0.8)
+        )
+    }
+
+private func valueControlHeader(
+    currentVal: Double,
+    unit: String,
+    hasKFAtPlayhead: Bool
+) -> some View {
+    let accentColor: Color = hasKFAtPlayhead ? .yellow : .cyan
+    let badgeFill: Color = accentColor.opacity(0.16)
+    let formattedValue = GraphEditorView.formattedScalarValue(currentVal, unit: unit)
+
+    return HStack(spacing: 8) {
+        Label("當前時間 \(store.currentTimecodeFormatted)", systemImage: "clock")
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundStyle(Color.white.opacity(0.92))
+            .lineLimit(1)
+
+        Spacer(minLength: 6)
+
+        Text(formattedValue)
+            .font(.system(size: 12, weight: .bold, design: .monospaced))
+            .foregroundStyle(accentColor)
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(badgeFill, in: Capsule())
+    }
+}
+
+private func valueControlSlider(
+    layer: Layer,
+    target: GraphCurveTarget,
+    currentVal: Double,
+    sliderMin: Double,
+    sliderMax: Double,
+    hasKFAtPlayhead: Bool,
+    hasAnyKeyframes: Bool
+) -> some View {
+    let tintColor: Color = hasKFAtPlayhead ? .yellow : .cyan
+    let hintText: String = hasAnyKeyframes
+        ? "移動播放頭後拉動此滑桿，將自動新增／更新關鍵幀"
+        : "先建立起點關鍵幀，再移至別的時間拉動滑桿即可自動插幀"
+    let rangeLabel = "\(GraphEditorView.formattedCompactBound(sliderMin))–\(GraphEditorView.formattedCompactBound(sliderMax))"
+    let sliderBinding = Binding<Double>(
+        get: { currentVal.clamped(to: sliderMin...sliderMax) },
+        set: { newVal in
+            store.setScalarValue(
+                layerID: layer.id,
+                target: target,
+                value: newVal,
+                isContinuous: isValueSliderDragging
+            )
+        }
+    )
+
+    return VStack(alignment: .leading, spacing: 3) {
+        Slider(
+            value: sliderBinding,
+            in: sliderMin...sliderMax,
+            onEditingChanged: { editing in
+                if editing {
+                    isValueSliderDragging = true
+                    valueSliderEditingTransform = isTransformTarget
+                    if valueSliderEditingTransform {
+                        store.beginTransformSliderEdit(label: "調整\(activeTargetTitle)")
+                    } else {
+                        store.beginEffectParameterEdit(label: "調整\(activeTargetTitle)")
+                    }
+                } else {
+                    isValueSliderDragging = false
+                    if valueSliderEditingTransform {
+                        store.endTransformSliderEdit()
+                    } else {
+                        store.endEffectParameterEdit()
+                    }
+                    onClampSegment()
+                    onReloadCurve()
+                }
+            }
+        )
+        .tint(tintColor)
+
+        HStack(spacing: 6) {
+            Text(hintText)
+                .font(.system(size: 9.5))
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Text(rangeLabel)
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(Color.secondary.opacity(0.8))
+                .lineLimit(1)
+        }
+    }
+}
+
+private func keyframeActionRow(
+    layer: Layer,
+    target: GraphCurveTarget,
+    hasKFAtPlayhead: Bool,
+    hasPrev: Bool,
+    hasNext: Bool,
+    hasAnyKeyframes: Bool
+) -> some View {
+    let prevFg: Color = hasPrev ? .white : Color.white.opacity(0.3)
+    let nextFg: Color = hasNext ? .white : Color.white.opacity(0.3)
+    let primaryTint: Color = hasKFAtPlayhead ? .orange : .cyan
+    let primaryFill: Color = primaryTint.opacity(0.22)
+    let primaryStroke: Color = primaryTint.opacity(0.85)
+    let primaryIcon: String = hasKFAtPlayhead ? "trash" : "diamond.fill"
+    let primaryTitle: String = hasKFAtPlayhead ? "刪除此關鍵幀" : "＋ 在此時間新增關鍵幀"
+    let clearFill: Color = hasAnyKeyframes ? Color.red.opacity(0.16) : Color.white.opacity(0.04)
+    let clearStroke: Color = hasAnyKeyframes ? Color.red.opacity(0.6) : Color.white.opacity(0.08)
+    let clearFg: Color = hasAnyKeyframes ? .red : Color.white.opacity(0.3)
+
+    return HStack(spacing: 6) {
+        Button {
+            store.stepToKeyframe(layerID: layer.id, target: target, next: false)
+            onFocusSegment()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 12, weight: .bold))
+                .frame(minWidth: 32, minHeight: 32)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(prevFg)
+        .disabled(!hasPrev)
+        .accessibilityLabel("上一個關鍵幀")
+
+        Button {
+            store.toggleKeyframeAtPlayhead(layerID: layer.id, target: target)
+            onClampSegment()
+            onReloadCurve()
+            onLightHaptic()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: primaryIcon)
+                    .font(.system(size: 11, weight: .bold))
+                Text(primaryTitle)
+                    .font(.system(size: 12, weight: .bold))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .padding(.horizontal, 8)
+            .background(primaryFill, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(primaryStroke, lineWidth: 1))
+            .foregroundStyle(primaryTint)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+
+        Button {
+            store.stepToKeyframe(layerID: layer.id, target: target, next: true)
+            onFocusSegment()
+        } label: {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .bold))
+                .frame(minWidth: 32, minHeight: 32)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(nextFg)
+        .disabled(!hasNext)
+        .accessibilityLabel("下一個關鍵幀")
+
+        Button {
+            onClearAllKeyframes()
+        } label: {
+            Text("清除")
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+                .frame(minWidth: 42, minHeight: 32)
+                .padding(.horizontal, 6)
+                .background(clearFill, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(clearStroke, lineWidth: 0.9))
+                .foregroundStyle(clearFg)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!hasAnyKeyframes)
+    }
+}
+}
+
+@MainActor
+private struct GraphEditorCanvasSection: View {
+    let store: EditorStore
+    let graphMode: GraphEditorView.GraphMode
+    let segmentInterpolation: KeyframeInterpolation
+    let workingCurve: CubicBezierCurve
+    let activeHandle: GraphActiveHandle?
+    let dragPointInCanvas: CGPoint
+    let isDragging: Bool
+    let currentLayer: Layer?
+    let effectiveTarget: GraphCurveTarget
+    let currentSegmentDetail: GraphSegmentDetail?
+    let onHandleDragChanged: (GraphActiveHandle, CGPoint, CGRect, Double, Double, Double, Double, Double) -> Void
+    let onHandleDragEnded: () -> Void
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    var body: some View {
+        graphCanvasContainer
+    }
+
+private var graphCanvasContainer: some View {
+    let seg = currentGraphSegmentDetail
+    let dt = seg?.dt ?? 1.0
+    let dv = seg?.dv ?? 100.0
+    let unit = currentLayer.map { store.scalarValueMetadata(for: $0, target: effectiveTarget).unit } ?? ""
+    let speedHandles = GraphConverter.speedHandles(from: workingCurve, deltaValue: dv, deltaTime: dt)
+    let speedSamples = GraphConverter.sampleSpeedProfile(deltaValue: dv, deltaTime: dt, curve: workingCurve, sampleCount: 64)
+    let linearSpeed = dv / max(dt, 1e-6)
+
+    let minY: Double = min(0.0, workingCurve.p1.y, workingCurve.p2.y, -0.1)
+    let maxY: Double = max(1.0, workingCurve.p1.y, workingCurve.p2.y, 1.1)
+    let ySpan = max(1.0, maxY - minY)
+
+    return GeometryReader { geo in
+        let inset: CGFloat = 28
+        let plotRect = CGRect(
+            x: inset,
+            y: inset,
+            width: max(40, geo.size.width - inset * 2),
+            height: max(40, geo.size.height - inset * 2)
+        )
+
+        let toCanvas: (Double, Double) -> CGPoint = { nx, ny in
+            let px = plotRect.minX + CGFloat(nx) * plotRect.width
+            let normalizedY = (ny - minY) / ySpan
+            let py = plotRect.maxY - CGFloat(normalizedY) * plotRect.height
+            return CGPoint(x: px, y: py)
+        }
+
+        let speedMax = max(abs(linearSpeed) * 2.5, speedSamples.map { abs($0.y) }.max() ?? 100.0, 1.0)
+        let speedToCanvas: (Double, Double) -> CGPoint = { t, spd in
+            let nx = t / max(dt, 1e-6)
+            let ny = 0.5 + (spd / (2.0 * speedMax))
+            return CGPoint(
+                x: plotRect.minX + CGFloat(nx) * plotRect.width,
+                y: plotRect.maxY - CGFloat(ny.clamped(to: 0.0...1.0)) * plotRect.height
+            )
+        }
+
+        let p1Pos: CGPoint = graphMode == .value
+            ? toCanvas(workingCurve.p1.x, workingCurve.p1.y)
+            : speedToCanvas(speedHandles.outInfluence * dt, speedHandles.outSpeed)
+
+        let p2Pos: CGPoint = graphMode == .value
+            ? toCanvas(workingCurve.p2.x, workingCurve.p2.y)
+            : speedToCanvas((1.0 - speedHandles.inInfluence) * dt, speedHandles.inSpeed)
+
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.black.opacity(0.45))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
+
+            Canvas { context, _ in
+                drawCurveCanvas(
+                    context: &context,
+                    plotRect: plotRect,
+                    seg: seg,
+                    dt: dt,
+                    dv: dv,
+                    linearSpeed: linearSpeed,
+                    speedHandles: speedHandles,
+                    speedSamples: speedSamples,
+                    p1Pos: p1Pos,
+                    p2Pos: p2Pos,
+                    toCanvas: toCanvas,
+                    speedToCanvas: speedToCanvas
+                )
+            }
+
+            if segmentInterpolation == .bezier {
+                // 拖曳手把 1 (Out Influence)
+                handleKnob(color: .cyan, isActive: activeHandle == .p1)
+                    .position(p1Pos)
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { gesture in
+                                onHandleDragChanged(
+                                    .p1,
+                                    gesture.location,
+                                    plotRect,
+                                    minY,
+                                    ySpan,
+                                    dt,
+                                    dv,
+                                    speedMax
+                                )
+                            }
+                            .onEnded { _ in onHandleDragEnded() }
+                    )
+
+                // 拖曳手把 2 (In Influence)
+                handleKnob(color: .orange, isActive: activeHandle == .p2)
+                    .position(p2Pos)
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { gesture in
+                                onHandleDragChanged(
+                                    .p2,
+                                    gesture.location,
+                                    plotRect,
+                                    minY,
+                                    ySpan,
+                                    dt,
+                                    dv,
+                                    speedMax
+                                )
+                            }
+                            .onEnded { _ in onHandleDragEnded() }
+                    )
+
+                // iPhone 手指上方 48pt 局部放大鏡防遮擋
+                if isDragging && horizontalSizeClass == .compact {
+                    magnifierLoupe(
+                        outPct: Int((workingCurve.p1.x * 100).rounded()),
+                        inPct: Int(((1.0 - workingCurve.p2.x) * 100).rounded()),
+                        handleColor: activeHandle == .p1 ? .cyan : .orange
+                    )
+                    .position(
+                        x: min(max(64, dragPointInCanvas.x), geo.size.width - 64),
+                        y: max(36, dragPointInCanvas.y - 48)
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
+
+            // 左上角數值讀數
+            canvasTopLeftReadout(linearSpeed: linearSpeed)
+
+            // 起點 P0（左下）與終點 P3（右上）真實時間與數值角標
+            if let seg {
+                cornerValueTag(
+                    dotColor: .cyan,
+                    text: "\(String(format: "%.2fs", seg.startCompTime)) · \(GraphEditorView.formattedScalarValue(seg.startValue, unit: unit))"
+                )
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .allowsHitTesting(false)
+
+                cornerValueTag(
+                    dotColor: .orange,
+                    text: "\(String(format: "%.2fs", seg.endCompTime)) · \(GraphEditorView.formattedScalarValue(seg.endValue, unit: unit))"
+                )
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+    .frame(minHeight: 210, idealHeight: 235, maxHeight: 300)
+}
+
+private func drawCurveCanvas(
+    context: inout GraphicsContext,
+    plotRect: CGRect,
+    seg: GraphSegmentDetail?,
+    dt: Double,
+    dv: Double,
+    linearSpeed: Double,
+    speedHandles: SpeedGraphHandles,
+    speedSamples: [Vec2],
+    p1Pos: CGPoint,
+    p2Pos: CGPoint,
+    toCanvas: (Double, Double) -> CGPoint,
+    speedToCanvas: (Double, Double) -> CGPoint
+) {
+    // 網格線
+    for i in 0...4 {
+        let f = CGFloat(i) / 4.0
+        let gx = plotRect.minX + f * plotRect.width
+        var vLine = Path()
+        vLine.move(to: CGPoint(x: gx, y: plotRect.minY))
+        vLine.addLine(to: CGPoint(x: gx, y: plotRect.maxY))
+        context.stroke(vLine, with: .color(.white.opacity(0.08)), lineWidth: 1)
+    }
+
+    if graphMode == .value {
+        // 0% 與 100% 基準虛線（Overshoot 提示）
+        let y0 = toCanvas(0, 0).y
+        let y1 = toCanvas(0, 1).y
+        let dashStyle = StrokeStyle(lineWidth: 1, dash: [5, 4])
+
+        var base0 = Path()
+        base0.move(to: CGPoint(x: plotRect.minX, y: y0))
+        base0.addLine(to: CGPoint(x: plotRect.maxX, y: y0))
+        context.stroke(base0, with: .color(.white.opacity(0.28)), style: dashStyle)
+
+        var base1 = Path()
+        base1.move(to: CGPoint(x: plotRect.minX, y: y1))
+        base1.addLine(to: CGPoint(x: plotRect.maxX, y: y1))
+        context.stroke(base1, with: .color(.white.opacity(0.28)), style: dashStyle)
+
+        let p0 = toCanvas(0, 0)
+        let p3 = toCanvas(1, 1)
+
+        switch segmentInterpolation {
+        case .linear:
+            var linePath = Path()
+            linePath.move(to: p0)
+            linePath.addLine(to: p3)
+            context.stroke(linePath, with: .color(.cyan), lineWidth: 2.8)
+
+        case .hold:
+            let corner = CGPoint(x: p3.x, y: p0.y)
+            var stepPath = Path()
+            stepPath.move(to: p0)
+            stepPath.addLine(to: corner)
+            stepPath.addLine(to: p3)
+            context.stroke(stepPath, with: .color(.yellow), lineWidth: 2.8)
+
+        case .bezier:
+            var curvePath = Path()
+            curvePath.move(to: p0)
+            curvePath.addCurve(to: p3, control1: p1Pos, control2: p2Pos)
+            context.stroke(curvePath, with: .color(.cyan), lineWidth: 2.8)
+
+            var t1 = Path()
+            t1.move(to: p0)
+            t1.addLine(to: p1Pos)
+            context.stroke(t1, with: .color(.cyan.opacity(0.65)), lineWidth: 1.4)
+
+            var t2 = Path()
+            t2.move(to: p3)
+            t2.addLine(to: p2Pos)
+            context.stroke(t2, with: .color(.orange.opacity(0.65)), lineWidth: 1.4)
+        }
+
+        // 起終點 P0 / P3 端點圓點
+        let p0Rect = CGRect(x: p0.x - 4, y: p0.y - 4, width: 8, height: 8)
+        context.fill(Path(ellipseIn: p0Rect), with: .color(.cyan))
+        context.stroke(Path(ellipseIn: p0Rect), with: .color(.white), lineWidth: 1.4)
+
+        let p3Rect = CGRect(x: p3.x - 4, y: p3.y - 4, width: 8, height: 8)
+        context.fill(Path(ellipseIn: p3Rect), with: .color(.orange))
+        context.stroke(Path(ellipseIn: p3Rect), with: .color(.white), lineWidth: 1.4)
+    } else {
+        // 零速度基準線
+        let zeroY = speedToCanvas(0, 0).y
+        var zeroLine = Path()
+        zeroLine.move(to: CGPoint(x: plotRect.minX, y: zeroY))
+        zeroLine.addLine(to: CGPoint(x: plotRect.maxX, y: zeroY))
+        context.stroke(zeroLine, with: .color(.white.opacity(0.28)), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+
+        switch segmentInterpolation {
+        case .linear:
+            let start = speedToCanvas(0, linearSpeed)
+            let end = speedToCanvas(dt, linearSpeed)
+            var fillPath = Path()
+            fillPath.move(to: CGPoint(x: start.x, y: zeroY))
+            fillPath.addLine(to: start)
+            fillPath.addLine(to: end)
+            fillPath.addLine(to: CGPoint(x: end.x, y: zeroY))
+            fillPath.closeSubpath()
+            context.fill(fillPath, with: .color(Color.mint.opacity(0.18)))
+
+            var linePath = Path()
+            linePath.move(to: start)
+            linePath.addLine(to: end)
+            context.stroke(linePath, with: .color(.mint), lineWidth: 2.6)
+
+        case .hold:
+            let start = speedToCanvas(0, 0)
+            let end = speedToCanvas(dt, 0)
+            var linePath = Path()
+            linePath.move(to: start)
+            linePath.addLine(to: end)
+            context.stroke(linePath, with: .color(.yellow), lineWidth: 2.6)
+
+        case .bezier:
+            if let first = speedSamples.first {
+                var linePath = Path()
+                var fillPath = Path()
+                let firstPt = speedToCanvas(first.x, first.y)
+                linePath.move(to: firstPt)
+                fillPath.move(to: CGPoint(x: firstPt.x, y: zeroY))
+                fillPath.addLine(to: firstPt)
+                for sample in speedSamples.dropFirst() {
+                    let pt = speedToCanvas(sample.x, sample.y)
+                    linePath.addLine(to: pt)
+                    fillPath.addLine(to: pt)
+                }
+                if let last = speedSamples.last {
+                    fillPath.addLine(to: CGPoint(x: speedToCanvas(last.x, 0).x, y: zeroY))
+                }
+                fillPath.closeSubpath()
+                context.fill(fillPath, with: .color(Color.mint.opacity(0.18)))
+                context.stroke(linePath, with: .color(.mint), lineWidth: 2.6)
+            }
+
+            let s0 = speedToCanvas(0, speedHandles.outSpeed)
+            let s1 = speedToCanvas(dt, speedHandles.inSpeed)
+            var h1 = Path()
+            h1.move(to: s0)
+            h1.addLine(to: p1Pos)
+            context.stroke(h1, with: .color(.cyan.opacity(0.75)), lineWidth: 1.4)
+
+            var h2 = Path()
+            h2.move(to: s1)
+            h2.addLine(to: p2Pos)
+            context.stroke(h2, with: .color(.orange.opacity(0.75)), lineWidth: 1.4)
+        }
+    }
+
+    // 播放頭落於目前區段 [t0, t1] 時繪製即時進度點
+    if let seg {
+        let playheadSec = store.playheadTime.seconds
+        if playheadSec >= seg.startCompTime - 1e-4 && playheadSec <= seg.endCompTime + 1e-4 {
+            let nx = ((playheadSec - seg.startCompTime) / seg.dt).clamped(to: 0.0...1.0)
+            let guideX = plotRect.minX + CGFloat(nx) * plotRect.width
+            var playheadLine = Path()
+            playheadLine.move(to: CGPoint(x: guideX, y: plotRect.minY))
+            playheadLine.addLine(to: CGPoint(x: guideX, y: plotRect.maxY))
+            context.stroke(
+                playheadLine,
+                with: .color(.white.opacity(0.32)),
+                style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+            )
+
+            let dotPos: CGPoint
+            if graphMode == .value {
+                let ny: Double
+                switch segmentInterpolation {
+                case .linear:
+                    ny = nx
+                case .hold:
+                    ny = nx >= 1.0 - 1e-6 ? 1.0 : 0.0
+                case .bezier:
+                    ny = workingCurve.evaluate(atX: nx)
+                }
+                dotPos = toCanvas(nx, ny)
+            } else {
+                let instSpeed: Double
+                switch segmentInterpolation {
+                case .linear:
+                    instSpeed = linearSpeed
+                case .hold:
+                    instSpeed = 0.0
+                case .bezier:
+                    instSpeed = GraphConverter.instantSpeed(
+                        deltaValue: dv,
+                        deltaTime: dt,
+                        curve: workingCurve,
+                        atNormalizedX: nx
+                    )
+                }
+                dotPos = speedToCanvas(nx * dt, instSpeed)
+            }
+
+            let haloRect = CGRect(x: dotPos.x - 9, y: dotPos.y - 9, width: 18, height: 18)
+            context.fill(Path(ellipseIn: haloRect), with: .color(.yellow.opacity(0.28)))
+
+            let dotRect = CGRect(x: dotPos.x - 4.5, y: dotPos.y - 4.5, width: 9, height: 9)
+            context.fill(Path(ellipseIn: dotRect), with: .color(.yellow))
+            context.stroke(Path(ellipseIn: dotRect), with: .color(.white), lineWidth: 1.6)
+        }
+    }
+}
+
+private func canvasTopLeftReadout(linearSpeed: Double) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+        switch segmentInterpolation {
+        case .bezier:
+            Text(String(format: "Out: %.0f%%  In: %.0f%%", workingCurve.p1.x * 100, (1.0 - workingCurve.p2.x) * 100))
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            Text(String(format: "P1(%.2f, %.2f)  P2(%.2f, %.2f)", workingCurve.p1.x, workingCurve.p1.y, workingCurve.p2.x, workingCurve.p2.y))
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(Color.secondary)
+        case .linear:
+            Text("Linear (等速線性)")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            Text(String(format: "平均速度: %.2f /s", linearSpeed))
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(Color.secondary)
+        case .hold:
+            Text("Hold (定格跳變)")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color.yellow)
+            Text("於下一關鍵幀瞬間切換")
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(Color.secondary)
+        }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+    .padding(8)
+    .allowsHitTesting(false)
+}
+
+private func cornerValueTag(dotColor: Color, text: String) -> some View {
+    HStack(spacing: 4) {
+        Circle()
+            .fill(dotColor)
+            .frame(width: 6, height: 6)
+        Text(text)
+            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .lineLimit(1)
+    }
+    .padding(.horizontal, 7)
+    .padding(.vertical, 3.5)
+    .background(Color.black.opacity(0.72), in: Capsule())
+    .overlay(Capsule().stroke(dotColor.opacity(0.55), lineWidth: 0.8))
+    .foregroundStyle(Color.white)
+}
+
+private func handleKnob(color: Color, isActive: Bool) -> some View {
+    Circle()
+        .fill(color)
+        .frame(width: isActive ? 20 : 16, height: isActive ? 20 : 16)
+        .overlay(Circle().stroke(Color.white, lineWidth: 2))
+        .shadow(color: color.opacity(0.55), radius: isActive ? 8 : 3)
+        .padding(10)
+        .contentShape(Circle())
+}
+
+private func magnifierLoupe(outPct: Int, inPct: Int, handleColor: Color) -> some View {
+    HStack(spacing: 8) {
+        ZStack {
+            Circle()
+                .fill(Color.black.opacity(0.88))
+                .frame(width: 48, height: 48)
+                .overlay(Circle().stroke(handleColor, lineWidth: 2))
+            Path { path in
+                path.move(to: CGPoint(x: 24, y: 8))
+                path.addLine(to: CGPoint(x: 24, y: 40))
+                path.move(to: CGPoint(x: 8, y: 24))
+                path.addLine(to: CGPoint(x: 40, y: 24))
+            }
+            .stroke(Color.white.opacity(0.35), lineWidth: 0.8)
+            .frame(width: 48, height: 48)
+            Circle()
+                .fill(handleColor)
+                .frame(width: 8, height: 8)
+        }
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Out \(outPct)%")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color.cyan)
+            Text("In \(inPct)%")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color.orange)
+        }
+        .padding(.trailing, 6)
+    }
+    .padding(4)
+    .background(.ultraThinMaterial, in: Capsule())
+    .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
+    .shadow(radius: 10)
+}
+
+}
+
+@MainActor
+private struct GraphEditorFooterSection: View {
+    @Binding var segmentInterpolation: KeyframeInterpolation
+    @Binding var handleLock: HandleLockMode
+    @Binding var workingCurve: CubicBezierCurve
+    let currentSegmentDetail: GraphSegmentDetail?
+    let hasCurrentLayer: Bool
+    let activeKeyframeCount: Int
+    let onCommitInterpolation: (KeyframeInterpolation) -> Void
+    let onInsertStarterKeyframes: () -> Void
+    let onCommitCurve: (CubicBezierCurve, KeyframeInterpolation, String) -> Void
+    let onUpdateHandleLock: (HandleLockMode) -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            interpolationModeBar
+            if hasCurrentLayer && activeKeyframeCount < 2 {
+                guidedEmptyStateBanner
+            }
+            presetStrip
+            bottomToolBar
+        }
+    }
+
+private var interpolationModeBar: some View {
+    let hasSegment = currentSegmentDetail != nil
+    return HStack(spacing: 6) {
+        Text("插值")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Color.secondary)
+            .lineLimit(1)
+
+        ForEach(graphEditorInterpolationOptions) { option in
+            interpolationModePill(option: option, hasSegment: hasSegment)
+        }
+
+        Spacer(minLength: 6)
+
+        if let info = currentSegmentDetail {
+            Text(String(format: "Δt %.2fs · Δv %.2f", info.dt, info.dv))
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+        }
+    }
+}
+
+private func interpolationModePill(option: GraphInterpolationOption, hasSegment: Bool) -> some View {
+    let isSelected = segmentInterpolation == option.mode
+    let pillFill: Color = isSelected ? Color.cyan.opacity(0.26) : Color.white.opacity(0.07)
+    let pillStroke: Color = isSelected ? Color.cyan : Color.white.opacity(0.14)
+
+    return Button {
+        segmentInterpolation = option.mode
+        onCommitInterpolation(option.mode)
+    } label: {
+        Text(option.title)
+            .font(.system(size: 11, weight: .semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(pillFill, in: Capsule())
+            .overlay(Capsule().stroke(pillStroke, lineWidth: 1))
+    }
+    .buttonStyle(.plain)
+    .disabled(!hasSegment)
+}
+
+private var guidedEmptyStateBanner: some View {
+    let count = activeKeyframeCount
+    return VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 6) {
+            Image(systemName: "sparkles")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color.cyan)
+            Text(count == 0 ? "需至少 2 顆關鍵幀才能編輯曲線（3 步上手）" : "已建立 1 顆關鍵幀，再新增第 2 顆即可調整曲線")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color.white)
+                .lineLimit(2)
+        }
+
+        VStack(alignment: .leading, spacing: 5) {
+            guideStepRow(
+                text: "① 在上方時間條移至起點，點擊「＋ 在此時間新增關鍵幀」",
+                isHighlighted: count == 0
+            )
+            guideStepRow(
+                text: "② 拖曳播放頭到終點，直接拉動「當前數值滑桿」自動產生第 2 顆關鍵幀",
+                isHighlighted: count == 1
+            )
+            guideStepRow(
+                text: "③ 拖曳畫布上的青色 (Out) 與橘色 (In) 手把，調整加減速曲線",
+                isHighlighted: false
+            )
+        }
+
+        Button {
+            onInsertStarterKeyframes()
+        } label: {
+            Label("一鍵建立起終示範關鍵幀", systemImage: "diamond.fill")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color.black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(.cyan)
+        .controlSize(.small)
+    }
+    .padding(10)
+    .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    .overlay(
+        RoundedRectangle(cornerRadius: 10)
+            .stroke(Color.cyan.opacity(0.32), lineWidth: 1)
+    )
+}
+
+private func guideStepRow(text: String, isHighlighted: Bool) -> some View {
+    Text(text)
+        .font(.system(size: 11, weight: isHighlighted ? .semibold : .regular))
+        .foregroundStyle(isHighlighted ? Color.cyan : Color.white.opacity(0.80))
+        .fixedSize(horizontal: false, vertical: true)
+}
+
+private var presetStrip: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+            ForEach(graphEditorPresets) { preset in
+                presetPill(preset: preset)
+            }
+        }
+    }
+}
+
+private func presetPill(preset: GraphPresetItem) -> some View {
+    let isSelected = segmentInterpolation == .bezier && workingCurve == preset.curve
+    let pillFill: Color = isSelected ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08)
+    let pillStroke: Color = isSelected ? Color.cyan : Color.white.opacity(0.14)
+
+    return Button {
+        workingCurve = preset.curve
+        segmentInterpolation = .bezier
+        onCommitCurve(preset.curve, interpolation: .bezier, label: "套用曲線預設 \(preset.title)")
+    } label: {
+        Text(preset.title)
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(pillFill, in: Capsule())
+            .overlay(Capsule().stroke(pillStroke, lineWidth: 1))
+    }
+    .buttonStyle(.plain)
+}
+
+private var bottomToolBar: some View {
+    let isSmooth = handleLock == .smooth
+    let lockTitle: String = isSmooth ? "Smooth 鎖定" : "Broken 獨立"
+    let lockIcon: String = isSmooth ? "link" : "scissors"
+    let lockTint: Color = isSmooth ? .cyan : .orange
+
+    return HStack(spacing: 10) {
+        Button {
+            handleLock = isSmooth ? .broken : .smooth
+            onUpdateHandleLock(handleLock)
+        } label: {
+            Label(lockTitle, systemImage: lockIcon)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+        }
+        .buttonStyle(.bordered)
+        .tint(lockTint)
+        .controlSize(.small)
+        .disabled(segmentInterpolation != .bezier)
+
+        Spacer()
+
+        if let seg = currentSegmentDetail {
+            Text(String(format: "區段 %d：%.2fs → %.2fs", seg.index + 1, seg.startCompTime, seg.endCompTime))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+        }
+    }
+}
 }
 #endif
