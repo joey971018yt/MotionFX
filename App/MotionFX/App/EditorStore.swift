@@ -1171,8 +1171,8 @@ public final class EditorStore {
                 }
 
                 if didChangeSpec {
-                    if proj.compositions[cIdx].layers[lIdx].interpolation.prebakeCacheKey != nil {
-                        proj.compositions[cIdx].layers[lIdx].interpolation.prebakeCacheKey = nil
+                    if proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
+                        proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
                     }
                     invalidatedLayerIDs.append(proj.compositions[cIdx].layers[lIdx].id)
                 }
