@@ -55,6 +55,48 @@ public enum GraphCurveTarget: Hashable, Sendable {
     case effectParameter(effectInstanceID: UUID, parameterKey: String, component: EffectParameterComponent)
 }
 
+public enum TimelineKeyframeOwner: Hashable, Sendable {
+    case transform(channel: TransformCurveChannel, keyframeID: UUID)
+    case effectParameter(effectInstanceID: UUID, parameterKey: String, keyframeID: UUID)
+    case timeRemapKeyframe(keyframeID: UUID)
+    case timeRemapSpeedPoint(pointID: UUID)
+
+    fileprivate var canonicalKey: String {
+        switch self {
+        case let .transform(channel, keyframeID):
+            return "t:\(channel.rawValue):\(keyframeID.uuidString)"
+        case let .effectParameter(effectInstanceID, parameterKey, keyframeID):
+            return "e:\(effectInstanceID.uuidString):\(parameterKey):\(keyframeID.uuidString)"
+        case let .timeRemapKeyframe(keyframeID):
+            return "rk:\(keyframeID.uuidString)"
+        case let .timeRemapSpeedPoint(pointID):
+            return "rs:\(pointID.uuidString)"
+        }
+    }
+}
+
+public struct TimelineKeyframeCluster: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let layerID: UUID
+    public let compositionTime: Double
+    public let members: [TimelineKeyframeOwner]
+    public let primaryGraphTarget: GraphCurveTarget?
+
+    public init(
+        id: String,
+        layerID: UUID,
+        compositionTime: Double,
+        members: [TimelineKeyframeOwner],
+        primaryGraphTarget: GraphCurveTarget?
+    ) {
+        self.id = id
+        self.layerID = layerID
+        self.compositionTime = compositionTime
+        self.members = members
+        self.primaryGraphTarget = primaryGraphTarget
+    }
+}
+
 public enum ActiveEditorSheet: Identifiable, Sendable {
     case export
     case sharePresetZip
@@ -167,6 +209,10 @@ public final class EditorStore {
                 isActivelyRotating = false
                 activeAnchorSnapPoint = nil
             }
+            if selectedLayerID != selectedTimelineKeyframeLayerID {
+                selectedTimelineKeyframeLayerID = nil
+                selectedTimelineKeyframeMembers = []
+            }
         }
     }
     public var selectedLayer: Layer? {
@@ -238,6 +284,12 @@ public final class EditorStore {
     public var inspectorOpenNonce: Int = 0
     /// 曲線編輯器目前指向的屬性目標（支援所有 Transform 通道與特效參數）。
     public var activeGraphTarget: GraphCurveTarget = .transform(.positionY)
+    /// 時間軸全域磁吸開關（播放頭、片段移動、修剪、關鍵幀與迷你時間軸共用）。
+    public var isTimelineSnapEnabled: Bool = true
+    /// 時間軸目前選取的關鍵幀群集所屬圖層 ID。
+    public var selectedTimelineKeyframeLayerID: UUID? = nil
+    /// 時間軸目前選取的關鍵幀群集所有成員（以穩定 UUID 識別）。
+    public var selectedTimelineKeyframeMembers: Set<TimelineKeyframeOwner> = []
 
     // MARK: - Shared Backend Actors
 
@@ -270,13 +322,23 @@ public final class EditorStore {
     private var exportTask: Task<Void, Never>?
     private var modelDownloadTasks: [String: Task<Void, Never>] = [:]
     private var audioAnalysisTask: Task<Void, Never>?
+    private var audioAnalysisToken: Int = 0
     private var lastSnapGuideKeys: Set<ViewportSnapGuide> = []
     private var lastScalarSnapKey: String?
     private var isTransformSliderEditing: Bool = false
     private var isEffectSliderEditing: Bool = false
     private var isLayerTrimming: Bool = false
+    private var isLayerTimelineDragging: Bool = false
 
     // MARK: - Convenience Computed Properties
+
+    public var primaryAudioLayer: Layer? {
+        activeComposition.layers.first { $0.type == .audio }
+    }
+
+    public var hasAudioLayers: Bool {
+        activeComposition.layers.contains { $0.type == .audio }
+    }
 
     public var canUndo: Bool {
         _ = documentRevision
@@ -510,24 +572,30 @@ public final class EditorStore {
 
     public func undo() {
         isTransformSliderEditing = false
+        isEffectSliderEditing = false
         isLayerTrimming = false
+        isLayerTimelineDragging = false
         lastScalarSnapKey = nil
         clearActiveSnapGuides()
         if document.undo() {
             documentRevision &+= 1
             syncSelectionAfterMutation()
+            syncAudioWaveformStateAfterStateChange()
             scheduleAutoSave()
         }
     }
 
     public func redo() {
         isTransformSliderEditing = false
+        isEffectSliderEditing = false
         isLayerTrimming = false
+        isLayerTimelineDragging = false
         lastScalarSnapKey = nil
         clearActiveSnapGuides()
         if document.redo() {
             documentRevision &+= 1
             syncSelectionAfterMutation()
+            syncAudioWaveformStateAfterStateChange()
             scheduleAutoSave()
         }
     }
@@ -565,6 +633,67 @@ public final class EditorStore {
         scheduleAutoSave()
     }
 
+    public func updateAudioVolume(layerID: UUID, volumeDB: Double) {
+        guard volumeDB.isFinite else { return }
+        let clamped = volumeDB.clamped(to: -60.0...12.0)
+        applyTransformSliderMutation(label: "調整音訊音量") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }),
+                  case let .audio(assetID, _) = proj.compositions[cIdx].layers[lIdx].payload else {
+                return
+            }
+            proj.compositions[cIdx].layers[lIdx].payload = .audio(assetID: assetID, volumeDB: clamped)
+        }
+    }
+
+    public func detectBeatsForAudioLayer(layerID: UUID) {
+        guard let layer = activeComposition.layers.first(where: { $0.id == layerID }),
+              case let .audio(assetID, _) = layer.payload,
+              let localURL = resolvedAssetURL(for: assetID),
+              FileManager.default.fileExists(atPath: localURL.path) else {
+            lastMediaImportError = "找不到對應的音訊檔案，無法偵測節拍點。"
+            return
+        }
+        lastMediaImportError = nil
+        audioAnalysisTask?.cancel()
+        audioAnalysisTask = Task { @MainActor [weak self] in
+            await self?.analyzeAudioAsset(
+                assetID: assetID,
+                layerID: layerID,
+                url: localURL,
+                replaceAutoBeats: true
+            )
+        }
+    }
+
+    public func clearAutoBeatMarkers(forLayerID layerID: UUID? = nil) {
+        let didChange = document.mutate(label: "清除節拍標記") { proj in
+            if let layerID {
+                proj.beatMarkers.removeAll { marker in
+                    marker.sourceLayerID == layerID || (marker.isAutoDetected && marker.sourceLayerID == nil)
+                }
+            } else {
+                proj.beatMarkers.removeAll { $0.isAutoDetected }
+            }
+        }
+        if didChange {
+            documentRevision &+= 1
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        }
+    }
+
+    public func clearAllBeatMarkers() {
+        let didChange = document.mutate(label: "清除全部節拍標記") { proj in
+            proj.beatMarkers.removeAll()
+        }
+        if didChange {
+            documentRevision &+= 1
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        }
+    }
+
     public func openInspector(tab: InspectorTab) {
         inspectorTab = tab
         inspectorOpenNonce &+= 1
@@ -578,11 +707,38 @@ public final class EditorStore {
     public func deleteLayer(id layerID: UUID) {
         let currentLayers = activeComposition.layers
         guard let removedIdx = currentLayers.firstIndex(where: { $0.id == layerID }) else { return }
+        let removedLayer = currentLayers[removedIdx]
         let wasSelected = (selectedLayerID == layerID)
+        let wasAudioLayer = (removedLayer.type == .audio)
+
+        if wasAudioLayer {
+            audioAnalysisToken &+= 1
+            audioAnalysisTask?.cancel()
+            audioAnalysisTask = nil
+            isAnalyzingAudio = false
+        }
 
         invalidatePrebakeUIState(for: layerID)
-        document.removeLayer(id: layerID)
+        document.mutate(label: "刪除圖層") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj) else { return }
+            proj.compositions[cIdx].layers.removeAll { $0.id == layerID }
+            for i in proj.compositions[cIdx].layers.indices {
+                if proj.compositions[cIdx].layers[i].parentID == layerID {
+                    proj.compositions[cIdx].layers[i].parentID = nil
+                }
+            }
+            proj.beatMarkers.removeAll { $0.sourceLayerID == layerID }
+            let hasRemainingAudio = proj.compositions[cIdx].layers.contains { $0.type == .audio }
+            if !hasRemainingAudio {
+                proj.beatMarkers.removeAll { $0.isAutoDetected }
+            }
+        }
         documentRevision &+= 1
+
+        if selectedTimelineKeyframeLayerID == layerID {
+            selectedTimelineKeyframeLayerID = nil
+            selectedTimelineKeyframeMembers = []
+        }
 
         if wasSelected {
             let remaining = activeComposition.layers
@@ -595,6 +751,13 @@ public final class EditorStore {
                 selectedEffectID = remaining[nextIdx].effects.first?.id
             }
         }
+
+        if !hasAudioLayers {
+            waveformPeaks = []
+        } else if wasAudioLayer || waveformPeaks.isEmpty {
+            refreshAudioWaveformForCurrentProjectIfAvailable()
+        }
+
         syncCurrentProjectInLobby()
         scheduleAutoSave()
     }
@@ -1491,6 +1654,7 @@ public final class EditorStore {
 
     public func beginLayerTimelineDrag(layerID: UUID) {
         _ = layerID
+        isLayerTimelineDragging = true
         document.beginContinuousEdit(label: "移動素材片段")
     }
 
@@ -1517,6 +1681,7 @@ public final class EditorStore {
     }
 
     public func endLayerTimelineDrag(layerID: UUID, rowDelta: Int = 0) {
+        isLayerTimelineDragging = false
         if rowDelta != 0 {
             document.applyContinuousEdit { proj in
                 guard let cIdx = Self.activeCompositionIndex(in: proj),
@@ -1838,10 +2003,33 @@ public final class EditorStore {
         return false
     }
 
-    private static func applyAnchorPoint(_ newAnchor: Vec2, to transform: inout TransformState, localTime: RationalTime) {
+    private static func closestKeyframeIndex<T>(
+        in keyframes: [Keyframe<T>],
+        to localTime: RationalTime,
+        tolerance: Double
+    ) -> Int? {
+        var bestIdx: Int?
+        var bestDist = tolerance
+        let targetSec = localTime.seconds
+        for (idx, kf) in keyframes.enumerated() {
+            let dist = abs(kf.time.seconds - targetSec)
+            if dist <= bestDist {
+                bestDist = dist
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
+
+    private static func applyAnchorPoint(
+        _ newAnchor: Vec2,
+        to transform: inout TransformState,
+        localTime: RationalTime,
+        tolerance: Double = 0.005
+    ) {
         if transform.anchorPoint.keyframes.isEmpty {
             transform.anchorPoint.staticValue = newAnchor
-        } else if let idx = transform.anchorPoint.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+        } else if let idx = closestKeyframeIndex(in: transform.anchorPoint.keyframes, to: localTime, tolerance: tolerance) {
             transform.anchorPoint.keyframes[idx].value = newAnchor
             transform.anchorPoint.staticValue = newAnchor
         } else {
@@ -1850,22 +2038,28 @@ public final class EditorStore {
         }
     }
 
-    private static func applyPosition(_ newPos: Vec2, to transform: inout TransformState, localTime: RationalTime) {
-        applyPositionAxis(newPos.x, isY: false, to: &transform, localTime: localTime)
-        applyPositionAxis(newPos.y, isY: true, to: &transform, localTime: localTime)
+    private static func applyPosition(
+        _ newPos: Vec2,
+        to transform: inout TransformState,
+        localTime: RationalTime,
+        tolerance: Double = 0.005
+    ) {
+        applyPositionAxis(newPos.x, isY: false, to: &transform, localTime: localTime, tolerance: tolerance)
+        applyPositionAxis(newPos.y, isY: true, to: &transform, localTime: localTime, tolerance: tolerance)
     }
 
     private static func applyPositionAxis(
         _ value: Double,
         isY: Bool,
         to transform: inout TransformState,
-        localTime: RationalTime
+        localTime: RationalTime,
+        tolerance: Double = 0.005
     ) {
         if transform.separateDimensions {
             if isY {
                 if transform.positionY.keyframes.isEmpty {
                     transform.positionY.staticValue = value
-                } else if let idx = transform.positionY.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                } else if let idx = closestKeyframeIndex(in: transform.positionY.keyframes, to: localTime, tolerance: tolerance) {
                     transform.positionY.keyframes[idx].value = value
                     transform.positionY.staticValue = value
                 } else {
@@ -1875,7 +2069,7 @@ public final class EditorStore {
             } else {
                 if transform.positionX.keyframes.isEmpty {
                     transform.positionX.staticValue = value
-                } else if let idx = transform.positionX.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                } else if let idx = closestKeyframeIndex(in: transform.positionX.keyframes, to: localTime, tolerance: tolerance) {
                     transform.positionX.keyframes[idx].value = value
                     transform.positionX.staticValue = value
                 } else {
@@ -1890,7 +2084,7 @@ public final class EditorStore {
                 } else {
                     transform.position.staticValue.x = value
                 }
-            } else if let idx = transform.position.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+            } else if let idx = closestKeyframeIndex(in: transform.position.keyframes, to: localTime, tolerance: tolerance) {
                 if isY {
                     transform.position.keyframes[idx].value.y = value
                     transform.position.staticValue.y = value
@@ -1916,7 +2110,8 @@ public final class EditorStore {
         _ percent: Double,
         axis: ScaleSnapAxis,
         to transform: inout TransformState,
-        localTime: RationalTime
+        localTime: RationalTime,
+        tolerance: Double = 0.005
     ) {
         let clamped = percent.clamped(to: 0.0...500.0)
         switch axis {
@@ -1924,7 +2119,7 @@ public final class EditorStore {
             let vec = Vec2(x: clamped, y: clamped)
             if transform.scale.keyframes.isEmpty {
                 transform.scale.staticValue = vec
-            } else if let idx = transform.scale.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+            } else if let idx = closestKeyframeIndex(in: transform.scale.keyframes, to: localTime, tolerance: tolerance) {
                 transform.scale.keyframes[idx].value = vec
                 transform.scale.staticValue = vec
             } else {
@@ -1934,12 +2129,12 @@ public final class EditorStore {
             transform.scaleX.staticValue = clamped
             transform.scaleY.staticValue = clamped
             if transform.separateScaleDimensions {
-                if let idx = transform.scaleX.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                if let idx = closestKeyframeIndex(in: transform.scaleX.keyframes, to: localTime, tolerance: tolerance) {
                     transform.scaleX.keyframes[idx].value = clamped
                 } else if !transform.scaleX.keyframes.isEmpty {
                     transform.scaleX.upsertKeyframe(Keyframe(time: localTime, value: clamped, interpolation: .bezier))
                 }
-                if let idx = transform.scaleY.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                if let idx = closestKeyframeIndex(in: transform.scaleY.keyframes, to: localTime, tolerance: tolerance) {
                     transform.scaleY.keyframes[idx].value = clamped
                 } else if !transform.scaleY.keyframes.isEmpty {
                     transform.scaleY.upsertKeyframe(Keyframe(time: localTime, value: clamped, interpolation: .bezier))
@@ -1949,7 +2144,7 @@ public final class EditorStore {
         case .x:
             if transform.scaleX.keyframes.isEmpty {
                 transform.scaleX.staticValue = clamped
-            } else if let idx = transform.scaleX.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+            } else if let idx = closestKeyframeIndex(in: transform.scaleX.keyframes, to: localTime, tolerance: tolerance) {
                 transform.scaleX.keyframes[idx].value = clamped
                 transform.scaleX.staticValue = clamped
             } else {
@@ -1958,7 +2153,7 @@ public final class EditorStore {
             }
             transform.scale.staticValue.x = clamped
             if !transform.separateScaleDimensions {
-                if let idx = transform.scale.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                if let idx = closestKeyframeIndex(in: transform.scale.keyframes, to: localTime, tolerance: tolerance) {
                     transform.scale.keyframes[idx].value.x = clamped
                 } else if !transform.scale.keyframes.isEmpty {
                     var currentVec = transform.scale.evaluate(at: localTime)
@@ -1970,7 +2165,7 @@ public final class EditorStore {
         case .y:
             if transform.scaleY.keyframes.isEmpty {
                 transform.scaleY.staticValue = clamped
-            } else if let idx = transform.scaleY.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+            } else if let idx = closestKeyframeIndex(in: transform.scaleY.keyframes, to: localTime, tolerance: tolerance) {
                 transform.scaleY.keyframes[idx].value = clamped
                 transform.scaleY.staticValue = clamped
             } else {
@@ -1979,7 +2174,7 @@ public final class EditorStore {
             }
             transform.scale.staticValue.y = clamped
             if !transform.separateScaleDimensions {
-                if let idx = transform.scale.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+                if let idx = closestKeyframeIndex(in: transform.scale.keyframes, to: localTime, tolerance: tolerance) {
                     transform.scale.keyframes[idx].value.y = clamped
                 } else if !transform.scale.keyframes.isEmpty {
                     var currentVec = transform.scale.evaluate(at: localTime)
@@ -1992,7 +2187,7 @@ public final class EditorStore {
 
     // MARK: - Media & LUT Import
 
-    /// 匯入真實媒體檔案（影片/圖片/音訊/LUT/字體）至本地專案儲存並自動建立對應圖層；音訊檔自動執行波形與節拍分析。
+    /// 匯入真實媒體檔案（影片/圖片/音訊/LUT/字體）至本地專案儲存並自動建立對應圖層；音訊檔預設僅分析波形與時長（節拍標記由使用者手動觸發）。
     public func importMedia(from url: URL, kind: AssetKind) {
         if kind == .lut {
             importLUT(from: url)
@@ -2082,12 +2277,16 @@ public final class EditorStore {
                 self.scheduleAutoSave()
 
                 if kind == .audio {
-                    await self.analyzeAudioAsset(
-                        assetID: asset.id,
-                        layerID: createdLayer?.id,
-                        url: localURL,
-                        replaceAutoBeats: true
-                    )
+                    let createdLayerID = createdLayer?.id
+                    self.audioAnalysisTask?.cancel()
+                    self.audioAnalysisTask = Task { @MainActor [weak self] in
+                        await self?.analyzeAudioAsset(
+                            assetID: asset.id,
+                            layerID: createdLayerID,
+                            url: localURL,
+                            replaceAutoBeats: false
+                        )
+                    }
                 }
             } catch {
                 self.lastMediaImportError = error.localizedDescription
@@ -2295,14 +2494,20 @@ public final class EditorStore {
             let localTime = max(.zero, localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime)
             var property = proj.compositions[cIdx].layers[lIdx].effects[eIdx].parameters[key]
                 ?? AnimatableProperty(staticValue: defaultValue)
-            if let kfIdx = property.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+            if let kfIdx = Self.closestKeyframeIndex(in: property.keyframes, to: localTime, tolerance: 0.015) {
                 let removed = property.keyframes.remove(at: kfIdx)
                 if property.keyframes.isEmpty {
                     property.staticValue = removed.value
                 }
             } else {
                 let currentVal = property.evaluate(at: localTime)
-                property.upsertKeyframe(Keyframe(time: localTime, value: currentVal, interpolation: .bezier))
+                let interp: KeyframeInterpolation = {
+                    switch currentVal {
+                    case .bool, .enumIndex, .path, .resourceRef: return .hold
+                    default: return .bezier
+                    }
+                }()
+                property.upsertKeyframe(Keyframe(time: localTime, value: currentVal, interpolation: interp))
             }
             proj.compositions[cIdx].layers[lIdx].effects[eIdx].parameters[key] = property
         }
@@ -2348,6 +2553,17 @@ public final class EditorStore {
         }
         if case .effectParameter(let targetFX, _, _) = activeGraphTarget, targetFX == effectID {
             activeGraphTarget = .transform(.positionY)
+        }
+        if selectedTimelineKeyframeLayerID == layerID {
+            selectedTimelineKeyframeMembers = selectedTimelineKeyframeMembers.filter { owner in
+                if case .effectParameter(let fxID, _, _) = owner, fxID == effectID {
+                    return false
+                }
+                return true
+            }
+            if selectedTimelineKeyframeMembers.isEmpty {
+                selectedTimelineKeyframeLayerID = nil
+            }
         }
         documentRevision &+= 1
         syncCurrentProjectInLobby()
@@ -2483,7 +2699,7 @@ public final class EditorStore {
 
     public func stepToTransformKeyframe(layerID: UUID, channel: TransformCurveChannel, next: Bool) {
         guard let layer = activeComposition.layers.first(where: { $0.id == layerID }) else { return }
-        let times = Self.transformKeyframeTimes(in: layer.transform, channel: channel).sorted()
+        let times = Self.effectiveTransformKeyframeTimes(in: layer.transform, channel: channel).sorted()
         guard !times.isEmpty else { return }
         let localSec = (playheadTime - layer.startTime).seconds
         let targetSec = next
@@ -2507,6 +2723,37 @@ public final class EditorStore {
         }
     }
 
+    private static func effectiveTransformKeyframeTimes(in transform: TransformState, channel: TransformCurveChannel) -> [Double] {
+        switch channel {
+        case .positionX:
+            return transform.separateDimensions
+                ? transform.positionX.keyframes.map { $0.time.seconds }
+                : transform.position.keyframes.map { $0.time.seconds }
+        case .positionY:
+            return transform.separateDimensions
+                ? transform.positionY.keyframes.map { $0.time.seconds }
+                : transform.position.keyframes.map { $0.time.seconds }
+        case .scale:
+            return transform.separateScaleDimensions
+                ? (transform.scaleX.keyframes.map { $0.time.seconds } + transform.scaleY.keyframes.map { $0.time.seconds })
+                : transform.scale.keyframes.map { $0.time.seconds }
+        case .scaleX:
+            return transform.separateScaleDimensions
+                ? transform.scaleX.keyframes.map { $0.time.seconds }
+                : transform.scale.keyframes.map { $0.time.seconds }
+        case .scaleY:
+            return transform.separateScaleDimensions
+                ? transform.scaleY.keyframes.map { $0.time.seconds }
+                : transform.scale.keyframes.map { $0.time.seconds }
+        case .rotation:
+            return transform.rotation.keyframes.map { $0.time.seconds }
+        case .anchorX, .anchorY:
+            return transform.anchorPoint.keyframes.map { $0.time.seconds }
+        case .opacity:
+            return transform.opacity.keyframes.map { $0.time.seconds }
+        }
+    }
+
     private static func toggleScalarAnimation(_ prop: inout AnimatableProperty<Double>, at lt: RationalTime) {
         if prop.keyframes.isEmpty {
             prop.upsertKeyframe(Keyframe(time: lt, value: prop.staticValue, interpolation: .bezier))
@@ -2526,7 +2773,7 @@ public final class EditorStore {
     }
 
     private static func toggleScalarKeyframe(_ prop: inout AnimatableProperty<Double>, at lt: RationalTime) {
-        if let idx = prop.keyframes.firstIndex(where: { abs($0.time.seconds - lt.seconds) < 0.005 }) {
+        if let idx = closestKeyframeIndex(in: prop.keyframes, to: lt, tolerance: 0.015) {
             let removed = prop.keyframes.remove(at: idx)
             if prop.keyframes.isEmpty { prop.staticValue = removed.value }
         } else {
@@ -2535,7 +2782,7 @@ public final class EditorStore {
     }
 
     private static func toggleVec2Keyframe(_ prop: inout AnimatableProperty<Vec2>, at lt: RationalTime) {
-        if let idx = prop.keyframes.firstIndex(where: { abs($0.time.seconds - lt.seconds) < 0.005 }) {
+        if let idx = closestKeyframeIndex(in: prop.keyframes, to: lt, tolerance: 0.015) {
             let removed = prop.keyframes.remove(at: idx)
             if prop.keyframes.isEmpty { prop.staticValue = removed.value }
         } else {
@@ -2566,6 +2813,1019 @@ public final class EditorStore {
         case .rotation: toggleScalarKeyframe(&transform.rotation, at: lt)
         case .anchorX, .anchorY: toggleVec2Keyframe(&transform.anchorPoint, at: lt)
         case .opacity: toggleScalarKeyframe(&transform.opacity, at: lt)
+        }
+    }
+
+    // MARK: - Global Timeline Snap Target Pool
+
+    public func timelineSnapTargets(
+        excludingLayerIDForClipMove: UUID? = nil,
+        excludingPlayhead: Bool = false,
+        excludingKeyframeMembers: Set<TimelineKeyframeOwner> = [],
+        keyframeOwnerLayerID: UUID? = nil
+    ) -> [TimelineSnapTarget] {
+        let comp = activeComposition
+        var targets: [TimelineSnapTarget] = [
+            TimelineSnapTarget(time: 0.0, kind: .origin),
+            TimelineSnapTarget(time: max(0.0, comp.duration.seconds), kind: .compositionEnd)
+        ]
+
+        if !excludingPlayhead {
+            targets.append(TimelineSnapTarget(time: playheadTime.seconds, kind: .playhead))
+        }
+
+        for layer in comp.layers {
+            if layer.id != excludingLayerIDForClipMove {
+                targets.append(TimelineSnapTarget(time: layer.inPoint.seconds, kind: .clipIn))
+                targets.append(TimelineSnapTarget(time: layer.outPoint.seconds, kind: .clipOut))
+            }
+
+            // 拖曳片段移動時排除該片段隨 startTime 一同移動的自有關鍵幀，避免黏滯自吸；修剪時仍保留以利對齊關鍵幀。
+            if isLayerTimelineDragging && layer.id == excludingLayerIDForClipMove {
+                continue
+            }
+
+            let clusters = timelineKeyframeClusters(for: layer)
+            for cluster in clusters {
+                if layer.id == keyframeOwnerLayerID,
+                   !excludingKeyframeMembers.isEmpty,
+                   !excludingKeyframeMembers.isDisjoint(with: cluster.members) {
+                    continue
+                }
+                targets.append(TimelineSnapTarget(time: cluster.compositionTime, kind: .keyframe))
+            }
+        }
+
+        for marker in project.beatMarkers {
+            targets.append(TimelineSnapTarget(time: marker.time.seconds, kind: .beatMarker))
+        }
+
+        return targets
+    }
+
+    // MARK: - Timeline Keyframe Clusters, Selection & Drag-Retime
+
+    public func timelineKeyframeClusters(for layer: Layer) -> [TimelineKeyframeCluster] {
+        struct ClusterEntry {
+            let time: Double
+            let owner: TimelineKeyframeOwner
+            let graphTarget: GraphCurveTarget?
+        }
+
+        let offset = layer.startTime.seconds
+        var entries: [ClusterEntry] = []
+
+        // 1. Transform keyframes (compositionTime = kf.time + layer.startTime)
+        if !layer.transform.separateDimensions {
+            for kf in layer.transform.position.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds + offset,
+                    owner: .transform(channel: .positionX, keyframeID: kf.id),
+                    graphTarget: .transform(.positionX)
+                ))
+            }
+        } else {
+            for kf in layer.transform.positionX.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds + offset,
+                    owner: .transform(channel: .positionX, keyframeID: kf.id),
+                    graphTarget: .transform(.positionX)
+                ))
+            }
+            for kf in layer.transform.positionY.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds + offset,
+                    owner: .transform(channel: .positionY, keyframeID: kf.id),
+                    graphTarget: .transform(.positionY)
+                ))
+            }
+        }
+
+        if !layer.transform.separateScaleDimensions {
+            for kf in layer.transform.scale.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds + offset,
+                    owner: .transform(channel: .scale, keyframeID: kf.id),
+                    graphTarget: .transform(.scale)
+                ))
+            }
+        } else {
+            for kf in layer.transform.scaleX.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds + offset,
+                    owner: .transform(channel: .scaleX, keyframeID: kf.id),
+                    graphTarget: .transform(.scaleX)
+                ))
+            }
+            for kf in layer.transform.scaleY.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds + offset,
+                    owner: .transform(channel: .scaleY, keyframeID: kf.id),
+                    graphTarget: .transform(.scaleY)
+                ))
+            }
+        }
+
+        for kf in layer.transform.rotation.keyframes {
+            entries.append(ClusterEntry(
+                time: kf.time.seconds + offset,
+                owner: .transform(channel: .rotation, keyframeID: kf.id),
+                graphTarget: .transform(.rotation)
+            ))
+        }
+
+        for kf in layer.transform.anchorPoint.keyframes {
+            entries.append(ClusterEntry(
+                time: kf.time.seconds + offset,
+                owner: .transform(channel: .anchorX, keyframeID: kf.id),
+                graphTarget: .transform(.anchorX)
+            ))
+        }
+
+        for kf in layer.transform.opacity.keyframes {
+            entries.append(ClusterEntry(
+                time: kf.time.seconds + offset,
+                owner: .transform(channel: .opacity, keyframeID: kf.id),
+                graphTarget: .transform(.opacity)
+            ))
+        }
+
+        // 2. Effect parameter keyframes (compositionTime = kf.time + layer.startTime)
+        for fx in layer.effects {
+            let desc = EffectRegistry.shared.descriptor(for: fx.effectID)
+            for key in fx.parameters.keys.sorted() {
+                guard let prop = fx.parameters[key], !prop.keyframes.isEmpty else { continue }
+                let sampleVal = prop.keyframes.first?.value ?? prop.staticValue
+                let component: EffectParameterComponent
+                switch sampleVal {
+                case .vec2, .vec3:
+                    component = .x
+                default:
+                    if let paramType = desc?.parameters.first(where: { $0.key == key })?.type,
+                       paramType == .vec2 || paramType == .vec3 {
+                        component = .x
+                    } else {
+                        component = .scalar
+                    }
+                }
+                let target = GraphCurveTarget.effectParameter(
+                    effectInstanceID: fx.id,
+                    parameterKey: key,
+                    component: component
+                )
+                for kf in prop.keyframes {
+                    entries.append(ClusterEntry(
+                        time: kf.time.seconds + offset,
+                        owner: .effectParameter(effectInstanceID: fx.id, parameterKey: key, keyframeID: kf.id),
+                        graphTarget: target
+                    ))
+                }
+            }
+        }
+
+        // 3. TimeRemap keyframes & speed points (already in composition time)
+        if let remap = layer.timeRemap {
+            for kf in remap.sourceTimeKeyframes.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds,
+                    owner: .timeRemapKeyframe(keyframeID: kf.id),
+                    graphTarget: nil
+                ))
+            }
+            for pt in remap.speedPoints {
+                entries.append(ClusterEntry(
+                    time: pt.outputTime.seconds,
+                    owner: .timeRemapSpeedPoint(pointID: pt.id),
+                    graphTarget: nil
+                ))
+            }
+        }
+
+        guard !entries.isEmpty else { return [] }
+
+        entries.sort { lhs, rhs in
+            if lhs.time != rhs.time {
+                return lhs.time < rhs.time
+            }
+            return lhs.owner.canonicalKey < rhs.owner.canonicalKey
+        }
+
+        var clusters: [TimelineKeyframeCluster] = []
+        var currentGroup: [ClusterEntry] = []
+        var groupAnchorTime: Double = 0.0
+
+        func flushGroup() {
+            guard !currentGroup.isEmpty else { return }
+            let stableID = currentGroup.map(\.owner.canonicalKey).min() ?? layer.id.uuidString
+            let avgTime = currentGroup.reduce(0.0) { $0 + $1.time } / Double(currentGroup.count)
+            let members = currentGroup.map(\.owner)
+            let primaryTarget = currentGroup.compactMap(\.graphTarget).first
+            clusters.append(TimelineKeyframeCluster(
+                id: stableID,
+                layerID: layer.id,
+                compositionTime: avgTime,
+                members: members,
+                primaryGraphTarget: primaryTarget
+            ))
+            currentGroup.removeAll(keepingCapacity: true)
+        }
+
+        for entry in entries {
+            if currentGroup.isEmpty {
+                currentGroup.append(entry)
+                groupAnchorTime = entry.time
+            } else if abs(entry.time - groupAnchorTime) < 0.015 {
+                currentGroup.append(entry)
+            } else {
+                flushGroup()
+                currentGroup.append(entry)
+                groupAnchorTime = entry.time
+            }
+        }
+        flushGroup()
+        return clusters
+    }
+
+    public func selectTimelineKeyframeCluster(_ cluster: TimelineKeyframeCluster) {
+        selectedLayerID = cluster.layerID
+        selectedTimelineKeyframeLayerID = cluster.layerID
+        selectedTimelineKeyframeMembers = Set(cluster.members)
+        seek(to: .fromSeconds(cluster.compositionTime))
+        if let target = cluster.primaryGraphTarget {
+            activeGraphTarget = target
+        }
+    }
+
+    public func clearSelectedTimelineKeyframes() {
+        selectedTimelineKeyframeLayerID = nil
+        selectedTimelineKeyframeMembers = []
+    }
+
+    public func deleteSelectedTimelineKeyframes() {
+        guard let layerID = selectedTimelineKeyframeLayerID,
+              !selectedTimelineKeyframeMembers.isEmpty else {
+            clearSelectedTimelineKeyframes()
+            return
+        }
+        let membersToDelete = selectedTimelineKeyframeMembers
+        var didInvalidatePrebake = false
+
+        let didChange = document.mutate(label: "刪除關鍵幀") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+
+            for member in membersToDelete {
+                switch member {
+                case let .transform(channel, keyframeID):
+                    switch channel {
+                    case .positionX:
+                        if !proj.compositions[cIdx].layers[lIdx].transform.separateDimensions {
+                            if !Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.position, keyframeID: keyframeID) {
+                                _ = Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.positionX, keyframeID: keyframeID)
+                            }
+                        } else {
+                            if !Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.positionX, keyframeID: keyframeID) {
+                                _ = Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.position, keyframeID: keyframeID)
+                            }
+                        }
+                    case .positionY:
+                        if !Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.positionY, keyframeID: keyframeID) {
+                            _ = Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.position, keyframeID: keyframeID)
+                        }
+                    case .scale:
+                        _ = Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.scale, keyframeID: keyframeID)
+                    case .scaleX:
+                        _ = Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.scaleX, keyframeID: keyframeID)
+                    case .scaleY:
+                        _ = Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.scaleY, keyframeID: keyframeID)
+                    case .rotation:
+                        _ = Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.rotation, keyframeID: keyframeID)
+                    case .anchorX, .anchorY:
+                        _ = Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.anchorPoint, keyframeID: keyframeID)
+                    case .opacity:
+                        _ = Self.removeKeyframeByID(in: &proj.compositions[cIdx].layers[lIdx].transform.opacity, keyframeID: keyframeID)
+                    }
+
+                case let .effectParameter(effectInstanceID, parameterKey, keyframeID):
+                    if let eIdx = proj.compositions[cIdx].layers[lIdx].effects.firstIndex(where: { $0.id == effectInstanceID }),
+                       var prop = proj.compositions[cIdx].layers[lIdx].effects[eIdx].parameters[parameterKey] {
+                        if Self.removeKeyframeByID(in: &prop, keyframeID: keyframeID) {
+                            proj.compositions[cIdx].layers[lIdx].effects[eIdx].parameters[parameterKey] = prop
+                        }
+                    }
+
+                case let .timeRemapKeyframe(keyframeID):
+                    if var remap = proj.compositions[cIdx].layers[lIdx].timeRemap {
+                        if Self.removeKeyframeByID(in: &remap.sourceTimeKeyframes, keyframeID: keyframeID) {
+                            proj.compositions[cIdx].layers[lIdx].timeRemap = remap
+                            if proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
+                                proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
+                                didInvalidatePrebake = true
+                            }
+                        }
+                    }
+
+                case let .timeRemapSpeedPoint(pointID):
+                    if var remap = proj.compositions[cIdx].layers[lIdx].timeRemap {
+                        let prevCount = remap.speedPoints.count
+                        remap.speedPoints.removeAll { $0.id == pointID }
+                        if remap.speedPoints.count != prevCount {
+                            proj.compositions[cIdx].layers[lIdx].timeRemap = remap
+                            if proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
+                                proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
+                                didInvalidatePrebake = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        clearSelectedTimelineKeyframes()
+        if didInvalidatePrebake {
+            invalidatePrebakeUIState(for: layerID)
+        }
+        if didChange {
+            documentRevision &+= 1
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        }
+    }
+
+    public func beginTimelineKeyframeDrag(layerID: UUID, members: [TimelineKeyframeOwner]) {
+        selectedLayerID = layerID
+        selectedTimelineKeyframeLayerID = layerID
+        selectedTimelineKeyframeMembers = Set(members)
+        document.beginContinuousEdit(label: "移動關鍵幀時間")
+    }
+
+    public func moveTimelineKeyframes(
+        layerID: UUID,
+        members: [TimelineKeyframeOwner],
+        toCompositionTime newCompTime: Double
+    ) {
+        guard newCompTime.isFinite, !members.isEmpty else { return }
+        let clampedComp = max(0.0, newCompTime)
+        let newCompRational = RationalTime.fromSeconds(clampedComp)
+        var didInvalidatePrebake = false
+
+        document.applyContinuousEdit { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+
+            let layerStartSec = proj.compositions[cIdx].layers[lIdx].startTime.seconds
+            let newLocalTime = RationalTime.fromSeconds(clampedComp - layerStartSec)
+
+            for member in members {
+                switch member {
+                case let .transform(channel, keyframeID):
+                    switch channel {
+                    case .positionX:
+                        if !proj.compositions[cIdx].layers[lIdx].transform.separateDimensions {
+                            if !Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.position, keyframeID: keyframeID, to: newLocalTime) {
+                                _ = Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.positionX, keyframeID: keyframeID, to: newLocalTime)
+                            }
+                        } else {
+                            if !Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.positionX, keyframeID: keyframeID, to: newLocalTime) {
+                                _ = Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.position, keyframeID: keyframeID, to: newLocalTime)
+                            }
+                        }
+                    case .positionY:
+                        if !Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.positionY, keyframeID: keyframeID, to: newLocalTime) {
+                            _ = Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.position, keyframeID: keyframeID, to: newLocalTime)
+                        }
+                    case .scale:
+                        _ = Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.scale, keyframeID: keyframeID, to: newLocalTime)
+                    case .scaleX:
+                        _ = Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.scaleX, keyframeID: keyframeID, to: newLocalTime)
+                    case .scaleY:
+                        _ = Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.scaleY, keyframeID: keyframeID, to: newLocalTime)
+                    case .rotation:
+                        _ = Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.rotation, keyframeID: keyframeID, to: newLocalTime)
+                    case .anchorX, .anchorY:
+                        _ = Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.anchorPoint, keyframeID: keyframeID, to: newLocalTime)
+                    case .opacity:
+                        _ = Self.retimeKeyframe(in: &proj.compositions[cIdx].layers[lIdx].transform.opacity, keyframeID: keyframeID, to: newLocalTime)
+                    }
+
+                case let .effectParameter(effectInstanceID, parameterKey, keyframeID):
+                    if let eIdx = proj.compositions[cIdx].layers[lIdx].effects.firstIndex(where: { $0.id == effectInstanceID }),
+                       var prop = proj.compositions[cIdx].layers[lIdx].effects[eIdx].parameters[parameterKey] {
+                        if Self.retimeKeyframe(in: &prop, keyframeID: keyframeID, to: newLocalTime) {
+                            proj.compositions[cIdx].layers[lIdx].effects[eIdx].parameters[parameterKey] = prop
+                        }
+                    }
+
+                case let .timeRemapKeyframe(keyframeID):
+                    if var remap = proj.compositions[cIdx].layers[lIdx].timeRemap {
+                        if Self.retimeKeyframe(in: &remap.sourceTimeKeyframes, keyframeID: keyframeID, to: newCompRational) {
+                            proj.compositions[cIdx].layers[lIdx].timeRemap = remap
+                            if proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
+                                proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
+                                didInvalidatePrebake = true
+                            }
+                        }
+                    }
+
+                case let .timeRemapSpeedPoint(pointID):
+                    if var remap = proj.compositions[cIdx].layers[lIdx].timeRemap,
+                       let ptIdx = remap.speedPoints.firstIndex(where: { $0.id == pointID }) {
+                        remap.speedPoints[ptIdx].outputTime = newCompRational
+                        remap.speedPoints.sort { $0.outputTime < $1.outputTime }
+                        proj.compositions[cIdx].layers[lIdx].timeRemap = remap
+                        if proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
+                            proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
+                            didInvalidatePrebake = true
+                        }
+                    }
+                }
+            }
+        }
+
+        if didInvalidatePrebake {
+            invalidatePrebakeUIState(for: layerID)
+        }
+        playheadTime = newCompRational
+        documentRevision &+= 1
+    }
+
+    public func endTimelineKeyframeDrag() {
+        document.commitContinuousEdit()
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    private static func retimeKeyframe<T>(
+        in property: inout AnimatableProperty<T>,
+        keyframeID: UUID,
+        to newTime: RationalTime
+    ) -> Bool {
+        guard let idx = property.keyframes.firstIndex(where: { $0.id == keyframeID }) else {
+            return false
+        }
+        property.keyframes[idx].time = newTime
+        property.keyframes.sort { $0.time < $1.time }
+        return true
+    }
+
+    private static func removeKeyframeByID<T>(
+        in property: inout AnimatableProperty<T>,
+        keyframeID: UUID
+    ) -> Bool {
+        guard let idx = property.keyframes.firstIndex(where: { $0.id == keyframeID }) else {
+            return false
+        }
+        let removed = property.keyframes.remove(at: idx)
+        if property.keyframes.isEmpty {
+            property.staticValue = removed.value
+        }
+        return true
+    }
+
+    // MARK: - Unified GraphCurveTarget Keyframe & Scalar APIs
+
+    public func hasKeyframeAtPlayhead(layerID: UUID, target: GraphCurveTarget) -> Bool {
+        guard let layer = activeComposition.layers.first(where: { $0.id == layerID }) else {
+            return false
+        }
+        let localSec = (playheadTime - layer.startTime).seconds
+        switch target {
+        case .transform(let channel):
+            let times = Self.effectiveTransformKeyframeTimes(in: layer.transform, channel: channel)
+            return times.contains { abs($0 - localSec) <= 0.015 }
+
+        case let .effectParameter(effectInstanceID, parameterKey, _):
+            guard let fx = layer.effects.first(where: { $0.id == effectInstanceID }),
+                  let prop = fx.parameters[parameterKey] else {
+                return false
+            }
+            return prop.keyframes.contains { abs($0.time.seconds - localSec) <= 0.015 }
+        }
+    }
+
+    public func toggleKeyframeAtPlayhead(layerID: UUID, target: GraphCurveTarget) {
+        switch target {
+        case .transform(let channel):
+            toggleTransformKeyframe(layerID: layerID, channel: channel)
+
+        case let .effectParameter(effectInstanceID, parameterKey, _):
+            let defaultVal = defaultEffectParameterValue(
+                layerID: layerID,
+                effectID: effectInstanceID,
+                key: parameterKey
+            )
+            toggleEffectParameterKeyframe(
+                layerID: layerID,
+                effectID: effectInstanceID,
+                key: parameterKey,
+                defaultValue: defaultVal
+            )
+        }
+    }
+
+    public func stepToKeyframe(layerID: UUID, target: GraphCurveTarget, next: Bool) {
+        switch target {
+        case .transform(let channel):
+            stepToTransformKeyframe(layerID: layerID, channel: channel, next: next)
+
+        case let .effectParameter(effectInstanceID, parameterKey, _):
+            stepToEffectParameterKeyframe(
+                layerID: layerID,
+                effectID: effectInstanceID,
+                key: parameterKey,
+                next: next
+            )
+        }
+    }
+
+    public func evaluatedScalarValue(
+        for layer: Layer,
+        target: GraphCurveTarget,
+        at compTime: RationalTime
+    ) -> Double {
+        let localTime = compTime - layer.startTime
+        switch target {
+        case .transform(let channel):
+            switch channel {
+            case .positionX:
+                return layer.transform.evaluatedPosition(at: localTime).x
+            case .positionY:
+                return layer.transform.evaluatedPosition(at: localTime).y
+            case .scale, .scaleX:
+                return layer.transform.evaluatedScale(at: localTime).x
+            case .scaleY:
+                return layer.transform.evaluatedScale(at: localTime).y
+            case .rotation:
+                return layer.transform.rotation.evaluate(at: localTime)
+            case .anchorX, .anchorY:
+                let comp = activeComposition
+                let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+                let worldPt = LayerTransformResolver.rotationAnchorInWorld(
+                    for: layer,
+                    in: comp,
+                    assetsByID: assetsByID,
+                    allCompositions: project.compositions,
+                    at: compTime
+                )
+                let clamped = LayerTransformResolver.clampedAnchorToComposition(
+                    worldPt,
+                    compositionWidth: Double(comp.width),
+                    compositionHeight: Double(comp.height)
+                )
+                return channel == .anchorY ? clamped.y : clamped.x
+            case .opacity:
+                return layer.transform.opacity.evaluate(at: localTime)
+            }
+
+        case let .effectParameter(effectInstanceID, parameterKey, component):
+            guard let fx = layer.effects.first(where: { $0.id == effectInstanceID }) else {
+                return 0.0
+            }
+            let desc = EffectRegistry.shared.descriptor(for: fx.effectID)
+            let paramDesc = desc?.parameters.first(where: { $0.key == parameterKey })
+            let evaluated: PropertyValue
+            if let prop = fx.parameters[parameterKey] {
+                evaluated = prop.evaluate(at: localTime)
+            } else if let paramDesc {
+                evaluated = paramDesc.defaultValue
+            } else {
+                return 0.0
+            }
+            return Self.extractScalarComponent(
+                from: evaluated,
+                component: component,
+                parameterDescriptor: paramDesc
+            )
+        }
+    }
+
+    public func scalarValueMetadata(
+        for layer: Layer,
+        target: GraphCurveTarget
+    ) -> (min: Double, max: Double, unit: String, defaultValue: Double) {
+        switch target {
+        case .transform(let channel):
+            switch channel {
+            case .positionX, .positionY:
+                return (min: -1500.0, max: 1500.0, unit: "px", defaultValue: 0.0)
+            case .scale, .scaleX, .scaleY:
+                return (min: 0.0, max: 500.0, unit: "%", defaultValue: 100.0)
+            case .rotation:
+                return (min: -360.0, max: 360.0, unit: "°", defaultValue: 0.0)
+            case .anchorX:
+                let compW = max(1.0, Double(activeComposition.width))
+                return (min: 0.0, max: compW, unit: "px", defaultValue: compW * 0.5)
+            case .anchorY:
+                let compH = max(1.0, Double(activeComposition.height))
+                return (min: 0.0, max: compH, unit: "px", defaultValue: compH * 0.5)
+            case .opacity:
+                return (min: 0.0, max: 100.0, unit: "%", defaultValue: 100.0)
+            }
+
+        case let .effectParameter(effectInstanceID, parameterKey, component):
+            guard let fx = layer.effects.first(where: { $0.id == effectInstanceID }),
+                  let desc = EffectRegistry.shared.descriptor(for: fx.effectID),
+                  let param = desc.parameters.first(where: { $0.key == parameterKey }) else {
+                return (min: -100.0, max: 100.0, unit: "", defaultValue: 0.0)
+            }
+            let unit = param.unitLabel ?? ""
+            let defVal = Self.extractScalarComponent(
+                from: param.defaultValue,
+                component: component,
+                parameterDescriptor: param
+            )
+            switch param.type {
+            case .float, .angle:
+                let lo = param.minValue ?? -100.0
+                let hi = param.maxValue ?? 100.0
+                let safeHi = hi > lo ? hi : lo + 1.0
+                return (min: lo, max: safeHi, unit: unit, defaultValue: defVal)
+            case .vec2:
+                let range = Self.effectVec2Range(
+                    effectID: fx.effectID,
+                    key: param.key,
+                    minValue: param.minValue,
+                    maxValue: param.maxValue
+                )
+                return (min: range.lowerBound, max: range.upperBound, unit: unit, defaultValue: defVal)
+            case .vec3:
+                let lo = param.minValue ?? -1.0
+                let hi = param.maxValue ?? 1.0
+                let safeHi = hi > lo ? hi : lo + 1.0
+                return (min: lo, max: safeHi, unit: unit, defaultValue: defVal)
+            case .bool:
+                return (min: 0.0, max: 1.0, unit: "", defaultValue: defVal)
+            case .enumChoice:
+                let count = param.enumOptions?.count ?? 2
+                let hi = Double(max(1, count - 1))
+                return (min: 0.0, max: hi, unit: "", defaultValue: defVal)
+            case .color:
+                return (min: 0.0, max: 1.0, unit: "", defaultValue: defVal)
+            case .resource:
+                return (min: -100.0, max: 100.0, unit: unit, defaultValue: defVal)
+            }
+        }
+    }
+
+    public func setScalarValue(
+        layerID: UUID,
+        target: GraphCurveTarget,
+        value: Double,
+        isContinuous: Bool
+    ) {
+        guard value.isFinite else { return }
+        let time = playheadTime
+
+        func applyMutation(label: String, _ body: (inout Project) -> Void) {
+            if isContinuous {
+                document.applyContinuousEdit(body)
+                documentRevision &+= 1
+            } else {
+                let didChange = document.mutate(label: label, body)
+                if didChange {
+                    documentRevision &+= 1
+                    syncCurrentProjectInLobby()
+                    scheduleAutoSave()
+                }
+            }
+        }
+
+        switch target {
+        case .transform(let channel):
+            switch channel {
+            case .positionX, .positionY:
+                let isY = (channel == .positionY)
+                applyMutation(label: isY ? "調整位置 Y" : "調整位置 X") { proj in
+                    guard let cIdx = Self.activeCompositionIndex(in: proj),
+                          let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                        return
+                    }
+                    let lt = max(.zero, time - proj.compositions[cIdx].layers[lIdx].startTime)
+                    Self.applyPositionAxis(
+                        value,
+                        isY: isY,
+                        to: &proj.compositions[cIdx].layers[lIdx].transform,
+                        localTime: lt,
+                        tolerance: 0.015
+                    )
+                }
+
+            case .scale:
+                let clamped = value.clamped(to: 0.0...500.0)
+                applyMutation(label: "調整縮放") { proj in
+                    guard let cIdx = Self.activeCompositionIndex(in: proj),
+                          let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                        return
+                    }
+                    let lt = max(.zero, time - proj.compositions[cIdx].layers[lIdx].startTime)
+                    Self.applyScale(
+                        clamped,
+                        axis: .both,
+                        to: &proj.compositions[cIdx].layers[lIdx].transform,
+                        localTime: lt,
+                        tolerance: 0.015
+                    )
+                }
+
+            case .scaleX:
+                let clamped = value.clamped(to: 0.0...500.0)
+                applyMutation(label: "調整縮放 X") { proj in
+                    guard let cIdx = Self.activeCompositionIndex(in: proj),
+                          let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                        return
+                    }
+                    let lt = max(.zero, time - proj.compositions[cIdx].layers[lIdx].startTime)
+                    Self.applyScale(
+                        clamped,
+                        axis: .x,
+                        to: &proj.compositions[cIdx].layers[lIdx].transform,
+                        localTime: lt,
+                        tolerance: 0.015
+                    )
+                }
+
+            case .scaleY:
+                let clamped = value.clamped(to: 0.0...500.0)
+                applyMutation(label: "調整縮放 Y") { proj in
+                    guard let cIdx = Self.activeCompositionIndex(in: proj),
+                          let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                        return
+                    }
+                    let lt = max(.zero, time - proj.compositions[cIdx].layers[lIdx].startTime)
+                    Self.applyScale(
+                        clamped,
+                        axis: .y,
+                        to: &proj.compositions[cIdx].layers[lIdx].transform,
+                        localTime: lt,
+                        tolerance: 0.015
+                    )
+                }
+
+            case .rotation:
+                applyMutation(label: "調整旋轉") { proj in
+                    guard let cIdx = Self.activeCompositionIndex(in: proj),
+                          let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                        return
+                    }
+                    let lt = max(.zero, time - proj.compositions[cIdx].layers[lIdx].startTime)
+                    Self.applyScalarValue(
+                        value,
+                        to: &proj.compositions[cIdx].layers[lIdx].transform.rotation,
+                        localTime: lt,
+                        tolerance: 0.015
+                    )
+                }
+
+            case .anchorX, .anchorY:
+                let isY = (channel == .anchorY)
+                let comp = activeComposition
+                let compW = max(1.0, Double(comp.width))
+                let compH = max(1.0, Double(comp.height))
+                let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+                guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
+
+                let currentCanvas = rotationAnchorInCanvas(for: layer)
+                let candidate = isY
+                    ? Vec2(x: currentCanvas.x, y: value)
+                    : Vec2(x: value, y: currentCanvas.y)
+                let targetPoint = LayerTransformResolver.clampedAnchorToComposition(
+                    candidate,
+                    compositionWidth: compW,
+                    compositionHeight: compH
+                )
+                let resolved = LayerTransformResolver.resolveAnchorMove(
+                    toWorldPoint: targetPoint,
+                    for: layer,
+                    in: comp,
+                    assetsByID: assetsByID,
+                    allCompositions: project.compositions,
+                    at: time
+                )
+                let rotDeg = layer.transform.rotation.evaluate(at: time - layer.startTime)
+                let needsPositionComp = abs(rotDeg) >= 1e-6
+
+                applyMutation(label: isY ? "調整旋轉錨點 Y" : "調整旋轉錨點 X") { proj in
+                    guard let cIdx = Self.activeCompositionIndex(in: proj),
+                          let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                        return
+                    }
+                    let lt = max(.zero, time - proj.compositions[cIdx].layers[lIdx].startTime)
+                    Self.applyAnchorPoint(
+                        resolved.anchorPoint,
+                        to: &proj.compositions[cIdx].layers[lIdx].transform,
+                        localTime: lt,
+                        tolerance: 0.015
+                    )
+                    if needsPositionComp {
+                        Self.applyPosition(
+                            resolved.position,
+                            to: &proj.compositions[cIdx].layers[lIdx].transform,
+                            localTime: lt,
+                            tolerance: 0.015
+                        )
+                    }
+                }
+
+            case .opacity:
+                let clamped = value.clamped(to: 0.0...100.0)
+                applyMutation(label: "調整不透明度") { proj in
+                    guard let cIdx = Self.activeCompositionIndex(in: proj),
+                          let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                        return
+                    }
+                    let lt = max(.zero, time - proj.compositions[cIdx].layers[lIdx].startTime)
+                    Self.applyScalarValue(
+                        clamped,
+                        to: &proj.compositions[cIdx].layers[lIdx].transform.opacity,
+                        localTime: lt,
+                        tolerance: 0.015
+                    )
+                }
+            }
+
+        case let .effectParameter(effectInstanceID, parameterKey, component):
+            applyMutation(label: "調整特效參數") { proj in
+                guard let cIdx = Self.activeCompositionIndex(in: proj),
+                      let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }),
+                      let eIdx = proj.compositions[cIdx].layers[lIdx].effects.firstIndex(where: { $0.id == effectInstanceID }) else {
+                    return
+                }
+                let fx = proj.compositions[cIdx].layers[lIdx].effects[eIdx]
+                let desc = EffectRegistry.shared.descriptor(for: fx.effectID)
+                let paramDesc = desc?.parameters.first(where: { $0.key == parameterKey })
+                let defaultVal = paramDesc?.defaultValue ?? .double(0.0)
+                var property = fx.parameters[parameterKey] ?? AnimatableProperty(staticValue: defaultVal)
+                let lt = max(.zero, time - proj.compositions[cIdx].layers[lIdx].startTime)
+                let currentEvaluated = property.evaluate(at: lt)
+                let updatedValue = Self.replacingScalarComponent(
+                    in: currentEvaluated,
+                    component: component,
+                    value: value,
+                    parameterDescriptor: paramDesc
+                )
+
+                if property.keyframes.isEmpty {
+                    property.staticValue = updatedValue
+                } else if let kfIdx = Self.closestKeyframeIndex(in: property.keyframes, to: lt, tolerance: 0.015) {
+                    property.keyframes[kfIdx].value = updatedValue
+                    property.staticValue = updatedValue
+                } else {
+                    let interp: KeyframeInterpolation = {
+                        switch updatedValue {
+                        case .bool, .enumIndex, .path, .resourceRef: return .hold
+                        default: return .bezier
+                        }
+                    }()
+                    property.upsertKeyframe(Keyframe(time: lt, value: updatedValue, interpolation: interp))
+                    property.staticValue = updatedValue
+                }
+                proj.compositions[cIdx].layers[lIdx].effects[eIdx].parameters[parameterKey] = property
+            }
+        }
+    }
+
+    private func defaultEffectParameterValue(
+        layerID: UUID,
+        effectID: UUID,
+        key: String
+    ) -> PropertyValue {
+        if let layer = activeComposition.layers.first(where: { $0.id == layerID }),
+           let fx = layer.effects.first(where: { $0.id == effectID }),
+           let desc = EffectRegistry.shared.descriptor(for: fx.effectID),
+           let param = desc.parameters.first(where: { $0.key == key }) {
+            return param.defaultValue
+        }
+        return .double(0.0)
+    }
+
+    private static func applyScalarValue(
+        _ value: Double,
+        to property: inout AnimatableProperty<Double>,
+        localTime: RationalTime,
+        tolerance: Double = 0.015
+    ) {
+        if property.keyframes.isEmpty {
+            property.staticValue = value
+        } else if let idx = closestKeyframeIndex(in: property.keyframes, to: localTime, tolerance: tolerance) {
+            property.keyframes[idx].value = value
+            property.staticValue = value
+        } else {
+            property.upsertKeyframe(Keyframe(time: localTime, value: value, interpolation: .bezier))
+            property.staticValue = value
+        }
+    }
+
+    private static func extractScalarComponent(
+        from propertyValue: PropertyValue,
+        component: EffectParameterComponent,
+        parameterDescriptor: ParameterDescriptor?
+    ) -> Double {
+        switch propertyValue {
+        case .double(let v):
+            return v
+        case .vec2(let v):
+            return component == .y ? v.y : v.x
+        case .vec3(let v):
+            switch component {
+            case .y: return v.y
+            case .z: return v.z
+            case .x, .scalar: return v.x
+            }
+        case .bool(let b):
+            return b ? 1.0 : 0.0
+        case .enumIndex(let s):
+            if let options = parameterDescriptor?.enumOptions,
+               let idx = options.firstIndex(of: s) {
+                return Double(idx)
+            }
+            return 0.0
+        case .color(let c):
+            switch component {
+            case .x: return c.r
+            case .y: return c.g
+            case .z: return c.b
+            case .scalar: return (c.r + c.g + c.b) / 3.0
+            }
+        case .path, .resourceRef:
+            return 0.0
+        }
+    }
+
+    private static func replacingScalarComponent(
+        in base: PropertyValue,
+        component: EffectParameterComponent,
+        value: Double,
+        parameterDescriptor: ParameterDescriptor?
+    ) -> PropertyValue {
+        switch base {
+        case .double:
+            return .double(value)
+        case .vec2(var v):
+            if component == .y {
+                v.y = value
+            } else {
+                v.x = value
+            }
+            return .vec2(v)
+        case .vec3(var v):
+            switch component {
+            case .y: v.y = value
+            case .z: v.z = value
+            case .x, .scalar: v.x = value
+            }
+            return .vec3(v)
+        case .bool:
+            return .bool(value >= 0.5)
+        case .enumIndex(let current):
+            if let options = parameterDescriptor?.enumOptions, !options.isEmpty {
+                let idx = max(0, min(options.count - 1, Int(value.rounded())))
+                return .enumIndex(options[idx])
+            }
+            return .enumIndex(current)
+        case .color(var c):
+            let clamped = value.clamped(to: 0.0...1.0)
+            switch component {
+            case .x: c.r = clamped
+            case .y: c.g = clamped
+            case .z: c.b = clamped
+            case .scalar:
+                c.r = clamped
+                c.g = clamped
+                c.b = clamped
+            }
+            return .color(c)
+        case .path, .resourceRef:
+            return base
+        }
+    }
+
+    private static func effectVec2Range(
+        effectID: String,
+        key: String,
+        minValue: Double?,
+        maxValue: Double?
+    ) -> ClosedRange<Double> {
+        if let minValue, let maxValue, maxValue > minValue {
+            return minValue...maxValue
+        }
+        switch (effectID, key) {
+        case (_, "center"), (_, "viewCenter"), (_, "tileCenter"):
+            return 0.0...1.0
+        case ("distort.transform", "scale"):
+            return 0.0...500.0
+        case ("distort.transform", "position"), ("distort.transform", "anchor"):
+            return -1500.0...1500.0
+        case ("distort.turbulent_displace", "offset"):
+            return -1000.0...1000.0
+        case ("fx.motion_curve_blur", "shift"):
+            return -2.0...2.0
+        default:
+            return -100.0...100.0
         }
     }
 
@@ -3051,7 +4311,10 @@ public final class EditorStore {
     public func openProject(_ target: Project) {
         pause()
         autoSaveWorkItem?.cancel()
+        audioAnalysisToken &+= 1
         audioAnalysisTask?.cancel()
+        audioAnalysisTask = nil
+        isAnalyzingAudio = false
         loadDocumentSilently(target)
         lastExportedVideoURL = nil
         lastExportError = nil
@@ -3060,7 +4323,7 @@ public final class EditorStore {
         bakeErrorByLayer.removeAll()
         waveformPeaks = []
         isEditorPresented = true
-        refreshAudioWaveformForCurrentProjectIfAvailable()
+        syncAudioWaveformStateAfterStateChange()
     }
 
     public func duplicateProject(_ target: Project) {
@@ -3096,7 +4359,11 @@ public final class EditorStore {
         let deletingActive = (document.project.id == id)
         if deletingActive {
             autoSaveWorkItem?.cancel()
+            audioAnalysisToken &+= 1
             audioAnalysisTask?.cancel()
+            audioAnalysisTask = nil
+            isAnalyzingAudio = false
+            waveformPeaks = []
         }
         projects.removeAll { $0.id == id }
         if deletingActive {
@@ -3106,6 +4373,7 @@ public final class EditorStore {
                 loadDocumentSilently(Self.makeStarterProject())
             }
             isEditorPresented = false
+            syncAudioWaveformStateAfterStateChange()
         }
         Task { [storage] in
             try? await storage.deleteProject(id: id)
@@ -3350,9 +4618,12 @@ public final class EditorStore {
         isTransformSliderEditing = false
         isEffectSliderEditing = false
         isLayerTrimming = false
+        isLayerTimelineDragging = false
         isActivelyRotating = false
         activeAnchorSnapPoint = nil
         activeGraphTarget = .transform(.positionY)
+        selectedTimelineKeyframeLayerID = nil
+        selectedTimelineKeyframeMembers = []
         lastScalarSnapKey = nil
         clearActiveSnapGuides()
         document = EditorDocument(project: target)
@@ -3378,28 +4649,41 @@ public final class EditorStore {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
+    private func syncAudioWaveformStateAfterStateChange() {
+        if !hasAudioLayers {
+            audioAnalysisToken &+= 1
+            audioAnalysisTask?.cancel()
+            audioAnalysisTask = nil
+            isAnalyzingAudio = false
+            waveformPeaks = []
+        } else {
+            refreshAudioWaveformForCurrentProjectIfAvailable()
+        }
+    }
+
     private func refreshAudioWaveformForCurrentProjectIfAvailable() {
-        let proj = project
-        guard let audioAsset = proj.assets.first(where: { $0.kind == .audio }) else {
+        guard let audioLayer = primaryAudioLayer,
+              case let .audio(assetID, _) = audioLayer.payload else {
+            audioAnalysisToken &+= 1
+            audioAnalysisTask?.cancel()
+            audioAnalysisTask = nil
+            isAnalyzingAudio = false
+            waveformPeaks = []
             return
         }
-        let localURL = storage.resolveAssetURL(for: audioAsset, projectID: proj.id)
-        guard FileManager.default.fileExists(atPath: localURL.path) else {
+        guard let localURL = resolvedAssetURL(for: assetID),
+              FileManager.default.fileExists(atPath: localURL.path) else {
+            waveformPeaks = []
             return
         }
-        let audioLayerID = activeComposition.layers.first(where: {
-            if case .audio(let id, _) = $0.payload { return id == audioAsset.id }
-            return false
-        })?.id
-        let shouldPopulateBeats = proj.beatMarkers.isEmpty
 
         audioAnalysisTask?.cancel()
         audioAnalysisTask = Task { @MainActor [weak self] in
             await self?.analyzeAudioAsset(
-                assetID: audioAsset.id,
-                layerID: audioLayerID,
+                assetID: assetID,
+                layerID: audioLayer.id,
                 url: localURL,
-                replaceAutoBeats: shouldPopulateBeats
+                replaceAutoBeats: false
             )
         }
     }
@@ -3412,39 +4696,115 @@ public final class EditorStore {
     ) async {
         #if canImport(AVFoundation) && canImport(CoreMedia)
         let targetProjectID = project.id
+        audioAnalysisToken &+= 1
+        let token = audioAnalysisToken
         isAnalyzingAudio = true
-        defer { isAnalyzingAudio = false }
+        defer {
+            if audioAnalysisToken == token {
+                isAnalyzingAudio = false
+            }
+        }
 
         do {
             let analysis = try await AudioWaveformAnalyzer.analyze(url: url, binCount: 180)
-            guard !Task.isCancelled, project.id == targetProjectID else { return }
+            guard !Task.isCancelled, audioAnalysisToken == token, project.id == targetProjectID else { return }
+
+            if let layerID {
+                guard activeComposition.layers.contains(where: { $0.id == layerID }) else {
+                    if !hasAudioLayers {
+                        waveformPeaks = []
+                    }
+                    return
+                }
+            } else {
+                guard hasAudioLayers else {
+                    waveformPeaks = []
+                    return
+                }
+            }
+
             waveformPeaks = analysis.peaks
 
-            document.mutate(label: "寫入音訊節拍分析") { proj in
-                if analysis.durationSeconds > 0 {
+            let existingAssetDuration = project.assets.first(where: { $0.id == assetID })?.duration?.seconds ?? 0.0
+            let needsDurationBackfill = analysis.durationSeconds > 0.05 && existingAssetDuration <= 0.05
+
+            guard replaceAutoBeats || needsDurationBackfill else { return }
+
+            let mutationLabel = replaceAutoBeats ? "寫入音訊節拍分析" : "更新音訊時長"
+            let didChange = document.mutate(label: mutationLabel) { proj in
+                guard let cIdx = Self.activeCompositionIndex(in: proj) else { return }
+                if let layerID, !proj.compositions[cIdx].layers.contains(where: { $0.id == layerID }) {
+                    return
+                }
+
+                if needsDurationBackfill {
                     let dur = RationalTime.fromSeconds(analysis.durationSeconds)
                     if let aIdx = proj.assets.firstIndex(where: { $0.id == assetID }) {
                         proj.assets[aIdx].duration = dur
                     }
                     if let layerID,
-                       let cIdx = Self.activeCompositionIndex(in: proj),
                        let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) {
-                        proj.compositions[cIdx].layers[lIdx].outPoint = dur
-                        if dur > proj.compositions[cIdx].duration {
-                            proj.compositions[cIdx].duration = dur
+                        let layerStart = proj.compositions[cIdx].layers[lIdx].startTime
+                        let newOut = layerStart + dur
+                        if newOut > proj.compositions[cIdx].layers[lIdx].inPoint {
+                            proj.compositions[cIdx].layers[lIdx].outPoint = newOut
+                            if newOut > proj.compositions[cIdx].duration {
+                                proj.compositions[cIdx].duration = newOut
+                            }
                         }
                     }
                 }
+
                 if replaceAutoBeats {
-                    let manualMarkers = proj.beatMarkers.filter { !$0.isAutoDetected }
-                    proj.beatMarkers = (manualMarkers + analysis.beatMarkers).sorted { $0.time < $1.time }
+                    let layerStartTime: RationalTime
+                    if let layerID,
+                       let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) {
+                        layerStartTime = proj.compositions[cIdx].layers[lIdx].startTime
+                    } else {
+                        layerStartTime = .zero
+                    }
+
+                    let keptMarkers = proj.beatMarkers.filter { marker in
+                        if !marker.isAutoDetected {
+                            return true
+                        }
+                        if let layerID {
+                            if marker.sourceLayerID == layerID || marker.sourceLayerID == nil {
+                                return false
+                            }
+                            return true
+                        }
+                        return false
+                    }
+
+                    let shiftedBeats = analysis.beatMarkers.map { beat in
+                        BeatMarker(
+                            id: beat.id,
+                            time: max(.zero, beat.time + layerStartTime),
+                            label: beat.label,
+                            isAutoDetected: true,
+                            colorHex: beat.colorHex,
+                            sourceLayerID: layerID
+                        )
+                    }
+
+                    proj.beatMarkers = (keptMarkers + shiftedBeats).sorted { $0.time < $1.time }
                 }
             }
-            documentRevision &+= 1
-            syncCurrentProjectInLobby()
-            scheduleAutoSave()
+
+            if didChange {
+                documentRevision &+= 1
+                syncCurrentProjectInLobby()
+                scheduleAutoSave()
+            }
+        } catch is CancellationError {
+            return
+        } catch AudioAnalysisError.cancelled {
+            return
         } catch {
-            lastMediaImportError = "音訊波形分析失敗：\(error.localizedDescription)"
+            if !Task.isCancelled && audioAnalysisToken == token {
+                lastMediaImportError = "音訊波形分析失敗：\(error.localizedDescription)"
+            }
         }
         #endif
     }
@@ -3465,6 +4825,18 @@ public final class EditorStore {
         if let eff = selectedEffectID,
            selectedLayer?.effects.contains(where: { $0.id == eff }) != true {
             selectedEffectID = selectedLayer?.effects.first?.id
+        }
+        if let kfLayerID = selectedTimelineKeyframeLayerID {
+            if let layer = layers.first(where: { $0.id == kfLayerID }) {
+                let validMembers = Set(timelineKeyframeClusters(for: layer).flatMap(\.members))
+                selectedTimelineKeyframeMembers = selectedTimelineKeyframeMembers.intersection(validMembers)
+                if selectedTimelineKeyframeMembers.isEmpty {
+                    selectedTimelineKeyframeLayerID = nil
+                }
+            } else {
+                selectedTimelineKeyframeLayerID = nil
+                selectedTimelineKeyframeMembers = []
+            }
         }
         syncCurrentProjectInLobby()
     }

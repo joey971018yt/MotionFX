@@ -108,18 +108,40 @@ public struct BeatMarker: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var label: String?
     public var isAutoDetected: Bool
     public var colorHex: String
+    public var sourceLayerID: UUID?
 
     public init(
         id: UUID = UUID(),
         time: RationalTime,
         label: String? = nil,
         isAutoDetected: Bool = false,
-        colorHex: String = "#FF453A"
+        colorHex: String = "#FF453A",
+        sourceLayerID: UUID? = nil
     ) {
         self.id = id
         self.time = time
         self.label = label
         self.isAutoDetected = isAutoDetected
         self.colorHex = colorHex
+        self.sourceLayerID = sourceLayerID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case time
+        case label
+        case isAutoDetected
+        case colorHex
+        case sourceLayerID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.time = try container.decode(RationalTime.self, forKey: .time)
+        self.label = try container.decodeIfPresent(String.self, forKey: .label)
+        self.isAutoDetected = try container.decodeIfPresent(Bool.self, forKey: .isAutoDetected) ?? false
+        self.colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex) ?? "#FF453A"
+        self.sourceLayerID = try container.decodeIfPresent(UUID.self, forKey: .sourceLayerID)
     }
 }
