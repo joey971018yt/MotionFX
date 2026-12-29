@@ -1,0 +1,209 @@
+import Foundation
+
+/// 時間軸磁吸目標類型（起點、合成尾端、播放頭、片段入出點、關鍵幀、節拍標記）。
+public enum TimelineSnapTargetKind: String, Sendable, Equatable, Hashable {
+    case origin
+    case compositionEnd
+    case playhead
+    case clipIn
+    case clipOut
+    case keyframe
+    case beatMarker
+}
+
+/// 時間軸單一磁吸候選目標點（單位：合成時間秒）。
+public struct TimelineSnapTarget: Sendable, Equatable, Hashable {
+    public let time: Double
+    public let kind: TimelineSnapTargetKind
+
+    public init(time: Double, kind: TimelineSnapTargetKind) {
+        self.time = time
+        self.kind = kind
+    }
+}
+
+/// 單時間點磁吸結果（供播放頭拖曳、片段修剪、關鍵幀拖曳與迷你時間軸使用）。
+public struct TimelineSnapResult: Sendable, Equatable {
+    public let snappedTime: Double
+    public let matchedTarget: TimelineSnapTarget?
+
+    public var didSnap: Bool {
+        matchedTarget != nil
+    }
+
+    public init(snappedTime: Double, matchedTarget: TimelineSnapTarget?) {
+        self.snappedTime = snappedTime
+        self.matchedTarget = matchedTarget
+    }
+}
+
+/// 片段移動雙邊（入點／出點）磁吸結果。
+public struct TimelineClipMoveSnapResult: Sendable, Equatable {
+    public enum Edge: String, Sendable, Equatable {
+        case leading
+        case trailing
+    }
+
+    public let snappedInTime: Double
+    public let matchedTarget: TimelineSnapTarget?
+    public let matchedEdge: Edge?
+
+    public var didSnap: Bool {
+        matchedTarget != nil
+    }
+
+    public init(
+        snappedInTime: Double,
+        matchedTarget: TimelineSnapTarget?,
+        matchedEdge: Edge?
+    ) {
+        self.snappedInTime = snappedInTime
+        self.matchedTarget = matchedTarget
+        self.matchedEdge = matchedEdge
+    }
+}
+
+/// 時間軸全域磁吸引擎（純 Swift、無 UI 框架依賴，支援單點磁吸與片段雙邊磁吸）。
+public enum TimelineSnapEngine {
+    /// 單時間點磁吸（播放頭、Trim 邊緣、關鍵幀拖曳、迷你時間軸）。
+    public static func snap(
+        rawTime: Double,
+        targets: [TimelineSnapTarget],
+        threshold: Double,
+        minTime: Double = 0.0,
+        maxTime: Double? = nil
+    ) -> TimelineSnapResult {
+        let lowerBound = minTime.isFinite ? minTime : 0.0
+        let upperBound: Double
+        if let maxTime, !maxTime.isNaN {
+            upperBound = max(lowerBound, maxTime)
+        } else {
+            upperBound = .infinity
+        }
+
+        let safeRaw = rawTime.isFinite ? rawTime : lowerBound
+        let clamped = min(max(safeRaw, lowerBound), upperBound)
+
+        guard threshold.isFinite, threshold > 0.0, !targets.isEmpty else {
+            return TimelineSnapResult(snappedTime: clamped, matchedTarget: nil)
+        }
+
+        let rangeEps = 1e-6
+        var bestTarget: TimelineSnapTarget?
+        var bestDist = Double.infinity
+
+        for target in targets {
+            guard target.time.isFinite else { continue }
+            guard target.time >= lowerBound - rangeEps,
+                  target.time <= upperBound + rangeEps else {
+                continue
+            }
+            let dist = abs(target.time - clamped)
+            guard dist <= threshold else { continue }
+            if bestTarget == nil || dist < bestDist {
+                bestDist = dist
+                bestTarget = target
+            }
+        }
+
+        if let bestTarget {
+            let snapped = min(max(bestTarget.time, lowerBound), upperBound)
+            return TimelineSnapResult(snappedTime: snapped, matchedTarget: bestTarget)
+        }
+        return TimelineSnapResult(snappedTime: clamped, matchedTarget: nil)
+    }
+
+    /// 片段長按移動雙邊磁吸：同時比對片段入點（leading）與出點（trailing）至所有候選目標的最短距離。
+    public static func snapClipMove(
+        rawInTime: Double,
+        duration: Double,
+        targets: [TimelineSnapTarget],
+        threshold: Double,
+        minInTime: Double = 0.0
+    ) -> TimelineClipMoveSnapResult {
+        let lowerBound = minInTime.isFinite ? minInTime : 0.0
+        let safeDuration = duration.isFinite ? max(0.0, duration) : 0.0
+        let safeRawIn = rawInTime.isFinite ? rawInTime : lowerBound
+        let clampedIn = max(lowerBound, safeRawIn)
+        let rawOut = clampedIn + safeDuration
+
+        guard threshold.isFinite, threshold > 0.0, !targets.isEmpty else {
+            return TimelineClipMoveSnapResult(
+                snappedInTime: clampedIn,
+                matchedTarget: nil,
+                matchedEdge: nil
+            )
+        }
+
+        let rangeEps = 1e-6
+        let tieEps = 1e-9
+        var bestTarget: TimelineSnapTarget?
+        var bestEdge: TimelineClipMoveSnapResult.Edge?
+        var bestCandidateIn = clampedIn
+        var bestDist = Double.infinity
+
+        func consider(
+            target: TimelineSnapTarget,
+            edge: TimelineClipMoveSnapResult.Edge,
+            candidateIn: Double,
+            dist: Double
+        ) {
+            guard dist <= threshold else { return }
+            let isBetter: Bool
+            if bestTarget == nil {
+                isBetter = true
+            } else if abs(dist - bestDist) <= tieEps {
+                isBetter = (edge == .leading && bestEdge == .trailing)
+            } else {
+                isBetter = dist < bestDist
+            }
+            if isBetter {
+                bestDist = dist
+                bestTarget = target
+                bestEdge = edge
+                bestCandidateIn = candidateIn
+            }
+        }
+
+        for target in targets {
+            guard target.time.isFinite else { continue }
+
+            // 1. 片段前緣（入點 leading）
+            if target.time >= lowerBound - rangeEps {
+                let leadingDist = abs(target.time - clampedIn)
+                consider(
+                    target: target,
+                    edge: .leading,
+                    candidateIn: target.time,
+                    dist: leadingDist
+                )
+            }
+
+            // 2. 片段後緣（出點 trailing -> 反推新入點為 target.time - safeDuration）
+            let trailingCandidateIn = target.time - safeDuration
+            if trailingCandidateIn >= lowerBound - rangeEps {
+                let trailingDist = abs(target.time - rawOut)
+                consider(
+                    target: target,
+                    edge: .trailing,
+                    candidateIn: trailingCandidateIn,
+                    dist: trailingDist
+                )
+            }
+        }
+
+        if let bestTarget, let bestEdge {
+            return TimelineClipMoveSnapResult(
+                snappedInTime: max(lowerBound, bestCandidateIn),
+                matchedTarget: bestTarget,
+                matchedEdge: bestEdge
+            )
+        }
+
+        return TimelineClipMoveSnapResult(
+            snappedInTime: clampedIn,
+            matchedTarget: nil,
+            matchedEdge: nil
+        )
+    }
+}

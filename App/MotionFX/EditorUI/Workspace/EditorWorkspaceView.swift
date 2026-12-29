@@ -33,6 +33,8 @@ public struct EditorWorkspaceView: View {
     @State private var mediaImportKind: AssetKind = .video
     @State private var showingNewTextSheet: Bool = false
     @State private var newTextContent: String = "MotionFX 標題"
+    @State private var graphSheetDetent: PresentationDetent = .large
+    @State private var velocitySheetDetent: PresentationDetent = .large
 
     @AppStorage("motionfx.layout.inspectorWidthRatio") private var inspectorWidthRatio: Double = 0.28
     @AppStorage("motionfx.layout.timelineHeightRatio") private var timelineHeightRatio: Double = 0.30
@@ -989,25 +991,37 @@ public struct EditorWorkspaceView: View {
             NavigationStack {
                 GraphEditorView(store: store)
                     .navigationTitle("曲線編輯器")
+                    #if canImport(UIKit)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("完成") { store.activeSheet = nil }
                         }
                     }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.medium, .large], selection: $graphSheetDetent)
+            .onAppear {
+                graphSheetDetent = .large
+            }
 
         case .velocityEditor:
             NavigationStack {
                 VelocityEditorView(store: store)
                     .navigationTitle("曲線變速")
+                    #if canImport(UIKit)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("完成") { store.activeSheet = nil }
                         }
                     }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.medium, .large], selection: $velocitySheetDetent)
+            .onAppear {
+                velocitySheetDetent = .large
+            }
 
         case .effectPicker:
             NavigationStack {

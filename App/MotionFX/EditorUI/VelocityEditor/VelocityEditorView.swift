@@ -24,6 +24,7 @@ public struct VelocityEditorView: View {
 
     @Bindable private var store: EditorStore
     @State private var selectedPointID: UUID?
+    @State private var isDraggingSpeedPoint: Bool = false
 
     public init(store: EditorStore) {
         self.store = store
@@ -78,21 +79,24 @@ public struct VelocityEditorView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 12) {
-            headerBar
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(spacing: 12) {
+                headerBar
 
-            if let layer = currentLayer {
-                modePicker(layer: layer)
-                curveCanvas(layer: layer)
-                sampleReadoutBar(layer: layer)
-                quickSpeedCapsules(layer: layer)
-                Divider().overlay(Color.white.opacity(0.08))
-                interpolationControls(layer: layer)
-            } else {
-                emptyState
+                if let layer = currentLayer {
+                    modePicker(layer: layer)
+                    curveCanvas(layer: layer)
+                    sampleReadoutBar(layer: layer)
+                    quickSpeedCapsules(layer: layer)
+                    Divider().overlay(Color.white.opacity(0.08))
+                    interpolationControls(layer: layer)
+                } else {
+                    emptyState
+                }
             }
+            .padding(14)
         }
-        .padding(14)
+        .scrollDisabled(isDraggingSpeedPoint)
         .background(Color(red: 0.08, green: 0.08, blue: 0.10))
         .foregroundStyle(Color.white)
     }
@@ -100,11 +104,21 @@ public struct VelocityEditorView: View {
     // MARK: - 頂部列
 
     private var headerBar: some View {
-        HStack {
-            Label("曲線變速編輯器", systemImage: "gauge.with.dots.needle.67percent")
-                .font(.headline)
+        HStack(spacing: 8) {
+            if store.activeSheet == .velocityEditor {
+                if let layer = currentLayer {
+                    Label(layer.name, systemImage: "gauge.with.dots.needle.67percent")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.white.opacity(0.78))
+                        .lineLimit(1)
+                }
+            } else {
+                Label("曲線變速編輯器", systemImage: "gauge.with.dots.needle.67percent")
+                    .font(.headline)
+                    .lineLimit(1)
+            }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             if let layer = currentLayer {
                 let sample = integrator.sampleRequest(
@@ -115,20 +129,10 @@ public struct VelocityEditorView: View {
                 Text(String(format: "%.2fx  src %.2fs", sample.instantSpeed, sample.sourceTime))
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Color.mint)
+                    .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Color.mint.opacity(0.14), in: Capsule())
-            }
-
-            if store.activeSheet == .velocityEditor {
-                Button {
-                    store.activeSheet = nil
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(Color.secondary)
-                }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -314,11 +318,14 @@ public struct VelocityEditorView: View {
                             .frame(width: isSelected ? 18 : 14, height: isSelected ? 18 : 14)
                             .overlay(Circle().stroke(Color.white, lineWidth: 2))
                             .shadow(color: Color.mint.opacity(0.5), radius: isSelected ? 6 : 2)
+                            .padding(8)
+                            .contentShape(Circle())
                             .position(ptPos)
                             .onTapGesture { selectedPointID = point.id }
-                            .gesture(
+                            .highPriorityGesture(
                                 DragGesture(minimumDistance: 0)
                                     .onChanged { gesture in
+                                        isDraggingSpeedPoint = true
                                         selectedPointID = point.id
                                         let nx = Double((gesture.location.x - rect.minX) / max(1, rect.width)).clamped(to: 0.0...1.0)
                                         let ny = Double((rect.maxY - gesture.location.y) / max(1, rect.height)).clamped(to: 0.0...1.0)
@@ -337,12 +344,15 @@ public struct VelocityEditorView: View {
                                             store.updateTimeRemap(layerID: layer.id, track: updated)
                                         }
                                     }
+                                    .onEnded { _ in
+                                        isDraggingSpeedPoint = false
+                                    }
                             )
                     }
                 }
             }
         }
-        .frame(minHeight: 190, maxHeight: 280)
+        .frame(minHeight: 200, idealHeight: 230, maxHeight: 280)
     }
 
     // MARK: - 真實 VelocityIntegrator 取樣與節拍統計列
@@ -358,14 +368,17 @@ public struct VelocityEditorView: View {
             $0.time.seconds >= layer.inPoint.seconds && $0.time.seconds <= layer.outPoint.seconds
         }
 
-        return HStack(spacing: 10) {
-            metricChip(label: "瞬時", value: String(format: "%.2fx", sample.instantSpeed), color: Color.mint)
-            metricChip(label: "影格", value: "F\(sample.sourceFrameIndex0)→F\(sample.sourceFrameIndex1)", color: Color.cyan)
-            metricChip(label: "小數 t", value: String(format: "%.3f", sample.fractionT), color: Color.white)
-            Spacer()
-            Label("\(beatsInClip.count) 節拍", systemImage: "bookmark.fill")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(beatsInClip.isEmpty ? Color.secondary : Color.red)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                metricChip(label: "瞬時", value: String(format: "%.2fx", sample.instantSpeed), color: Color.mint)
+                metricChip(label: "影格", value: "F\(sample.sourceFrameIndex0)→F\(sample.sourceFrameIndex1)", color: Color.cyan)
+                metricChip(label: "小數 t", value: String(format: "%.3f", sample.fractionT), color: Color.white)
+                Label("\(beatsInClip.count) 節拍", systemImage: "bookmark.fill")
+                    .font(.caption2.monospacedDigit())
+                    .lineLimit(1)
+                    .foregroundStyle(beatsInClip.isEmpty ? Color.secondary : Color.red)
+                    .padding(.horizontal, 6)
+            }
         }
     }
 
@@ -374,9 +387,11 @@ public struct VelocityEditorView: View {
             Text(label)
                 .font(.system(size: 9))
                 .foregroundStyle(Color.secondary)
+                .lineLimit(1)
             Text(value)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(color)
+                .lineLimit(1)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)

@@ -1022,4 +1022,272 @@ final class EditorCoreTests: XCTestCase {
         XCTAssertEqual(holdColor.evaluate(at: tMid).colorValue, RGBA(r: 1, g: 0, b: 0, a: 1))
         XCTAssertEqual(holdColor.evaluate(at: tEnd).colorValue, RGBA(r: 0, g: 1, b: 0, a: 1))
     }
+
+    func testBeatMarkerSourceLayerIDAndLegacyDecoding() throws {
+        let audioLayerID = UUID()
+        let autoMarker = BeatMarker(
+            time: .fromSeconds(1.25),
+            label: "Beat 1",
+            isAutoDetected: true,
+            colorHex: "#FF453A",
+            sourceLayerID: audioLayerID
+        )
+        let manualMarker = BeatMarker(
+            time: .fromSeconds(2.5),
+            label: "Drop"
+        )
+        XCTAssertEqual(autoMarker.sourceLayerID, audioLayerID)
+        XCTAssertNil(manualMarker.sourceLayerID)
+        XCTAssertFalse(manualMarker.isAutoDetected)
+        XCTAssertEqual(manualMarker.colorHex, "#FF453A")
+
+        // Round-trip encode/decode BeatMarker with and without sourceLayerID
+        let encodedAuto = try JSONEncoder().encode(autoMarker)
+        let decodedAuto = try JSONDecoder().decode(BeatMarker.self, from: encodedAuto)
+        XCTAssertEqual(decodedAuto, autoMarker)
+        XCTAssertEqual(decodedAuto.sourceLayerID, audioLayerID)
+
+        let encodedManual = try JSONEncoder().encode(manualMarker)
+        let decodedManual = try JSONDecoder().decode(BeatMarker.self, from: encodedManual)
+        XCTAssertEqual(decodedManual, manualMarker)
+        XCTAssertNil(decodedManual.sourceLayerID)
+
+        // Legacy BeatMarker JSON missing sourceLayerID
+        var autoJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: encodedAuto) as? [String: Any])
+        autoJSON.removeValue(forKey: "sourceLayerID")
+        let legacyNoSourceData = try JSONSerialization.data(withJSONObject: autoJSON)
+        let decodedLegacyNoSource = try JSONDecoder().decode(BeatMarker.self, from: legacyNoSourceData)
+        XCTAssertEqual(decodedLegacyNoSource.id, autoMarker.id)
+        XCTAssertEqual(decodedLegacyNoSource.time, autoMarker.time)
+        XCTAssertEqual(decodedLegacyNoSource.label, "Beat 1")
+        XCTAssertTrue(decodedLegacyNoSource.isAutoDetected)
+        XCTAssertEqual(decodedLegacyNoSource.colorHex, "#FF453A")
+        XCTAssertNil(decodedLegacyNoSource.sourceLayerID)
+
+        // Minimal legacy BeatMarker JSON missing label, isAutoDetected, colorHex, and sourceLayerID
+        autoJSON.removeValue(forKey: "label")
+        autoJSON.removeValue(forKey: "isAutoDetected")
+        autoJSON.removeValue(forKey: "colorHex")
+        let minimalLegacyData = try JSONSerialization.data(withJSONObject: autoJSON)
+        let decodedMinimal = try JSONDecoder().decode(BeatMarker.self, from: minimalLegacyData)
+        XCTAssertEqual(decodedMinimal.id, autoMarker.id)
+        XCTAssertEqual(decodedMinimal.time, autoMarker.time)
+        XCTAssertNil(decodedMinimal.label)
+        XCTAssertFalse(decodedMinimal.isAutoDetected)
+        XCTAssertEqual(decodedMinimal.colorHex, "#FF453A")
+        XCTAssertNil(decodedMinimal.sourceLayerID)
+
+        // Full Project round-trip and legacy Project JSON without beatMarkers[].sourceLayerID
+        let project = Project(
+            name: "BeatMarkerProject",
+            beatMarkers: [autoMarker, manualMarker]
+        )
+        let encodedProject = try SchemaMigrator.encodeProject(project, prettyPrinted: false)
+        let (roundTrippedProject, _) = try SchemaMigrator.migrateIfNeeded(projectData: encodedProject)
+        XCTAssertEqual(roundTrippedProject.beatMarkers.count, 2)
+        XCTAssertEqual(roundTrippedProject.beatMarkers[0].sourceLayerID, audioLayerID)
+        XCTAssertNil(roundTrippedProject.beatMarkers[1].sourceLayerID)
+
+        var projectJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: encodedProject) as? [String: Any])
+        if var markers = projectJSON["beatMarkers"] as? [[String: Any]] {
+            for idx in markers.indices {
+                markers[idx].removeValue(forKey: "sourceLayerID")
+            }
+            projectJSON["beatMarkers"] = markers
+        }
+        let legacyProjectData = try JSONSerialization.data(withJSONObject: projectJSON)
+        let (decodedLegacyProject, _) = try SchemaMigrator.migrateIfNeeded(projectData: legacyProjectData)
+        XCTAssertEqual(decodedLegacyProject.beatMarkers.count, 2)
+        XCTAssertNil(decodedLegacyProject.beatMarkers[0].sourceLayerID)
+        XCTAssertTrue(decodedLegacyProject.beatMarkers[0].isAutoDetected)
+        XCTAssertNil(decodedLegacyProject.beatMarkers[1].sourceLayerID)
+    }
+
+    func testTimelineSnapEnginePointAndClipMoveSnapping() {
+        let allTargets: [TimelineSnapTarget] = [
+            TimelineSnapTarget(time: 0.0, kind: .origin),
+            TimelineSnapTarget(time: 1.5, kind: .clipIn),
+            TimelineSnapTarget(time: 2.75, kind: .keyframe),
+            TimelineSnapTarget(time: 4.2, kind: .playhead),
+            TimelineSnapTarget(time: 5.6, kind: .beatMarker),
+            TimelineSnapTarget(time: 7.8, kind: .clipOut),
+            TimelineSnapTarget(time: 10.0, kind: .compositionEnd)
+        ]
+
+        // 1. Snapping to all 7 TimelineSnapTargetKind types
+        for target in allTargets {
+            let raw = target.time == 10.0 ? target.time - 0.04 : target.time + 0.04
+            let result = TimelineSnapEngine.snap(
+                rawTime: raw,
+                targets: allTargets,
+                threshold: 0.1,
+                minTime: 0.0,
+                maxTime: 10.0
+            )
+            XCTAssertTrue(result.didSnap)
+            XCTAssertEqual(result.matchedTarget, target)
+            XCTAssertEqual(result.snappedTime, target.time, accuracy: 1e-9)
+        }
+
+        // 2. Closest target wins when multiple targets fall inside threshold
+        let denseTargets: [TimelineSnapTarget] = [
+            TimelineSnapTarget(time: 2.0, kind: .clipIn),
+            TimelineSnapTarget(time: 2.06, kind: .keyframe)
+        ]
+        let closest = TimelineSnapEngine.snap(rawTime: 2.04, targets: denseTargets, threshold: 0.1)
+        XCTAssertTrue(closest.didSnap)
+        XCTAssertEqual(closest.matchedTarget, denseTargets[1])
+        XCTAssertEqual(closest.snappedTime, 2.06, accuracy: 1e-9)
+
+        // 3. Threshold miss, zero threshold, empty targets, and non-finite targets
+        let miss = TimelineSnapEngine.snap(
+            rawTime: 3.5,
+            targets: allTargets,
+            threshold: 0.1,
+            minTime: 0.0,
+            maxTime: 10.0
+        )
+        XCTAssertFalse(miss.didSnap)
+        XCTAssertNil(miss.matchedTarget)
+        XCTAssertEqual(miss.snappedTime, 3.5, accuracy: 1e-9)
+
+        let zeroThreshold = TimelineSnapEngine.snap(rawTime: 1.52, targets: allTargets, threshold: 0.0)
+        XCTAssertFalse(zeroThreshold.didSnap)
+        XCTAssertEqual(zeroThreshold.snappedTime, 1.52, accuracy: 1e-9)
+
+        let emptyTargets = TimelineSnapEngine.snap(rawTime: 1.52, targets: [], threshold: 0.1)
+        XCTAssertFalse(emptyTargets.didSnap)
+        XCTAssertEqual(emptyTargets.snappedTime, 1.52, accuracy: 1e-9)
+
+        let nonFiniteResult = TimelineSnapEngine.snap(
+            rawTime: 3.0,
+            targets: [
+                TimelineSnapTarget(time: .nan, kind: .beatMarker),
+                TimelineSnapTarget(time: .infinity, kind: .clipOut)
+            ],
+            threshold: 1.0
+        )
+        XCTAssertFalse(nonFiniteResult.didSnap)
+        XCTAssertEqual(nonFiniteResult.snappedTime, 3.0, accuracy: 1e-9)
+
+        // 4. Min/max clamping and rejection of out-of-range targets
+        let clampedLow = TimelineSnapEngine.snap(
+            rawTime: -0.5,
+            targets: [TimelineSnapTarget(time: 1.5, kind: .clipIn)],
+            threshold: 0.1,
+            minTime: 0.0,
+            maxTime: 10.0
+        )
+        XCTAssertFalse(clampedLow.didSnap)
+        XCTAssertEqual(clampedLow.snappedTime, 0.0, accuracy: 1e-9)
+
+        let outOfMaxRange = TimelineSnapEngine.snap(
+            rawTime: 15.0,
+            targets: [TimelineSnapTarget(time: 10.05, kind: .clipOut)],
+            threshold: 0.2,
+            minTime: 0.0,
+            maxTime: 10.0
+        )
+        XCTAssertFalse(outOfMaxRange.didSnap)
+        XCTAssertEqual(outOfMaxRange.snappedTime, 10.0, accuracy: 1e-9)
+
+        let outOfMinRange = TimelineSnapEngine.snap(
+            rawTime: 1.98,
+            targets: [TimelineSnapTarget(time: 1.95, kind: .keyframe)],
+            threshold: 0.2,
+            minTime: 2.0,
+            maxTime: 10.0
+        )
+        XCTAssertFalse(outOfMinRange.didSnap)
+        XCTAssertEqual(outOfMinRange.snappedTime, 2.0, accuracy: 1e-9)
+
+        // 5. Dual-edge snapClipMove: leading vs trailing edge selection
+        let leadingSnap = TimelineSnapEngine.snapClipMove(
+            rawInTime: 1.46,
+            duration: 2.0,
+            targets: allTargets,
+            threshold: 0.1
+        )
+        XCTAssertTrue(leadingSnap.didSnap)
+        XCTAssertEqual(leadingSnap.matchedEdge, .leading)
+        XCTAssertEqual(leadingSnap.matchedTarget, TimelineSnapTarget(time: 1.5, kind: .clipIn))
+        XCTAssertEqual(leadingSnap.snappedInTime, 1.5, accuracy: 1e-9)
+
+        let trailingSnap = TimelineSnapEngine.snapClipMove(
+            rawInTime: 2.16,
+            duration: 2.0,
+            targets: allTargets,
+            threshold: 0.1
+        )
+        XCTAssertTrue(trailingSnap.didSnap)
+        XCTAssertEqual(trailingSnap.matchedEdge, .trailing)
+        XCTAssertEqual(trailingSnap.matchedTarget, TimelineSnapTarget(time: 4.2, kind: .playhead))
+        XCTAssertEqual(trailingSnap.snappedInTime, 2.2, accuracy: 1e-9)
+
+        // Both edges inside threshold: closer edge wins
+        let dualTargets: [TimelineSnapTarget] = [
+            TimelineSnapTarget(time: 1.0, kind: .clipIn),
+            TimelineSnapTarget(time: 3.04, kind: .beatMarker)
+        ]
+        let trailingCloser = TimelineSnapEngine.snapClipMove(
+            rawInTime: 1.06,
+            duration: 2.0,
+            targets: dualTargets,
+            threshold: 0.1
+        )
+        XCTAssertEqual(trailingCloser.matchedEdge, .trailing)
+        XCTAssertEqual(trailingCloser.matchedTarget, dualTargets[1])
+        XCTAssertEqual(trailingCloser.snappedInTime, 1.04, accuracy: 1e-9)
+
+        let leadingCloser = TimelineSnapEngine.snapClipMove(
+            rawInTime: 1.01,
+            duration: 2.0,
+            targets: dualTargets,
+            threshold: 0.1
+        )
+        XCTAssertEqual(leadingCloser.matchedEdge, .leading)
+        XCTAssertEqual(leadingCloser.matchedTarget, dualTargets[0])
+        XCTAssertEqual(leadingCloser.snappedInTime, 1.0, accuracy: 1e-9)
+
+        // Equal distance tie-break favors leading edge even when trailing target appears first
+        let tieTargets: [TimelineSnapTarget] = [
+            TimelineSnapTarget(time: 4.0, kind: .clipOut),
+            TimelineSnapTarget(time: 1.0, kind: .clipIn)
+        ]
+        let tieResult = TimelineSnapEngine.snapClipMove(
+            rawInTime: 1.05,
+            duration: 3.0,
+            targets: tieTargets,
+            threshold: 0.1
+        )
+        XCTAssertEqual(tieResult.matchedEdge, .leading)
+        XCTAssertEqual(tieResult.matchedTarget, tieTargets[1])
+        XCTAssertEqual(tieResult.snappedInTime, 1.0, accuracy: 1e-9)
+
+        // Trailing target that would place inTime below minInTime must be ignored
+        let illegalTrailing = TimelineSnapEngine.snapClipMove(
+            rawInTime: 0.02,
+            duration: 2.0,
+            targets: [TimelineSnapTarget(time: 1.98, kind: .keyframe)],
+            threshold: 0.1,
+            minInTime: 0.0
+        )
+        XCTAssertFalse(illegalTrailing.didSnap)
+        XCTAssertNil(illegalTrailing.matchedTarget)
+        XCTAssertNil(illegalTrailing.matchedEdge)
+        XCTAssertEqual(illegalTrailing.snappedInTime, 0.02, accuracy: 1e-9)
+
+        // Negative rawInTime clamps to minInTime when no snap matches
+        let clampedClipMiss = TimelineSnapEngine.snapClipMove(
+            rawInTime: -1.0,
+            duration: 2.0,
+            targets: [TimelineSnapTarget(time: 5.0, kind: .beatMarker)],
+            threshold: 0.1,
+            minInTime: 0.0
+        )
+        XCTAssertFalse(clampedClipMiss.didSnap)
+        XCTAssertNil(clampedClipMiss.matchedTarget)
+        XCTAssertNil(clampedClipMiss.matchedEdge)
+        XCTAssertEqual(clampedClipMiss.snappedInTime, 0.0, accuracy: 1e-9)
+    }
 }

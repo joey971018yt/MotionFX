@@ -112,173 +112,178 @@ public struct InspectorPanelView: View {
             // 圖層摘要與互動時長控制卡
             layerTimingCard(layer: layer)
 
-            // 混合模式與動態模糊
-            VStack(spacing: 10) {
-                HStack {
-                    Text("混合模式")
-                        .font(.subheadline)
-                    Spacer()
-                    Picker("混合模式", selection: Binding(
-                        get: { layer.blendMode },
-                        set: { newMode in
-                            mutateLayer(layer.id, label: "變更混合模式") { $0.blendMode = newMode }
-                        }
-                    )) {
-                        ForEach(BlendMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
-
-                Toggle(isOn: Binding(
-                    get: { layer.isMotionBlurEnabled },
-                    set: { store.updateMotionBlur(layerID: layer.id, enabled: $0) }
-                )) {
-                    Label("動態模糊 (Motion Blur)", systemImage: "wind")
-                        .font(.subheadline)
-                }
-                .tint(.orange)
-            }
-            .padding(12)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-
-            // Transform 控制區（含磁吸開關、獨立位置/縮放 X/Y 分離與即時參數吸附）
-            transformCard(layer: layer)
-
-            // 翻轉與倒放控制區
-            VStack(alignment: .leading, spacing: 10) {
-                Text("翻轉與倒放")
-                    .font(.subheadline.weight(.semibold))
-
-                HStack(spacing: 8) {
-                    Button {
-                        store.toggleFlipHorizontal(layerID: layer.id)
-                    } label: {
-                        Label("水平反轉", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-                            .font(.caption.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(layer.transform.flipHorizontal ? .cyan : .gray)
-
-                    Button {
-                        store.toggleFlipVertical(layerID: layer.id)
-                    } label: {
-                        Label("垂直反轉", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down")
-                            .font(.caption.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(layer.transform.flipVertical ? .cyan : .gray)
-                }
-
-                if layer.type == .video || layer.type == .audio || layer.type == .precomp {
-                    Toggle(isOn: Binding(
-                        get: { layer.isReversed },
-                        set: { newVal in
-                            if newVal != layer.isReversed {
-                                store.toggleReverseLayer(layerID: layer.id)
+            if layer.type == .audio {
+                // 音訊專屬控制卡（靜音／啟用、音量 dB、節拍標記管理）
+                audioControlsCard(layer: layer)
+            } else {
+                // 混合模式與動態模糊
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("混合模式")
+                            .font(.subheadline)
+                        Spacer()
+                        Picker("混合模式", selection: Binding(
+                            get: { layer.blendMode },
+                            set: { newMode in
+                                mutateLayer(layer.id, label: "變更混合模式") { $0.blendMode = newMode }
+                            }
+                        )) {
+                            ForEach(BlendMode.allCases, id: \.self) { mode in
+                                Text(mode.rawValue).tag(mode)
                             }
                         }
+                        .pickerStyle(.menu)
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { layer.isMotionBlurEnabled },
+                        set: { store.updateMotionBlur(layerID: layer.id, enabled: $0) }
                     )) {
-                        Label("片段倒放 (Reverse)", systemImage: "backward.fill")
+                        Label("動態模糊 (Motion Blur)", systemImage: "wind")
                             .font(.subheadline)
                     }
-                    .tint(.purple)
-                }
-            }
-            .padding(12)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-
-            // 素材裁切 (Crop) 控制區
-            if layer.type != .audio && layer.type != .null && layer.type != .adjustment {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("素材裁切 (Crop)")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Button {
-                            store.resetCrop(layerID: layer.id)
-                        } label: {
-                            Label("重置", systemImage: "arrow.counterclockwise")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .tint(.cyan)
-                        .disabled(layer.transform.crop.isZero)
-                        .accessibilityLabel("重置素材裁切")
-                    }
-
-                    numericSliderRow(
-                        label: "上",
-                        value: Binding(
-                            get: { layer.transform.crop.top * 100.0 },
-                            set: { v in
-                                mutateLayer(layer.id, label: "調整上邊裁切") { target in
-                                    let clamped = (v / 100.0).clamped(to: 0.0...0.95)
-                                    target.transform.crop.top = min(clamped, 0.95 - target.transform.crop.bottom)
-                                }
-                            }
-                        ),
-                        range: 0...95,
-                        unit: "%",
-                        defaultValue: 0.0
-                    )
-
-                    numericSliderRow(
-                        label: "下",
-                        value: Binding(
-                            get: { layer.transform.crop.bottom * 100.0 },
-                            set: { v in
-                                mutateLayer(layer.id, label: "調整下邊裁切") { target in
-                                    let clamped = (v / 100.0).clamped(to: 0.0...0.95)
-                                    target.transform.crop.bottom = min(clamped, 0.95 - target.transform.crop.top)
-                                }
-                            }
-                        ),
-                        range: 0...95,
-                        unit: "%",
-                        defaultValue: 0.0
-                    )
-
-                    numericSliderRow(
-                        label: "左",
-                        value: Binding(
-                            get: { layer.transform.crop.left * 100.0 },
-                            set: { v in
-                                mutateLayer(layer.id, label: "調整左邊裁切") { target in
-                                    let clamped = (v / 100.0).clamped(to: 0.0...0.95)
-                                    target.transform.crop.left = min(clamped, 0.95 - target.transform.crop.right)
-                                }
-                            }
-                        ),
-                        range: 0...95,
-                        unit: "%",
-                        defaultValue: 0.0
-                    )
-
-                    numericSliderRow(
-                        label: "右",
-                        value: Binding(
-                            get: { layer.transform.crop.right * 100.0 },
-                            set: { v in
-                                mutateLayer(layer.id, label: "調整右邊裁切") { target in
-                                    let clamped = (v / 100.0).clamped(to: 0.0...0.95)
-                                    target.transform.crop.right = min(clamped, 0.95 - target.transform.crop.left)
-                                }
-                            }
-                        ),
-                        range: 0...95,
-                        unit: "%",
-                        defaultValue: 0.0
-                    )
+                    .tint(.orange)
                 }
                 .padding(12)
                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+
+                // Transform 控制區（含磁吸開關、獨立位置/縮放 X/Y 分離與即時參數吸附）
+                transformCard(layer: layer)
+
+                // 翻轉與倒放控制區
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("翻轉與倒放")
+                        .font(.subheadline.weight(.semibold))
+
+                    HStack(spacing: 8) {
+                        Button {
+                            store.toggleFlipHorizontal(layerID: layer.id)
+                        } label: {
+                            Label("水平反轉", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(layer.transform.flipHorizontal ? .cyan : .gray)
+
+                        Button {
+                            store.toggleFlipVertical(layerID: layer.id)
+                        } label: {
+                            Label("垂直反轉", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(layer.transform.flipVertical ? .cyan : .gray)
+                    }
+
+                    if layer.type == .video || layer.type == .precomp {
+                        Toggle(isOn: Binding(
+                            get: { layer.isReversed },
+                            set: { newVal in
+                                if newVal != layer.isReversed {
+                                    store.toggleReverseLayer(layerID: layer.id)
+                                }
+                            }
+                        )) {
+                            Label("片段倒放 (Reverse)", systemImage: "backward.fill")
+                                .font(.subheadline)
+                        }
+                        .tint(.purple)
+                    }
+                }
+                .padding(12)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+
+                // 素材裁切 (Crop) 控制區
+                if layer.type != .null && layer.type != .adjustment {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("素材裁切 (Crop)")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Button {
+                                store.resetCrop(layerID: layer.id)
+                            } label: {
+                                Label("重置", systemImage: "arrow.counterclockwise")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .tint(.cyan)
+                            .disabled(layer.transform.crop.isZero)
+                            .accessibilityLabel("重置素材裁切")
+                        }
+
+                        numericSliderRow(
+                            label: "上",
+                            value: Binding(
+                                get: { layer.transform.crop.top * 100.0 },
+                                set: { v in
+                                    mutateLayer(layer.id, label: "調整上邊裁切") { target in
+                                        let clamped = (v / 100.0).clamped(to: 0.0...0.95)
+                                        target.transform.crop.top = min(clamped, 0.95 - target.transform.crop.bottom)
+                                    }
+                                }
+                            ),
+                            range: 0...95,
+                            unit: "%",
+                            defaultValue: 0.0
+                        )
+
+                        numericSliderRow(
+                            label: "下",
+                            value: Binding(
+                                get: { layer.transform.crop.bottom * 100.0 },
+                                set: { v in
+                                    mutateLayer(layer.id, label: "調整下邊裁切") { target in
+                                        let clamped = (v / 100.0).clamped(to: 0.0...0.95)
+                                        target.transform.crop.bottom = min(clamped, 0.95 - target.transform.crop.top)
+                                    }
+                                }
+                            ),
+                            range: 0...95,
+                            unit: "%",
+                            defaultValue: 0.0
+                        )
+
+                        numericSliderRow(
+                            label: "左",
+                            value: Binding(
+                                get: { layer.transform.crop.left * 100.0 },
+                                set: { v in
+                                    mutateLayer(layer.id, label: "調整左邊裁切") { target in
+                                        let clamped = (v / 100.0).clamped(to: 0.0...0.95)
+                                        target.transform.crop.left = min(clamped, 0.95 - target.transform.crop.right)
+                                    }
+                                }
+                            ),
+                            range: 0...95,
+                            unit: "%",
+                            defaultValue: 0.0
+                        )
+
+                        numericSliderRow(
+                            label: "右",
+                            value: Binding(
+                                get: { layer.transform.crop.right * 100.0 },
+                                set: { v in
+                                    mutateLayer(layer.id, label: "調整右邊裁切") { target in
+                                        let clamped = (v / 100.0).clamped(to: 0.0...0.95)
+                                        target.transform.crop.right = min(clamped, 0.95 - target.transform.crop.left)
+                                    }
+                                }
+                            ),
+                            range: 0...95,
+                            unit: "%",
+                            defaultValue: 0.0
+                        )
+                    }
+                    .padding(12)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                }
             }
 
             // 刪除所選素材片段
@@ -295,6 +300,164 @@ public struct InspectorPanelView: View {
         } else {
             noLayerSelectedCard
         }
+    }
+
+    private func audioControlsCard(layer: Layer) -> some View {
+        let currentVolumeDB: Double = {
+            if case .audio(_, let volumeDB) = layer.payload {
+                return volumeDB
+            }
+            return 0.0
+        }()
+        let allBeats = store.project.beatMarkers
+        let totalBeatCount = allBeats.count
+        let layerAutoBeatCount = allBeats.filter {
+            $0.sourceLayerID == layer.id || ($0.isAutoDetected && $0.sourceLayerID == nil)
+        }.count
+        let manualBeatCount = allBeats.filter { !$0.isAutoDetected }.count
+        let isMuted = !layer.isEnabled
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Label("音訊控制 (Audio)", systemImage: "waveform")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(isMuted ? "已靜音" : "啟用中")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(isMuted ? Color.orange : Color.teal)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        (isMuted ? Color.orange : Color.teal).opacity(0.18),
+                        in: Capsule()
+                    )
+            }
+
+            Toggle(isOn: Binding(
+                get: { layer.isEnabled },
+                set: { newVal in
+                    if newVal != layer.isEnabled {
+                        store.toggleLayerEnabled(layerID: layer.id)
+                    }
+                }
+            )) {
+                Label(
+                    layer.isEnabled ? "啟用音訊" : "靜音（已停用音訊）",
+                    systemImage: layer.isEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
+                )
+                .font(.subheadline)
+            }
+            .tint(.teal)
+            .disabled(layer.isLocked)
+
+            numericSliderRow(
+                label: "音量",
+                value: Binding(
+                    get: { currentVolumeDB.clamped(to: -60.0...12.0) },
+                    set: { newDB in
+                        store.updateAudioVolume(layerID: layer.id, volumeDB: newDB)
+                    }
+                ),
+                range: -60.0...12.0,
+                unit: " dB",
+                defaultValue: 0.0,
+                onReset: {
+                    store.updateAudioVolume(layerID: layer.id, volumeDB: 0.0)
+                },
+                onEditingChanged: { editing in
+                    if editing {
+                        store.beginTransformSliderEdit(label: "調整音訊音量")
+                    } else {
+                        store.endTransformSliderEdit()
+                    }
+                }
+            )
+            .disabled(layer.isLocked)
+            .opacity(layer.isLocked ? 0.5 : (isMuted ? 0.65 : 1.0))
+
+            Divider().overlay(Color.white.opacity(0.08))
+
+            // 節拍標記管理 (Beat Markers)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Label("節拍標記管理", systemImage: "metronome.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.white.opacity(0.92))
+                    Spacer()
+                    Text("目前節拍點：\(totalBeatCount) 個")
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(totalBeatCount > 0 ? Color.red.opacity(0.95) : Color.secondary)
+                }
+
+                Text("時間軸上的紅色標記線為音訊節拍點，可供播放頭、片段與關鍵幀磁吸對齊；移除音訊時，此音訊自動偵測的節拍點會一併清除。")
+                    .font(.caption2)
+                    .foregroundStyle(Color.white.opacity(0.60))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if totalBeatCount > 0 {
+                    Text("此音訊自動偵測：\(layerAutoBeatCount) 個 · 手動標記：\(manualBeatCount) 個")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.55))
+                }
+
+                Button {
+                    store.detectBeatsForAudioLayer(layerID: layer.id)
+                } label: {
+                    HStack(spacing: 6) {
+                        if store.isAnalyzingAudio {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("正在偵測節拍點…")
+                        } else {
+                            Text("🎵 自動偵測節拍點")
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(.cyan)
+                .disabled(store.isAnalyzingAudio || layer.isLocked)
+
+                Button(role: .destructive) {
+                    store.clearAutoBeatMarkers(forLayerID: layer.id)
+                } label: {
+                    Label("清除節拍點", systemImage: "xmark.circle")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(.red)
+                .disabled(layerAutoBeatCount == 0 || store.isAnalyzingAudio)
+
+                if totalBeatCount > layerAutoBeatCount {
+                    Button(role: .destructive) {
+                        store.clearAllBeatMarkers()
+                    } label: {
+                        Label("清除全部節拍點（含手動，共 \(totalBeatCount) 個）", systemImage: "trash")
+                            .font(.caption2.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(.orange)
+                    .disabled(store.isAnalyzingAudio)
+                }
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
+            )
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func layerTimingCard(layer: Layer) -> some View {
@@ -1218,70 +1381,32 @@ public struct InspectorPanelView: View {
         let hasPrev = kfTimes.contains { $0 < localTime.seconds - 0.005 }
         let hasNext = kfTimes.contains { $0 > localTime.seconds + 0.005 }
 
-        return HStack(spacing: 6) {
-            Button {
+        return keyframeControlBar(
+            hasKeyframes: hasKeyframes,
+            isOnKeyframe: isOnKeyframe,
+            hasPrev: hasPrev,
+            hasNext: hasNext,
+            keyframeCount: kfTimes.count,
+            showCountBadge: true,
+            showCurveButton: true,
+            stopwatchAccessibilityLabel: "\(channel.rawValue) 關鍵幀碼錶",
+            curveAccessibilityLabel: "編輯 \(channel.rawValue) 曲線",
+            onToggleAnimation: {
                 store.toggleTransformAnimation(layerID: layer.id, channel: channel)
-            } label: {
-                Image(systemName: "timer")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(hasKeyframes ? Color.cyan : Color.white.opacity(0.35))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(channel.rawValue) 關鍵幀碼錶")
-
-            if hasKeyframes {
-                Button {
-                    store.stepToTransformKeyframe(layerID: layer.id, channel: channel, next: false)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(hasPrev ? Color.white.opacity(0.85) : Color.white.opacity(0.20))
-                }
-                .buttonStyle(.plain)
-                .disabled(!hasPrev)
-
-                Button {
-                    store.toggleTransformKeyframe(layerID: layer.id, channel: channel)
-                } label: {
-                    Image(systemName: isOnKeyframe ? "diamond.fill" : "diamond")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(isOnKeyframe ? Color.yellow : Color.cyan)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.stepToTransformKeyframe(layerID: layer.id, channel: channel, next: true)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(hasNext ? Color.white.opacity(0.85) : Color.white.opacity(0.20))
-                }
-                .buttonStyle(.plain)
-                .disabled(!hasNext)
-
-                Text("\(kfTimes.count)")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(Color.yellow.opacity(0.85))
-            }
-
-            Spacer()
-
-            Button {
+            },
+            onStepPrev: {
+                store.stepToTransformKeyframe(layerID: layer.id, channel: channel, next: false)
+            },
+            onToggleKeyframe: {
+                store.toggleTransformKeyframe(layerID: layer.id, channel: channel)
+            },
+            onStepNext: {
+                store.stepToTransformKeyframe(layerID: layer.id, channel: channel, next: true)
+            },
+            onOpenCurve: {
                 store.openGraphEditor(for: .transform(channel))
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                        .font(.system(size: 9, weight: .semibold))
-                    if kfTimes.count >= 2 {
-                        Text("曲線")
-                            .font(.system(size: 9, weight: .semibold))
-                    }
-                }
-                .foregroundStyle(kfTimes.count >= 2 ? Color.cyan : Color.white.opacity(0.35))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("編輯 \(channel.rawValue) 曲線")
-        }
+        )
         .padding(.top, 2)
     }
 
@@ -1481,6 +1606,32 @@ public struct InspectorPanelView: View {
 
                 Spacer(minLength: 2)
 
+                // 直接刪除特效按鈕（醒目紅色垃圾桶，支援 Undo 復原）
+                Button {
+                    expandedEffectIDs.remove(effect.id)
+                    if editingNumericParamKey?.hasPrefix(effect.id.uuidString) == true {
+                        editingNumericParamKey = nil
+                        isNumericParamFieldFocused = false
+                    }
+                    store.removeEffect(layerID: layer.id, effectID: effect.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.red)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.red.opacity(0.15))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(Color.red.opacity(0.35), lineWidth: 0.75)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("刪除此特效")
+
                 Menu {
                     Button {
                         store.moveEffect(layerID: layer.id, effectID: effect.id, offset: -1)
@@ -1512,24 +1663,42 @@ public struct InspectorPanelView: View {
 
                     Button(role: .destructive) {
                         expandedEffectIDs.remove(effect.id)
+                        if editingNumericParamKey?.hasPrefix(effect.id.uuidString) == true {
+                            editingNumericParamKey = nil
+                            isNumericParamFieldFocused = false
+                        }
                         store.removeEffect(layerID: layer.id, effectID: effect.id)
                     } label: {
                         Label("刪除特效", systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
-                        .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.65))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .frame(width: 30, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.white.opacity(0.08))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
+                        )
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("更多特效操作")
 
                 Button {
                     toggleEffectExpanded(effect.id, layerEffectsCount: layer.effects.count)
                 } label: {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption)
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.secondary)
+                        .frame(width: 28, height: 30)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "收合特效參數" : "展開特效參數")
             }
 
             if isExpanded, let desc = descriptor {
@@ -1579,129 +1748,125 @@ public struct InspectorPanelView: View {
         let isOnKeyframe = keyframes.contains { abs($0.time.seconds - localTime.seconds) < 0.005 }
         let hasPrev = keyframes.contains { $0.time.seconds < localTime.seconds - 0.005 }
         let hasNext = keyframes.contains { $0.time.seconds > localTime.seconds + 0.005 }
+        let showCurveButton = descriptor.type != .bool && descriptor.type != .enumChoice && descriptor.type != .resource
 
-        HStack(spacing: 5) {
-            if descriptor.isAnimatable {
-                Button {
-                    store.toggleEffectParameterAnimation(
-                        layerID: layer.id,
-                        effectID: effect.id,
-                        key: descriptor.key,
-                        defaultValue: descriptor.defaultValue
-                    )
-                } label: {
-                    Image(systemName: "timer")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(hasKeyframes ? Color.cyan : Color.white.opacity(0.35))
+        VStack(alignment: .leading, spacing: 6) {
+            // 第 1 列：參數名稱（左）+ 可點擊數值與重置按鈕（右）
+            HStack(spacing: 6) {
+                Text(descriptor.displayName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(hasKeyframes ? Color.white.opacity(0.95) : Color.white.opacity(0.78))
+                    .lineLimit(1)
+
+                if hasKeyframes {
+                    keyframeCountBadge(count: keyframes.count)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(descriptor.displayName) 關鍵幀碼錶")
-            }
 
-            Text(descriptor.displayName)
-                .font(.caption)
-                .foregroundStyle(hasKeyframes ? Color.white.opacity(0.92) : Color.secondary)
-                .lineLimit(1)
+                Spacer(minLength: 4)
 
-            if descriptor.isAnimatable && hasKeyframes {
-                Button {
-                    store.stepToEffectParameterKeyframe(
-                        layerID: layer.id,
-                        effectID: effect.id,
-                        key: descriptor.key,
-                        next: false
-                    )
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(hasPrev ? Color.white.opacity(0.85) : Color.white.opacity(0.20))
-                }
-                .buttonStyle(.plain)
-                .disabled(!hasPrev)
-
-                Button {
-                    store.toggleEffectParameterKeyframe(
-                        layerID: layer.id,
-                        effectID: effect.id,
-                        key: descriptor.key,
-                        defaultValue: descriptor.defaultValue
-                    )
-                } label: {
-                    Image(systemName: isOnKeyframe ? "diamond.fill" : "diamond")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(isOnKeyframe ? Color.yellow : Color.cyan)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.stepToEffectParameterKeyframe(
-                        layerID: layer.id,
-                        effectID: effect.id,
-                        key: descriptor.key,
-                        next: true
-                    )
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(hasNext ? Color.white.opacity(0.85) : Color.white.opacity(0.20))
-                }
-                .buttonStyle(.plain)
-                .disabled(!hasNext)
-            }
-
-            Spacer(minLength: 4)
-
-            if let readoutText {
-                if let onTapReadout {
-                    Button(action: onTapReadout) {
+                if let readoutText {
+                    if let onTapReadout {
+                        Button(action: onTapReadout) {
+                            Text(readoutText)
+                                .font(.caption.monospacedDigit().weight(.medium))
+                                .foregroundStyle(Color.white.opacity(0.95))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .frame(minHeight: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color.white.opacity(0.08))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("輸入 \(descriptor.displayName) 數值")
+                    } else {
                         Text(readoutText)
                             .font(.caption.monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.9))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                            .foregroundStyle(Color.white.opacity(0.85))
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    Text(readoutText)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.85))
                 }
-            }
 
-            if descriptor.isAnimatable && descriptor.type != .bool && descriptor.type != .enumChoice && descriptor.type != .resource {
-                Button {
-                    store.openGraphEditor(
-                        for: .effectParameter(
-                            effectInstanceID: effect.id,
-                            parameterKey: descriptor.key,
-                            component: curveComponent
-                        )
+                inspectorIconButton(
+                    systemName: "arrow.counterclockwise",
+                    iconSize: 13,
+                    foreground: Color.cyan,
+                    background: Color.cyan.opacity(0.16),
+                    stroke: Color.cyan.opacity(0.42),
+                    minWidth: 30,
+                    minHeight: 28,
+                    disabled: !isModified,
+                    accessibilityLabel: "重置 \(descriptor.displayName)"
+                ) {
+                    store.resetEffectParameter(
+                        layerID: layer.id,
+                        effectID: effect.id,
+                        key: descriptor.key,
+                        defaultValue: descriptor.defaultValue
                     )
-                } label: {
-                    Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(keyframes.count >= 2 ? Color.cyan : Color.white.opacity(0.35))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("編輯 \(descriptor.displayName) 曲線")
             }
 
-            Button {
-                store.resetEffectParameter(
-                    layerID: layer.id,
-                    effectID: effect.id,
-                    key: descriptor.key,
-                    defaultValue: descriptor.defaultValue
+            // 第 2 列：大尺寸觸控友善關鍵幀與曲線控制列（每顆 ≥ 32×30pt）
+            if descriptor.isAnimatable {
+                keyframeControlBar(
+                    hasKeyframes: hasKeyframes,
+                    isOnKeyframe: isOnKeyframe,
+                    hasPrev: hasPrev,
+                    hasNext: hasNext,
+                    keyframeCount: keyframes.count,
+                    showCountBadge: false,
+                    showCurveButton: showCurveButton,
+                    stopwatchAccessibilityLabel: "\(descriptor.displayName) 關鍵幀碼錶",
+                    curveAccessibilityLabel: "編輯 \(descriptor.displayName) 曲線",
+                    onToggleAnimation: {
+                        store.toggleEffectParameterAnimation(
+                            layerID: layer.id,
+                            effectID: effect.id,
+                            key: descriptor.key,
+                            defaultValue: descriptor.defaultValue
+                        )
+                    },
+                    onStepPrev: {
+                        store.stepToEffectParameterKeyframe(
+                            layerID: layer.id,
+                            effectID: effect.id,
+                            key: descriptor.key,
+                            next: false
+                        )
+                    },
+                    onToggleKeyframe: {
+                        store.toggleEffectParameterKeyframe(
+                            layerID: layer.id,
+                            effectID: effect.id,
+                            key: descriptor.key,
+                            defaultValue: descriptor.defaultValue
+                        )
+                    },
+                    onStepNext: {
+                        store.stepToEffectParameterKeyframe(
+                            layerID: layer.id,
+                            effectID: effect.id,
+                            key: descriptor.key,
+                            next: true
+                        )
+                    },
+                    onOpenCurve: {
+                        store.openGraphEditor(
+                            for: .effectParameter(
+                                effectInstanceID: effect.id,
+                                parameterKey: descriptor.key,
+                                component: curveComponent
+                            )
+                        )
+                    }
                 )
-            } label: {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(isModified ? Color.cyan : Color.white.opacity(0.20))
             }
-            .buttonStyle(.plain)
-            .disabled(!isModified)
-            .accessibilityLabel("重置 \(descriptor.displayName)")
         }
     }
 
@@ -1803,21 +1968,30 @@ public struct InspectorPanelView: View {
         case .bool:
             let boolVal = currentValue.boolValue ?? descriptor.defaultValue.boolValue ?? false
             let defBool = descriptor.defaultValue.boolValue ?? false
-            HStack(spacing: 6) {
+            let hasKeyframes = !(property?.keyframes.isEmpty ?? true)
+            let isOnKeyframe = property?.keyframes.contains { abs($0.time.seconds - localTime.seconds) < 0.005 } == true
+            HStack(spacing: 8) {
                 if descriptor.isAnimatable {
-                    Button {
+                    inspectorIconButton(
+                        systemName: isOnKeyframe ? "diamond.fill" : "diamond",
+                        iconSize: 14,
+                        iconWeight: .bold,
+                        foreground: isOnKeyframe ? Color.yellow : (hasKeyframes ? Color.cyan : Color.white.opacity(0.75)),
+                        background: isOnKeyframe
+                            ? Color.yellow.opacity(0.22)
+                            : (hasKeyframes ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08)),
+                        stroke: isOnKeyframe
+                            ? Color.yellow.opacity(0.65)
+                            : (hasKeyframes ? Color.cyan.opacity(0.50) : Color.white.opacity(0.14)),
+                        accessibilityLabel: "\(descriptor.displayName) 定格關鍵幀"
+                    ) {
                         store.toggleEffectParameterKeyframe(
                             layerID: layer.id,
                             effectID: effect.id,
                             key: descriptor.key,
                             defaultValue: descriptor.defaultValue
                         )
-                    } label: {
-                        Image(systemName: (property?.keyframes.contains { abs($0.time.seconds - localTime.seconds) < 0.005 } == true) ? "diamond.fill" : "diamond")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle((property?.keyframes.isEmpty == false) ? Color.yellow : Color.white.opacity(0.32))
                     }
-                    .buttonStyle(.plain)
                 }
                 Toggle(descriptor.displayName, isOn: Binding(
                     get: { boolVal },
@@ -1833,19 +2007,23 @@ public struct InspectorPanelView: View {
                 .font(.caption)
 
                 if boolVal != defBool {
-                    Button {
+                    inspectorIconButton(
+                        systemName: "arrow.counterclockwise",
+                        iconSize: 13,
+                        foreground: Color.cyan,
+                        background: Color.cyan.opacity(0.16),
+                        stroke: Color.cyan.opacity(0.42),
+                        minWidth: 30,
+                        minHeight: 28,
+                        accessibilityLabel: "重置 \(descriptor.displayName)"
+                    ) {
                         store.resetEffectParameter(
                             layerID: layer.id,
                             effectID: effect.id,
                             key: descriptor.key,
                             defaultValue: descriptor.defaultValue
                         )
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color.cyan)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -1853,25 +2031,35 @@ public struct InspectorPanelView: View {
             let options = descriptor.enumOptions ?? []
             let currentOption = currentValue.enumValue ?? descriptor.defaultValue.enumValue ?? options.first ?? ""
             let defOption = descriptor.defaultValue.enumValue ?? options.first ?? ""
-            HStack(spacing: 6) {
+            let hasKeyframes = !(property?.keyframes.isEmpty ?? true)
+            let isOnKeyframe = property?.keyframes.contains { abs($0.time.seconds - localTime.seconds) < 0.005 } == true
+            HStack(spacing: 8) {
                 if descriptor.isAnimatable {
-                    Button {
+                    inspectorIconButton(
+                        systemName: isOnKeyframe ? "diamond.fill" : "diamond",
+                        iconSize: 14,
+                        iconWeight: .bold,
+                        foreground: isOnKeyframe ? Color.yellow : (hasKeyframes ? Color.cyan : Color.white.opacity(0.75)),
+                        background: isOnKeyframe
+                            ? Color.yellow.opacity(0.22)
+                            : (hasKeyframes ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08)),
+                        stroke: isOnKeyframe
+                            ? Color.yellow.opacity(0.65)
+                            : (hasKeyframes ? Color.cyan.opacity(0.50) : Color.white.opacity(0.14)),
+                        accessibilityLabel: "\(descriptor.displayName) 定格關鍵幀"
+                    ) {
                         store.toggleEffectParameterKeyframe(
                             layerID: layer.id,
                             effectID: effect.id,
                             key: descriptor.key,
                             defaultValue: descriptor.defaultValue
                         )
-                    } label: {
-                        Image(systemName: (property?.keyframes.contains { abs($0.time.seconds - localTime.seconds) < 0.005 } == true) ? "diamond.fill" : "diamond")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle((property?.keyframes.isEmpty == false) ? Color.yellow : Color.white.opacity(0.32))
                     }
-                    .buttonStyle(.plain)
                 }
                 Text(descriptor.displayName)
                     .font(.caption)
                     .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
                 Spacer()
                 Picker(descriptor.displayName, selection: Binding(
                     get: { currentOption },
@@ -1890,19 +2078,23 @@ public struct InspectorPanelView: View {
                 }
                 .pickerStyle(.menu)
                 if currentOption != defOption {
-                    Button {
+                    inspectorIconButton(
+                        systemName: "arrow.counterclockwise",
+                        iconSize: 13,
+                        foreground: Color.cyan,
+                        background: Color.cyan.opacity(0.16),
+                        stroke: Color.cyan.opacity(0.42),
+                        minWidth: 30,
+                        minHeight: 28,
+                        accessibilityLabel: "重置 \(descriptor.displayName)"
+                    ) {
                         store.resetEffectParameter(
                             layerID: layer.id,
                             effectID: effect.id,
                             key: descriptor.key,
                             defaultValue: descriptor.defaultValue
                         )
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color.cyan)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -1911,7 +2103,8 @@ public struct InspectorPanelView: View {
             let defVec = descriptor.defaultValue.vec2Value ?? .zero
             let range = vec2SliderRange(effectID: effect.effectID, key: descriptor.key)
             let isModified = abs(vec.x - defVec.x) > 1e-3 || abs(vec.y - defVec.y) > 1e-3
-            VStack(alignment: .leading, spacing: 4) {
+            let hasVec2Curve = (property?.keyframes.count ?? 0) >= 2
+            VStack(alignment: .leading, spacing: 6) {
                 parameterKeyframeHeader(
                     layer: layer,
                     effect: effect,
@@ -1922,9 +2115,9 @@ public struct InspectorPanelView: View {
                 )
                 HStack(spacing: 6) {
                     Text("X")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Color.cyan.opacity(0.85))
-                        .frame(width: 12)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.cyan.opacity(0.9))
+                        .frame(width: 14)
                     Slider(
                         value: Binding(
                             get: { vec.x.clamped(to: range) },
@@ -1950,22 +2143,22 @@ public struct InspectorPanelView: View {
                     Text(String(format: "%.2f", vec.x))
                         .font(.system(size: 10, design: .monospaced))
                         .frame(width: 44, alignment: .trailing)
-                    Button {
+                    inspectorCurvePillButton(
+                        isActive: hasVec2Curve,
+                        tint: .cyan,
+                        showLabel: false,
+                        accessibilityLabel: "編輯 \(descriptor.displayName) X 曲線"
+                    ) {
                         store.openGraphEditor(
                             for: .effectParameter(effectInstanceID: effect.id, parameterKey: descriptor.key, component: .x)
                         )
-                    } label: {
-                        Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                            .font(.system(size: 9))
-                            .foregroundStyle((property?.keyframes.count ?? 0) >= 2 ? Color.cyan : Color.white.opacity(0.32))
                     }
-                    .buttonStyle(.plain)
                 }
                 HStack(spacing: 6) {
                     Text("Y")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Color.orange.opacity(0.85))
-                        .frame(width: 12)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.orange.opacity(0.9))
+                        .frame(width: 14)
                     Slider(
                         value: Binding(
                             get: { vec.y.clamped(to: range) },
@@ -1991,16 +2184,16 @@ public struct InspectorPanelView: View {
                     Text(String(format: "%.2f", vec.y))
                         .font(.system(size: 10, design: .monospaced))
                         .frame(width: 44, alignment: .trailing)
-                    Button {
+                    inspectorCurvePillButton(
+                        isActive: hasVec2Curve,
+                        tint: .orange,
+                        showLabel: false,
+                        accessibilityLabel: "編輯 \(descriptor.displayName) Y 曲線"
+                    ) {
                         store.openGraphEditor(
                             for: .effectParameter(effectInstanceID: effect.id, parameterKey: descriptor.key, component: .y)
                         )
-                    } label: {
-                        Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                            .font(.system(size: 9))
-                            .foregroundStyle((property?.keyframes.count ?? 0) >= 2 ? Color.orange : Color.white.opacity(0.32))
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -2015,7 +2208,7 @@ public struct InspectorPanelView: View {
                 return .zero
             }()
             let isModified = abs(vec3.x - defVec3.x) > 1e-3 || abs(vec3.y - defVec3.y) > 1e-3 || abs(vec3.z - defVec3.z) > 1e-3
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 parameterKeyframeHeader(
                     layer: layer,
                     effect: effect,
@@ -2127,9 +2320,9 @@ public struct InspectorPanelView: View {
     ) -> some View {
         HStack(spacing: 6) {
             Text(axis)
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(tint)
-                .frame(width: 12)
+                .frame(width: 14)
             Slider(
                 value: Binding(
                     get: { value.clamped(to: -1.0...1.0) },
@@ -2156,16 +2349,16 @@ public struct InspectorPanelView: View {
             Text(String(format: "%.2f", value))
                 .font(.system(size: 10, design: .monospaced))
                 .frame(width: 40, alignment: .trailing)
-            Button {
+            inspectorCurvePillButton(
+                isActive: hasCurve,
+                tint: tint,
+                showLabel: false,
+                accessibilityLabel: "編輯 \(displayName) \(axis) 曲線"
+            ) {
                 store.openGraphEditor(
                     for: .effectParameter(effectInstanceID: effectID, parameterKey: key, component: component)
                 )
-            } label: {
-                Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                    .font(.system(size: 9))
-                    .foregroundStyle(hasCurve ? tint : Color.white.opacity(0.32))
             }
-            .buttonStyle(.plain)
         }
     }
 
@@ -2472,6 +2665,201 @@ public struct InspectorPanelView: View {
         .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    private func inspectorIconButton(
+        systemName: String,
+        iconSize: CGFloat = 14,
+        iconWeight: Font.Weight = .semibold,
+        foreground: Color,
+        background: Color = Color.white.opacity(0.08),
+        stroke: Color = Color.white.opacity(0.14),
+        minWidth: CGFloat = 32,
+        minHeight: CGFloat = 30,
+        disabled: Bool = false,
+        accessibilityLabel: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: iconSize, weight: iconWeight))
+                .foregroundStyle(disabled ? Color.white.opacity(0.24) : foreground)
+                .frame(minWidth: minWidth, minHeight: minHeight)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(disabled ? Color.white.opacity(0.04) : background)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(disabled ? Color.white.opacity(0.06) : stroke, lineWidth: 0.8)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private func inspectorCurvePillButton(
+        isActive: Bool,
+        tint: Color = .cyan,
+        showLabel: Bool = true,
+        accessibilityLabel: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                    .font(.system(size: showLabel ? 13 : 14, weight: .semibold))
+                if showLabel {
+                    Text("曲線")
+                        .font(.system(size: 11, weight: .bold))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(isActive ? tint : tint.opacity(0.92))
+            .padding(.horizontal, showLabel ? 8 : 0)
+            .frame(minWidth: showLabel ? 54 : 36, minHeight: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(tint.opacity(isActive ? 0.24 : 0.16))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(tint.opacity(isActive ? 0.80 : 0.45), lineWidth: 0.9)
+            )
+            .contentShape(Rectangle())
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private func keyframeCountBadge(count: Int) -> some View {
+        Text("◆ \(count)")
+            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+            .foregroundStyle(Color.yellow)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(Color.yellow.opacity(0.16), in: Capsule())
+            .fixedSize()
+    }
+
+    private func keyframeControlBar(
+        hasKeyframes: Bool,
+        isOnKeyframe: Bool,
+        hasPrev: Bool,
+        hasNext: Bool,
+        keyframeCount: Int,
+        showCountBadge: Bool,
+        showCurveButton: Bool,
+        stopwatchAccessibilityLabel: String,
+        curveAccessibilityLabel: String,
+        onToggleAnimation: @escaping () -> Void,
+        onStepPrev: @escaping () -> Void,
+        onToggleKeyframe: @escaping () -> Void,
+        onStepNext: @escaping () -> Void,
+        onOpenCurve: @escaping () -> Void
+    ) -> some View {
+        let navGroup = HStack(spacing: 4) {
+            inspectorIconButton(
+                systemName: "timer",
+                iconSize: 14.5,
+                foreground: hasKeyframes ? Color.cyan : Color.white.opacity(0.75),
+                background: hasKeyframes ? Color.cyan.opacity(0.22) : Color.white.opacity(0.08),
+                stroke: hasKeyframes ? Color.cyan.opacity(0.60) : Color.white.opacity(0.14),
+                accessibilityLabel: stopwatchAccessibilityLabel,
+                action: onToggleAnimation
+            )
+
+            inspectorIconButton(
+                systemName: "chevron.left",
+                iconSize: 14,
+                iconWeight: .bold,
+                foreground: Color.white.opacity(0.92),
+                background: Color.white.opacity(0.08),
+                stroke: Color.white.opacity(0.14),
+                disabled: !hasPrev,
+                accessibilityLabel: "上一個關鍵幀",
+                action: onStepPrev
+            )
+
+            inspectorIconButton(
+                systemName: isOnKeyframe ? "diamond.fill" : "diamond",
+                iconSize: 14.5,
+                iconWeight: .bold,
+                foreground: isOnKeyframe ? Color.yellow : (hasKeyframes ? Color.cyan : Color.white.opacity(0.85)),
+                background: isOnKeyframe
+                    ? Color.yellow.opacity(0.22)
+                    : (hasKeyframes ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08)),
+                stroke: isOnKeyframe
+                    ? Color.yellow.opacity(0.65)
+                    : (hasKeyframes ? Color.cyan.opacity(0.50) : Color.white.opacity(0.14)),
+                accessibilityLabel: isOnKeyframe ? "移除此處關鍵幀" : "在此處新增關鍵幀",
+                action: onToggleKeyframe
+            )
+
+            inspectorIconButton(
+                systemName: "chevron.right",
+                iconSize: 14,
+                iconWeight: .bold,
+                foreground: Color.white.opacity(0.92),
+                background: Color.white.opacity(0.08),
+                stroke: Color.white.opacity(0.14),
+                disabled: !hasNext,
+                accessibilityLabel: "下一個關鍵幀",
+                action: onStepNext
+            )
+        }
+        .fixedSize()
+
+        let curveButton = inspectorCurvePillButton(
+            isActive: keyframeCount >= 2,
+            tint: .cyan,
+            showLabel: true,
+            accessibilityLabel: curveAccessibilityLabel,
+            action: onOpenCurve
+        )
+
+        return ViewThatFits(in: .horizontal) {
+            // 寬面板：單列顯示 [碼錶][<][◆][>] (+ 數量) + Spacer + [曲線]
+            HStack(spacing: 5) {
+                navGroup
+                if showCountBadge && keyframeCount > 0 {
+                    keyframeCountBadge(count: keyframeCount)
+                }
+                Spacer(minLength: 4)
+                if showCurveButton {
+                    curveButton
+                }
+            }
+
+            // 中窄面板：省略內聯數量徽章維持單列不擠壓
+            HStack(spacing: 4) {
+                navGroup
+                Spacer(minLength: 4)
+                if showCurveButton {
+                    curveButton
+                }
+            }
+
+            // 極窄面板（如 240pt 側欄內子卡）：自動折兩行，維持所有按鈕 ≥ 32×30pt 且字體不截斷
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    navGroup
+                    if showCountBadge && keyframeCount > 0 {
+                        keyframeCountBadge(count: keyframeCount)
+                    }
+                    Spacer(minLength: 0)
+                }
+                if showCurveButton {
+                    HStack {
+                        Spacer(minLength: 0)
+                        curveButton
+                    }
+                }
+            }
+        }
+    }
+
     private func numericSliderRow(
         label: String,
         value: Binding<Double>,
@@ -2494,20 +2882,23 @@ public struct InspectorPanelView: View {
                 Text(String(format: unit.isEmpty ? "%.2f" : "%.1f%@", value.wrappedValue, unit))
                     .font(.caption.monospacedDigit())
                 if let def = defaultValue {
-                    Button {
+                    inspectorIconButton(
+                        systemName: "arrow.counterclockwise",
+                        iconSize: 13,
+                        foreground: Color.cyan,
+                        background: Color.cyan.opacity(0.16),
+                        stroke: Color.cyan.opacity(0.42),
+                        minWidth: 30,
+                        minHeight: 28,
+                        disabled: !isModified,
+                        accessibilityLabel: "重置 \(label)"
+                    ) {
                         if let onReset {
                             onReset()
                         } else {
                             value.wrappedValue = def
                         }
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(isModified ? Color.cyan : Color.white.opacity(0.22))
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!isModified)
-                    .accessibilityLabel("重置 \(label)")
                 }
             }
             Slider(value: value, in: range, onEditingChanged: { editing in
