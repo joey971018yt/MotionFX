@@ -61,6 +61,7 @@ public struct CanvasAspectRatio: Sendable, Equatable, Hashable, Identifiable {
         (2.0 / 3.0, "2:3"),
         (3.0 / 2.0, "3:2"),
         (21.0 / 9.0, "21:9"),
+        (64.0 / 27.0, "21:9"),
         (9.0 / 21.0, "9:21"),
         (2.39, "2.39:1"),
         (2.35, "2.35:1")
