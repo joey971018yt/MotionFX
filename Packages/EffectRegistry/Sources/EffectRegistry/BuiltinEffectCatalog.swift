@@ -561,5 +561,165 @@ public enum BuiltinEffectCatalog {
                 )
             ]
         )
+    ] + creativeEffects
+
+    // MARK: - 進階變形、色彩、光學與訊號效果
+
+    private static func scalar(_ key: String, _ label: String, _ value: Double,
+                               _ range: ClosedRange<Double>, _ unit: String? = nil) -> ParameterDescriptor {
+        ParameterDescriptor(key: key, displayName: label, type: unit == "°" ? .angle : .float,
+                            defaultValue: .double(value), minValue: range.lowerBound,
+                            maxValue: range.upperBound, unitLabel: unit)
+    }
+
+    private static func choice(_ key: String, _ label: String, _ options: [String]) -> ParameterDescriptor {
+        ParameterDescriptor(key: key, displayName: label, type: .enumChoice,
+                            defaultValue: .enumIndex(options[0]), enumOptions: options)
+    }
+
+    private static func color(_ key: String, _ label: String, _ value: RGBA) -> ParameterDescriptor {
+        ParameterDescriptor(key: key, displayName: label, type: .color, defaultValue: .color(value))
+    }
+
+    private static let center = ParameterDescriptor(key: "center", displayName: "中心", type: .vec2,
+                                                    defaultValue: .vec2(Vec2(x: 0.5, y: 0.5)))
+    private static let edgeMode = choice("edgeMode", "邊緣模式", ["reflect", "clamp", "tile", "transparent"])
+    private static let blend = scalar("blend", "效果混合", 100, 0...100, "%")
+    private static let seed = scalar("seed", "隨機種子", 7, 0...9999)
+    private static let creativeEffects: [EffectDescriptor] = [
+        EffectDescriptor(
+            id: "distort.wave_warp", category: .distort, displayName: "波形變形",
+            searchAliases: ["Wave Warp", "波浪", "水波"], milestone: "M5",
+            parameters: [
+                choice("waveType", "波形", ["sine", "square", "triangle", "noise"]),
+                scalar("height", "波高", 18, -300...300, "px"),
+                scalar("width", "波長", 240, 2...2000, "px"),
+                scalar("direction", "傳播方向", 0, -360...360, "°"),
+                scalar("speed", "速度", 1, -10...10, "Hz"),
+                scalar("phase", "相位", 0, -3600...3600, "°"),
+                scalar("pinning", "邊緣固定", 0, 0...100, "%"), edgeMode
+            ]
+        ),
+        EffectDescriptor(
+            id: "distort.spherize", category: .distort, displayName: "球面化",
+            searchAliases: ["Spherize", "Bulge", "凸鏡", "凹鏡"], milestone: "M5",
+            parameters: [center, scalar("radius", "半徑（短邊比例）", 45, 0...150, "%"),
+                         scalar("amount", "凸凹強度", 60, -100...100, "%"), edgeMode]
+        ),
+        EffectDescriptor(
+            id: "color.levels", category: .color, displayName: "色階",
+            searchAliases: ["Levels", "黑白點", "Gamma"],
+            parameters: [
+                choice("channel", "通道", ["RGB", "R", "G", "B"]),
+                scalar("inputBlack", "輸入黑點", 0, 0...1),
+                scalar("inputWhite", "輸入白點", 1, 0...4),
+                scalar("gamma", "中間調", 1, 0.1...5),
+                scalar("outputBlack", "輸出黑點", 0, 0...1),
+                scalar("outputWhite", "輸出白點", 1, 0...4), blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "color.tint", category: .color, displayName: "雙色調",
+            searchAliases: ["Tint", "Duotone", "黑白", "上色"],
+            parameters: [color("shadows", "黑色映射", .black), color("highlights", "白色映射", .white), blend]
+        ),
+        EffectDescriptor(
+            id: "color.tritone", category: .color, displayName: "三色調",
+            searchAliases: ["Tritone", "漸層對應", "Gradient Map"], milestone: "M5",
+            parameters: [
+                color("shadows", "暗部", RGBA(r: 0.06, g: 0.03, b: 0.22)),
+                color("midtones", "中間調", RGBA(r: 0.9, g: 0.24, b: 0.42)),
+                color("highlights", "亮部", RGBA(r: 1, g: 0.94, b: 0.65)),
+                scalar("pivot", "中間調位置", 0.3, 0.01...0.99), blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "stylize.mosaic", category: .stylize, displayName: "馬賽克",
+            searchAliases: ["Mosaic", "Pixelate", "像素化"], milestone: "M5",
+            parameters: [
+                scalar("horizontal", "水平格數", 64, 1...1024),
+                scalar("vertical", "垂直格數", 64, 1...1024),
+                ParameterDescriptor(key: "sharp", displayName: "銳利色塊", type: .bool, defaultValue: .bool(true)), blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "stylize.find_edges", category: .stylize, displayName: "邊緣偵測",
+            searchAliases: ["Find Edges", "Sobel", "輪廓", "線稿"], milestone: "M5",
+            parameters: [
+                scalar("width", "線寬", 1, 0.5...12, "px"), scalar("gain", "增益", 2, 0...10),
+                ParameterDescriptor(key: "invert", displayName: "反相", type: .bool, defaultValue: .bool(false)), blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "stylize.threshold", category: .stylize, displayName: "閾值",
+            searchAliases: ["Threshold", "二值化", "高反差"], milestone: "M5",
+            parameters: [scalar("level", "分界亮度", 0.18, 0...1), scalar("softness", "柔和度", 0, 0...1), blend]
+        ),
+        EffectDescriptor(
+            id: "key.luma", category: .keying, displayName: "亮度摳像",
+            searchAliases: ["Luma Key", "Luminance Key", "亮度去背", "去黑底"], milestone: "M5",
+            parameters: [choice("remove", "移除範圍", ["darker", "brighter"]),
+                         scalar("threshold", "亮度閾值", 0.08, 0...1),
+                         scalar("feather", "羽化", 0.04, 0...1), blend]
+        ),
+        EffectDescriptor(
+            id: "fx.star_glint", category: .stylize, displayName: "星芒閃光",
+            searchAliases: ["S_Glint", "Glint", "Sapphire", "藍寶石", "十字星光"], milestone: "M5",
+            parameters: [
+                scalar("threshold", "亮部閾值", 0.65, 0...2), scalar("brightness", "亮度", 1.5, 0...8),
+                scalar("size", "星芒長度", 36, 0...160, "px"), choice("points", "星芒數", ["4", "6", "8"]),
+                scalar("angle", "角度", 20, -360...360, "°"), scalar("dispersion", "彩虹色散", 30, 0...100, "%")
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.volumetric_rays", category: .stylize, displayName: "體積光線",
+            searchAliases: ["S_Rays", "God Rays", "Light Rays", "Sapphire", "藍寶石", "丁達爾光"], milestone: "M5",
+            parameters: [
+                center, scalar("threshold", "亮部閾值", 0.4, 0...2), scalar("length", "光束長度", 55, 0...100, "%"),
+                scalar("brightness", "亮度", 1.3, 0...8), scalar("falloff", "衰減", 2, 0...8),
+                color("tint", "光色", RGBA(r: 1, g: 0.93, b: 0.76))
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.crt_scanlines", category: .stylize, displayName: "映像管掃描線",
+            searchAliases: ["S_ScanLines", "Scanlines", "CRT", "Sapphire", "電視"], milestone: "M5",
+            parameters: [
+                scalar("spacing", "線距", 5, 2...60, "px"), scalar("thickness", "線寬比例", 35, 0...100, "%"),
+                scalar("sharpness", "銳利度", 0.7, 0...1), scalar("speed", "漂移速度", 0, -10...10, "Hz"),
+                scalar("opacity", "不透明度", 45, 0...100, "%")
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.digital_glitch", category: .distort, displayName: "數位塊狀故障",
+            searchAliases: ["Universe Glitch", "RGB Glitch", "Glitch", "訊號錯位"], milestone: "M5",
+            parameters: [
+                scalar("intensity", "干擾強度", 50, 0...100, "%"), scalar("blockSize", "區塊高度", 28, 2...256, "px"),
+                scalar("rgbOffset", "色頻偏移", 12, 0...100, "px"), scalar("frameRate", "故障更新率", 12, 0...60, "fps"),
+                seed, edgeMode
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.vhs_tape", category: .stylize, displayName: "VHS 磁帶",
+            searchAliases: ["Universe VHS", "錄影帶", "復古錄影帶", "類比雜訊"], milestone: "M5",
+            parameters: [
+                scalar("chromaShift", "色度偏移", 5, -50...50, "px"), scalar("tracking", "磁頭干擾", 35, 0...100, "%"),
+                scalar("noise", "磁帶雜訊", 12, 0...100, "%"), scalar("blur", "亮度模糊", 2, 0...20, "px"),
+                scalar("wobble", "水平抖動", 3, 0...40, "px"), seed, blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.film_halation", category: .stylize, displayName: "底片光暈",
+            searchAliases: ["Halation", "Magic Bullet", "紅暈", "膠片"], milestone: "M5",
+            parameters: [
+                scalar("threshold", "亮部閾值", 0.5, 0...2), scalar("radius", "擴散半徑", 12, 0...80, "px"),
+                scalar("strength", "強度", 0.8, 0...4), color("tint", "光暈顏色", RGBA(r: 1, g: 0.32, b: 0.12)), blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.pro_diffusion", category: .blur, displayName: "柔焦濾鏡",
+            searchAliases: ["Diffusion", "Black Pro-Mist", "黑柔", "柔光", "BCC"], milestone: "M5",
+            parameters: [scalar("strength", "強度", 45, 0...100, "%"), scalar("radius", "柔焦半徑", 8, 0...60, "px"),
+                         scalar("shadowLift", "暗部提升", 0.025, 0...0.3), scalar("warmth", "暖色", 0.15, -1...1)]
+        )
     ]
 }

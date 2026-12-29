@@ -83,7 +83,7 @@ public protocol MetalEffectKernel: Sendable {
     ) throws
 }
 
-/// 統一管理 ComputePipelineState 快取與全部 28 個影像特效 Kernel 的分派註冊表（`time.optical_flow_retime` 走時間補幀管線）。
+/// 統一管理 ComputePipelineState 快取與全部影像特效 Kernel 的分派註冊表（`time.optical_flow_retime` 走時間補幀管線）。
 public final class MetalEffectKernelRegistry: @unchecked Sendable {
     private let device: any MTLDevice
     private let library: any MTLLibrary
@@ -112,7 +112,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         return state
     }
 
-    /// 套用單一特效（涵蓋 `BuiltinEffectCatalog` 除 `time.optical_flow_retime` 外之全部 28 個 effectID）。
+    /// 套用單一特效（涵蓋 `BuiltinEffectCatalog` 除 `time.optical_flow_retime` 外之全部 effectID）。
     public func applyEffect(
         context: inout RenderContext,
         effectID: String,
@@ -198,6 +198,172 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         case "upscale.metalfx":
             try encodeLayerMetalFX(context: &context, params: params, input: input, output: output)
             return true
+        default:
+            return try encodeCreativeEffect(context: context, effectID: effectID, params: params,
+                                            input: input, output: output)
+        }
+    }
+
+    // Each uniform layout mirrors the corresponding struct in CreativeEffects.metal.
+    private func encodeCreativeEffect(
+        context: RenderContext, effectID: String, params: EvaluatedEffectParams,
+        input: any MTLTexture, output: any MTLTexture
+    ) throws -> Bool {
+        guard let descriptor = EffectRegistry.shared.descriptor(for: effectID) else { return false }
+
+        func run<P: BitwiseCopyable>(_ name: String, _ uniforms: P) throws -> Bool {
+            var buffer = uniforms
+            try dispatchCompute(name: name, context: context, textures: [input, output],
+                                bytes: &buffer, length: MemoryLayout<P>.stride)
+            return true
+        }
+
+        // Imported projects and Bézier overshoot can exceed the UI slider bounds.
+        func value(_ key: String) -> Float {
+            guard let spec = descriptor.parameters.first(where: { $0.key == key }) else { return 0 }
+            let fallback = spec.defaultValue.doubleValue ?? 0
+            let v = params.double(key, default: fallback)
+            return Float(min(max(v.isFinite ? v : fallback, spec.minValue ?? fallback), spec.maxValue ?? fallback))
+        }
+        func percent(_ key: String) -> Float { value(key) * 0.01 }
+        func radians(_ key: String) -> Float { value(key) * (.pi / 180) }
+        func color(_ key: String) -> SIMD4<Float> {
+            let c = params.values[key]?.colorValue ?? .white
+            return SIMD4(Self.srgbToLinear(Float(c.r)), Self.srgbToLinear(Float(c.g)),
+                         Self.srgbToLinear(Float(c.b)), Float(min(max(c.a, 0), 1)))
+        }
+        func center() -> SIMD2<Float> {
+            let c = params.values["center"]?.vec2Value ?? Vec2(x: 0.5, y: 0.5)
+            return SIMD2(Float(min(max(c.x, 0), 1)), Float(min(max(c.y, 0), 1)))
+        }
+        let time = Float(context.evaluationTimeSeconds)
+        let edge = Self.wrapModeCode(params.string("edgeMode"))
+
+        switch effectID {
+        case "distort.wave_warp":
+            struct Wave {
+                var height, wavelength, direction, cycles, pinning: Float
+                var shape, edge: Int32
+            }
+            let shape: Int32 = switch params.string("waveType") {
+            case "square": 1
+            case "triangle": 2
+            case "noise": 3
+            default: 0
+            }
+            return try run("wave_warp_kernel", Wave(
+                height: value("height"), wavelength: value("width"), direction: radians("direction"),
+                cycles: value("phase") / 360 - time * value("speed"), pinning: percent("pinning"),
+                shape: shape, edge: edge))
+        case "distort.spherize":
+            struct Sphere {
+                var center: SIMD2<Float>
+                var radius, amount: Float
+                var edge: Int32
+            }
+            return try run("spherize_kernel", Sphere(center: center(), radius: percent("radius"),
+                                                     amount: percent("amount"), edge: edge))
+        case "color.levels":
+            struct Levels {
+                var inputBlack, inputWhite, gamma, outputBlack, outputWhite, blend: Float
+                var channel: Int32
+            }
+            let channel: Int32 = switch params.string("channel") {
+            case "R": 0
+            case "G": 1
+            case "B": 2
+            default: -1
+            }
+            return try run("levels_kernel", Levels(
+                inputBlack: value("inputBlack"), inputWhite: value("inputWhite"), gamma: value("gamma"),
+                outputBlack: value("outputBlack"), outputWhite: value("outputWhite"),
+                blend: percent("blend"), channel: channel))
+        case "color.tint", "color.tritone":
+            struct ToneMap {
+                var shadows, midtones, highlights: SIMD4<Float>
+                var pivot, blend: Float
+            }
+            let tri = effectID == "color.tritone"
+            return try run("tone_map_kernel", ToneMap(
+                shadows: color("shadows"), midtones: tri ? color("midtones") : .zero,
+                highlights: color("highlights"), pivot: tri ? value("pivot") : 0, blend: percent("blend")))
+        case "stylize.mosaic":
+            struct Mosaic {
+                var counts: SIMD2<Float>
+                var blend: Float
+                var sharp: Int32
+            }
+            return try run("mosaic_kernel", Mosaic(
+                counts: SIMD2(value("horizontal").rounded(), value("vertical").rounded()),
+                blend: percent("blend"), sharp: params.bool("sharp") ? 1 : 0))
+        case "stylize.find_edges":
+            struct Edges {
+                var width, gain, blend: Float
+                var invert: Int32
+            }
+            return try run("find_edges_kernel", Edges(width: value("width"), gain: value("gain"),
+                                                      blend: percent("blend"), invert: params.bool("invert") ? 1 : 0))
+        case "stylize.threshold", "key.luma":
+            struct Matte {
+                var threshold, softness, blend: Float
+                var mode: Int32
+            }
+            let key = effectID == "key.luma"
+            return try run("luma_matte_kernel", Matte(
+                threshold: value(key ? "threshold" : "level"), softness: value(key ? "feather" : "softness"),
+                blend: percent("blend"), mode: key ? (params.string("remove") == "brighter" ? 2 : 1) : 0))
+        case "fx.star_glint":
+            struct Glint {
+                var threshold, brightness, size, angle, dispersion: Float
+                var points: Int32
+            }
+            let points = params.string("points")
+            return try run("star_glint_kernel", Glint(
+                threshold: value("threshold"), brightness: value("brightness"), size: value("size"),
+                angle: radians("angle"), dispersion: percent("dispersion"),
+                points: points == "8" ? 8 : (points == "6" ? 6 : 4)))
+        case "fx.volumetric_rays":
+            struct Rays {
+                var tint: SIMD4<Float>
+                var center: SIMD2<Float>
+                var threshold, length, brightness, falloff: Float
+            }
+            return try run("volumetric_rays_kernel", Rays(
+                tint: color("tint"), center: center(), threshold: value("threshold"),
+                length: percent("length"), brightness: value("brightness"), falloff: value("falloff")))
+        case "fx.crt_scanlines":
+            struct Scanlines {
+                var spacing, thickness, sharpness, phase, opacity: Float
+            }
+            return try run("crt_scanlines_kernel", Scanlines(
+                spacing: value("spacing"), thickness: percent("thickness"), sharpness: value("sharpness"),
+                phase: time * value("speed"), opacity: percent("opacity")))
+        case "fx.digital_glitch":
+            struct Glitch {
+                var intensity, blockSize, rgbOffset, frame, seed: Float
+                var edge: Int32
+            }
+            return try run("digital_glitch_kernel", Glitch(
+                intensity: percent("intensity"), blockSize: value("blockSize"), rgbOffset: value("rgbOffset"),
+                frame: floor(time * value("frameRate")), seed: value("seed"), edge: edge))
+        case "fx.vhs_tape":
+            struct Tape {
+                var chromaShift, tracking, noise, blur, wobble, seed, time, blend: Float
+            }
+            return try run("vhs_tape_kernel", Tape(
+                chromaShift: value("chromaShift"), tracking: percent("tracking"), noise: percent("noise"),
+                blur: value("blur"), wobble: value("wobble"), seed: value("seed"), time: time, blend: percent("blend")))
+        case "fx.film_halation", "fx.pro_diffusion":
+            struct Scatter {
+                var tint: SIMD4<Float>
+                var radius, strength, threshold, shadowLift, warmth: Float
+            }
+            let film = effectID == "fx.film_halation"
+            return try run("film_scatter_kernel", Scatter(
+                tint: film ? color("tint") : .zero, radius: value("radius"),
+                strength: film ? value("strength") * percent("blend") : percent("strength"),
+                threshold: film ? value("threshold") : -1,
+                shadowLift: film ? 0 : value("shadowLift"), warmth: film ? 0 : value("warmth")))
         default:
             return false
         }

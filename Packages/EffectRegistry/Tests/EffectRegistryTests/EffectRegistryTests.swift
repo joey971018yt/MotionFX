@@ -74,7 +74,7 @@ final class EffectRegistryTests: XCTestCase {
 
     func testExpandedEffectParametersDefaultsAndLegacyEvaluation() {
         let registry = EffectRegistry.shared
-        XCTAssertEqual(BuiltinEffectCatalog.all.count, 29)
+        XCTAssertEqual(BuiltinEffectCatalog.all.count, 45)
 
         let expectedParams: [String: [String]] = [
             "distort.turbulent_displace": ["aspectRatio", "randomSeed"],
@@ -124,5 +124,59 @@ final class EffectRegistryTests: XCTestCase {
         let evalFill = registry.evaluate(instance: legacyFill, at: .zero)
         XCTAssertEqual(evalFill.double("opacity"), 60.0, accuracy: 1e-6)
         XCTAssertEqual(evalFill.string("blendMode"), "normal")
+    }
+}
+
+extension EffectRegistryTests {
+    func testCreativeEffectDiscoveryAndParameterRanges() throws {
+        let registry = EffectRegistry.shared
+        let aliases = [
+            "Wave Warp": "distort.wave_warp", "Bulge": "distort.spherize",
+            "Levels": "color.levels", "Tint": "color.tint", "Tritone": "color.tritone",
+            "Mosaic": "stylize.mosaic", "Find Edges": "stylize.find_edges",
+            "Threshold": "stylize.threshold", "Luma Key": "key.luma",
+            "S_Glint": "fx.star_glint", "S_Rays": "fx.volumetric_rays",
+            "S_ScanLines": "fx.crt_scanlines", "RGB Glitch": "fx.digital_glitch",
+            "Universe VHS": "fx.vhs_tape", "Halation": "fx.film_halation",
+            "Black Pro-Mist": "fx.pro_diffusion"
+        ]
+        for (alias, id) in aliases {
+            XCTAssertEqual(registry.search(query: alias).first?.id, id)
+            let descriptor = try XCTUnwrap(registry.descriptor(for: id))
+            XCTAssertTrue(registry.descriptors(in: descriptor.category).contains(descriptor))
+            let values = registry.evaluate(instance: EffectInstance(effectID: id), at: .zero)
+            for parameter in descriptor.parameters {
+                XCTAssertEqual(values.values[parameter.key], parameter.defaultValue)
+                if let v = parameter.defaultValue.doubleValue {
+                    let lo = try XCTUnwrap(parameter.minValue)
+                    let hi = try XCTUnwrap(parameter.maxValue)
+                    XCTAssertTrue(lo < hi && (lo...hi).contains(v), "\(id).\(parameter.key)")
+                }
+                if let option = parameter.defaultValue.enumValue {
+                    XCTAssertTrue(try XCTUnwrap(parameter.enumOptions).contains(option))
+                }
+            }
+        }
+    }
+
+    func testGlintAnimationSurvivesProjectEncoding() throws {
+        let registry = EffectRegistry.shared
+        let end = RationalTime.fromSeconds(1)
+        var glint = try XCTUnwrap(registry.makeDefaultInstance(effectID: "fx.star_glint"))
+        glint.parameters["angle"] = AnimatableProperty(staticValue: .double(0), keyframes: [
+            Keyframe(time: .zero, value: .double(-12), interpolation: .linear),
+            Keyframe(time: end, value: .double(18), interpolation: .linear)
+        ])
+        glint.parameters["points"] = AnimatableProperty(staticValue: .enumIndex("4"), keyframes: [
+            Keyframe(time: .zero, value: .enumIndex("4"), interpolation: .hold),
+            Keyframe(time: end, value: .enumIndex("8"), interpolation: .hold)
+        ])
+        let data = try JSONEncoder().encode(glint)
+        let decoded = try JSONDecoder().decode(EffectInstance.self, from: data)
+        XCTAssertTrue(registry.validate(instance: decoded).isEmpty)
+        let mid = registry.evaluate(instance: decoded, at: .fromSeconds(0.5))
+        XCTAssertEqual(mid.double("angle"), 3, accuracy: 1e-5)
+        XCTAssertEqual(mid.string("points"), "4")
+        XCTAssertEqual(registry.evaluate(instance: decoded, at: end).string("points"), "8")
     }
 }
