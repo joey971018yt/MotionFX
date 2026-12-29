@@ -1,25 +1,27 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新：2026-12-29（`main` 分支已同步合併 **PR #5** 並發布 **`v1.0.25`**，無未合併 PR、無待辦開發分支）
+> 最後更新：2026-12-29（`main` 分支已同步合併 **PR #6** 並發布 **`v1.0.29`**，CI 已切換為 **Apple Silicon `macos-26-arm64` / Xcode 26.6**，無未合併 PR）
 
 ## 1. 當前最新狀態
 
-- **GitHub Repository**：`joey971018yt/MotionFX`（本地路徑：`/home/antigravity/joey971018yt/MotionFX`）
+- **GitHub Repository**：`joey971018yt/MotionFX`（本地路徑：`/home/antigravity/ios-ae-editor`）
 - **目前主分支**：`main`
-- **最新功能合併 Commit**：`d719c74`（`d719c7479bdbdd55a062156c69e0b2d2ff1f1866`，PR #5 squash merge）
-- **先前功能合併 Commit**：`572efdb`（PR #4，`v1.0.22`）、`b68142b`（PR #3，`v1.0.18`）、`092e628`（PR #2，`v1.0.16`）、`8be19c1`（PR #1，`v1.0.15`）
-- **最新 GitHub Release**：[MotionFX v1.0.25 (Xcode 27 · Unsigned IPA)](https://github.com/joey971018yt/MotionFX/releases/tag/latest)
-  - **Tag**：`latest`（Build `25`）
-  - **檔案**：`MotionFX-unsigned.ipa`（`4,763,453` bytes，約 `4.54 MB`）
-  - **SHA-256**：`3831811ca6020b01d8416f199dcc73b9768b8789d96f5d790f715b79a1672495`
-  - **BariStore / AltStore / SideStore 自動更新來源**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（已同步更新至 `v1.0.25`）
+- **最新功能／修復合併 Commit**：`7378fd4`（`7378fd45b545b180cc0a91e8d3429215a9202265`，PR #6 squash merge）
+- **先前功能合併 Commit**：`d719c74`（PR #5，`v1.0.25`）、`572efdb`（PR #4，`v1.0.22`）、`b68142b`（PR #3，`v1.0.18`）、`092e628`（PR #2，`v1.0.16`）、`8be19c1`（PR #1，`v1.0.15`）
+- **最新 GitHub Release**：[MotionFX v1.0.29 (Xcode 26 · Unsigned IPA)](https://github.com/joey971018yt/MotionFX/releases/tag/latest)
+  - **Tag**：`latest`（Build `29`）
+  - **建置環境**：`macos-26-arm64`（macOS 26.7.3，Apple Silicon `arm64`，**Xcode 26.6 / Build `17F113`**）
+  - **檔案**：`MotionFX-unsigned.ipa`（`4,739,479` bytes，約 `4.52 MB`）
+  - **SHA-256**：`886663ae88ae61efa05d4e728a376ec2b620f2d6219ed5e7cffaf73475b0f466`
+  - **BariStore / AltStore / SideStore 自動更新來源**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（已同步更新至 `v1.0.29`，commit `d6c3674`）
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
   - [PR #3](https://github.com/joey971018yt/MotionFX/pull/3)（已合併為 `b68142b`）· 驗證通過的 Xcode 27 CI：[Run 52451311944](https://github.com/joey971018yt/MotionFX/actions/runs/52451311944)（31/31 測試通過，0 Swift 錯誤／0 警告）· Release 發布：[Run 52454053144](https://github.com/joey971018yt/MotionFX/actions/runs/52454053144)（`10s` 成功）
   - [PR #4](https://github.com/joey971018yt/MotionFX/pull/4)（已合併為 `572efdb`）· 驗證通過的 Xcode 27 CI：[Run 52464794981](https://github.com/joey971018yt/MotionFX/actions/runs/52464794981)（`4m30s`，33/33 測試通過，0 Swift／Metal 錯誤與警告）· Release 發布：[Run 52465588213](https://github.com/joey971018yt/MotionFX/actions/runs/52465588213)（`9s` 成功）
   - [PR #5](https://github.com/joey971018yt/MotionFX/pull/5)（已合併為 `d719c74`）· 驗證通過的 Xcode 27 CI：[Run 52483616672](https://github.com/joey971018yt/MotionFX/actions/runs/52483616672)（`4m43s`，35/35 測試通過，0 Swift／Metal 錯誤與警告）· Release 發布：[Run 52489113813](https://github.com/joey971018yt/MotionFX/actions/runs/52489113813)（`13s` 成功）
-  - 備註：確認 PR #5 通過驗證的 commit `bb5afc2` 與 `main` merge commit `d719c74` 的 git tree SHA 完全相同（`3fd00d650ce71292b6b4a86571686122e39fee35`），已直接從 `52483616672` 透過 `workflow_dispatch` 發布 `v1.0.25`（並取消重複排隊中的 `main` push 建置 `52488497600`）。
+  - [PR #6](https://github.com/joey971018yt/MotionFX/pull/6)（已合併為 `7378fd4`）· 驗證通過的 Xcode 26 Apple Silicon CI：[Run 52511466567](https://github.com/joey971018yt/MotionFX/actions/runs/52511466567)（`4m41s`，`arm64` / Xcode 26.6，28/29 特效、30 Metal kernels、0 HLSL、35/35 測試通過，0 Swift／Metal 錯誤與警告）· Release 發布：[Run 52512440364](https://github.com/joey971018yt/MotionFX/actions/runs/52512440364)（`9s` 成功）
+  - 備註：確認 PR #6 通過驗證的 commit `ba1a034` 與 `main` merge commit `7378fd4` 的 git tree SHA 完全相同（`ca5a0985f57f9fc71e4e51f06437ac112a63caf8`），已直接從 `52511466567` 透過 `workflow_dispatch` 發布 `v1.0.29`（並取消重複排隊中的 `main` push 建置 `52512394229`）。
 
 ---
 
@@ -94,6 +96,16 @@
 8. **時間軸全域磁吸與 `TimelineSnapEngine`**（`TimelineSnapEngine.swift`、`EditorCoreTests.swift`、`EditorStore.swift`、`TimelineView.swift`、`GraphEditorView.swift`）：新增純 Swift `TimelineSnapEngine`（單點 `snap` 與雙邊 `snapClipMove`），接通至播放頭、片段長按移動、左右修剪、關鍵幀長按拖曳與曲線迷你時間軸，共用青色磁吸線與輕觸覺。
 9. **單元測試（全 repo 35/35 通過）**：新增 `testBeatMarkerSourceLayerIDAndLegacyDecoding` 與 `testTimelineSnapEnginePointAndClipMoveSnapping`（17 項 EditorCore、5 項 EffectRegistry、6 項 PresetArchive、7 項 CurveMath）。
 
+### PR #6 — `v1.0.29`（commit `7378fd4`）
+1. **修復 iPadOS 27.3.1 點進專案（舊專案／新建專案）立即閃退的 `TypeDecoder` 堆疊溢位 Bug**：
+   - **根因確認**（`MotionFX-2026-12-29-183254.ips`，`iPad16,3` / iPadOS 27.3.1 / `v1.0.25`）：主執行緒發生 `EXC_BAD_ACCESS` / `SIGSEGV`（撞到 1 MB Stack Guard `0x16ed64000-0x16ed68000`）。`InspectorPanelView.body` 透過 `__swift_instantiateConcreteTypeFromMangledNameV2` → `swift_getTypeByMangledName` 觸發連續 60+ 層遞迴 `swift::Demangle::TypeDecoder::decodeMangledType` / `decodeGenericArgs`。原因為 `InspectorPanelView` 將 25 個 `some View` 屬性／函式內聯在單一 struct，PR #5 新增的 `ViewThatFits` 把靜態 tuple 型別深度推爆堆疊上限。
+   - **修復方式**：以**非泛型具體 `@MainActor private struct ...: View`** 名義型別防火牆全面重構：
+     - `App/MotionFX/EditorUI/Inspector/InspectorPanelView.swift`：拆出 **27 個**非泛型具體 `View` struct（分頁、各卡片、特效列、`InspectorKeyframeNavGroup`、`InspectorKeyframeControlBar`、`InspectorIconButton`、`InspectorCurvePillButton`、`InspectorKeyframeCountBadge`、`InspectorNumericSliderRow` 等），`@State` / `@FocusState` 下放至對應 struct。
+     - `App/MotionFX/EditorUI/GraphEditor/GraphEditorView.swift`：預防性拆出 **6 個**非泛型具體 `View` struct（`GraphEditorHeaderBar`、`GraphEditorTargetAndModeRow`、`GraphEditorMiniTimelineSection`、`GraphEditorValueControlSection`、`GraphEditorCanvasSection`、`GraphEditorFooterSection`）。
+     - `App/MotionFX/EditorUI/Timeline/TimelineView.swift`：抽離 `TimelineSelectedLayerQuickActionsBar` 並移除重複未使用的 `interpolationLabel` / `upscalerMenuLabel`。
+2. **切換 CI Runner 為 Apple Silicon `macos-26`（Xcode 26.6，`arm64`）**：
+   - `.github/workflows/ios-build.yml` 與 `.github/workflows/release-ipa.yml`：由經常排隊滿 15 分鐘逾時的 `xcode-27` 改為 `runs-on: macos-26`（官方 Apple Silicon `arm64`，嚴禁 `macos-26-intel`），並在建置步驟加入 `uname -m == arm64` 硬性防護與自動選用最新 `/Applications/Xcode_26*.app`。
+
 ---
 
 ## 3. 核心架構與不可破壞之約定
@@ -120,27 +132,28 @@
    - `LayerCompositeParams` 在 Swift（`RenderActor.swift`）與 MSL（`Compositor.metal`）必須保持 96-byte struct 對齊一致。
    - `VideoExporter` 僅輸出 MP4（H.264 / HEVC，`500...100,000 kbps`，AAC `128 / 192 / 256 / 320 kbps`）。
 7. **跨平台編譯防護**：
-   - 所有 `UIKit` 專屬 API（如 `UIImpactFeedbackGenerator`、`keyboardType`）必須包在 `#if canImport(UIKit)` 內，確保 Swift 6 package 測試在非 UIKit 環境與 Xcode 27 皆可編譯。
+   - 所有 `UIKit` 專屬 API（如 `UIImpactFeedbackGenerator`、`keyboardType`）必須包在 `#if canImport(UIKit)` 內，確保 Swift 6 package 測試在非 UIKit 環境皆可編譯。
+8. **大型 SwiftUI 面板型別深度防火牆**：
+   - 在 `InspectorPanelView`、`GraphEditorView`、`TimelineView` 等大型視圖新增區塊或使用 `ViewThatFits` 時，**必須拆為非泛型具體 `@MainActor private struct ...: View`**（**不可**使用泛型 wrapper `struct Foo<Content: View>`，也不要把大量 `some View` 屬性堆疊在單一 struct 中），避免 Swift runtime `TypeDecoder` 遞迴深度爆破主執行緒 1 MB 堆疊。
 
 ---
 
 ## 4. 開發環境、建置與發布流程
 
-- **遠端 Linux VM 限制**：環境中沒有安裝 `swift` 或 `xcodebuild`，所有 Swift 編譯、單元測試與 iOS 打包皆透過 GitHub Actions 雲端 **Xcode 27**（`runs-on: xcode-27`）執行。
+- **遠端 Linux VM 限制**：環境中沒有安裝 `swift` 或 `xcodebuild`，所有 Swift 編譯、單元測試與 iOS 打包皆透過 GitHub Actions 雲端 **Apple Silicon `macos-26`（`arm64`，Xcode 26.6）** 執行（**嚴禁改用 `macos-26-intel`**；`ios-build.yml` 內建 `uname -m == arm64` 硬性防護）。
 - **工程檔生成**：專案使用 XcodeGen（`project.yml`）產生 `.xcodeproj`，`AppIcon` 位於 `App/MotionFX/Resources/Assets.xcassets/AppIcon.appiconset/`。
 - **CI 與靜態檢查**（`.github/workflows/ios-build.yml`）：
   - Step 1 會執行靜態特效覆蓋與 MSL 語法檢查（28/29 特效、kernel 對齊、0 HLSL 關鍵字）。
-  - 接著執行 `swift build --build-tests`、`swift test --skip-build`、`xcodegen generate`、`xcodebuild build`（Release iOS unsigned）並上傳 `MotionFX-unsigned-ipa` artifact。
+  - 接著執行 `uname -m == arm64` 檢查與 Xcode 26 選取、`swift build --build-tests`、`swift test --skip-build`、`xcodegen generate`、`xcodebuild build`（Release iOS unsigned）並上傳 `MotionFX-unsigned-ipa` artifact。
 - **Release 發布流程**（`.github/workflows/release-ipa.yml`）：
   - PR 合併至 `main` 後會自動觸發 `ios-build.yml`；成功後自動觸發 `release-ipa.yml` 更新 GitHub Release `latest` 與 BariStore `altsource/apps.json`。
-  - 若 `main` push 的 hosted `xcode-27` 執行節點因排隊逾時被取消（且確認 PR 驗證過的 commit 與 `main` merge commit 程式碼 diff 為空），可改用手動觸發：
+  - 若欲直接複用已通過驗證的 PR 建置產物（確認 PR 驗證過的 commit 與 `main` merge commit git tree SHA 完全相同），可手動觸發並取消重複的 `main` push 建置：
     ```bash
     gh workflow run release-ipa.yml -R joey971018yt/MotionFX --ref main \
       -f run_id=<已通過的_ios-build_run_id> \
-      -f tag=latest \
-      -f target_commit=<main_merge_sha>
+      -f tag=latest
     ```
-  - **純文件更新推送 `main` 時**，commit message 請加上 `[skip ci]`，避免觸發不必要的 Xcode 27 建置。
+  - **純文件更新推送 `main` 時**，commit message 請加上 `[skip ci]`，避免觸發不必要的雲端建置。
 
 ---
 
@@ -150,12 +163,12 @@
    ```bash
    git status -sb && git log -n 3 --oneline
    ```
-2. 修改前先閱讀本文件第 3 節（不可破壞之架構約定）。
-3. 開發完成後切新分支開 PR，待 `iOS Build & Test (Xcode 27)` 通過後再合併並發布新 Release。
+2. 修改前先閱讀本文件第 3 節（不可破壞之架構約定，特別是第 8 條大型 SwiftUI 面板非泛型具體 struct 防火牆）。
+3. 開發完成後切新分支開 PR，待 `iOS Build & Test (Xcode 26)`（`macos-26` Apple Silicon `arm64`）通過後再合併並發布新 Release。
 
 ---
 
 ## 6. 任務狀態
 
-- PR #1（`v1.0.15`）、PR #2（`v1.0.16`）、PR #3（`v1.0.18`）、PR #4（`v1.0.22`）、**PR #5（`v1.0.25`，全部 8 項 UI／時間軸／關鍵幀／磁吸／音訊與曲線編輯器升級）** 皆已完成、通過 **Xcode 27 CI**（35/35 測試，0 錯誤／0 警告）、合併至 `main` 並發布至 GitHub Release 與 BariStore AltSource。
-- 目前**無未合併 PR、無待辦開發任務**。
+- PR #1（`v1.0.15`）、PR #2（`v1.0.16`）、PR #3（`v1.0.18`）、PR #4（`v1.0.22`）、PR #5（`v1.0.25`）、**PR #6（`v1.0.29`，修復 iPadOS 27.3.1 `TypeDecoder` 堆疊溢位閃退並切換 CI 至 Apple Silicon `macos-26` / Xcode 26.6）** 皆已完成、通過 CI（35/35 測試，0 錯誤／0 警告）、合併至 `main` 並發布至 GitHub Release 與 BariStore AltSource。
+- 目前**無未合併 PR、無待辦開發任務**（待使用者於 iPad 上透過 BariStore 更新至 `v1.0.29` 實測開啟舊專案與新建專案）。
