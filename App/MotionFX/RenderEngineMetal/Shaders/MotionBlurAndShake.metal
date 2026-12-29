@@ -153,7 +153,7 @@ kernel void chromatic_warp_kernel(
     float3 norm = float3(
         max(steps > 1 ? 0.25f * float(steps) : 1.0f, 1e-4f),
         max(steps > 1 ? 0.50f * float(steps) : 1.0f, 1e-4f),
-        max(steps > 1 ? 0.25f * float(steps) : 1e-4f)
+        max(steps > 1 ? 0.25f * float(steps) : 1.0f, 1e-4f)
     );
     half3 result = half3(clamp(acc / norm, 0.0f, 16.0f));
     half alpha = half(alphaAcc / max(weightSum, 1.0f));
