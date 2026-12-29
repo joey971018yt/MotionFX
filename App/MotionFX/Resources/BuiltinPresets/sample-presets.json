@@ -255,6 +255,83 @@
           }
         }
       ]
+    },
+    {
+      "id": "preset.motionfx.signal_break",
+      "name": "斷訊卡點",
+      "description": "以波形扭曲和 RGB 色塊錯位開場，隨片段長度衰減至原畫面。",
+      "tags": ["AMV", "Glitch", "故障", "卡點"],
+      "durationMode": "stretchToClip",
+      "referenceDurationSeconds": 0.6,
+      "effects": [
+        {
+          "effectID": "distort.wave_warp",
+          "parameters": { "waveType": "noise", "direction": 90, "width": 64, "speed": 5, "edgeMode": "reflect" },
+          "keyframes": {
+            "height": [
+              { "time": 0, "value": 42 },
+              { "time": 0.24, "value": -9 },
+              { "time": 0.6, "value": 0 }
+            ]
+          }
+        },
+        {
+          "effectID": "fx.digital_glitch",
+          "parameters": { "blockSize": 18, "rgbOffset": 24, "frameRate": 18, "seed": 36 },
+          "keyframes": {
+            "intensity": [
+              { "time": 0, "value": 90 },
+              { "time": 0.18, "value": 35 },
+              { "time": 0.6, "value": 0 }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "preset.motionfx.gold_rays",
+      "name": "逆光星芒",
+      "description": "從左上方灑入暖色光束，亮點帶有緩慢旋轉的六角星芒。適合夜景或逆光人像。",
+      "tags": ["星芒", "丁達爾光", "Glint", "Rays"],
+      "durationMode": "stretchToClip",
+      "referenceDurationSeconds": 2,
+      "effects": [
+        {
+          "effectID": "fx.volumetric_rays",
+          "parameters": { "center": { "x": 0.28, "y": 0.16 }, "threshold": 0.48, "brightness": 1.2, "length": 65 }
+        },
+        {
+          "effectID": "fx.star_glint",
+          "parameters": { "points": "6", "threshold": 0.75, "size": 44, "dispersion": 42 },
+          "keyframes": {
+            "angle": [
+              { "time": 0, "value": -12, "interpolation": "linear" },
+              { "time": 2, "value": 18, "interpolation": "linear" }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "preset.motionfx.tape_replay",
+      "name": "午夜錄影帶",
+      "description": "疊加磁帶偏色、水平抖動和緩慢漂移的掃描線，重現老電視的播放質感。",
+      "tags": ["VHS", "CRT", "復古"],
+      "effects": [
+        { "effectID": "fx.vhs_tape", "parameters": { "tracking": 48, "noise": 9, "wobble": 4, "seed": 83 } },
+        { "effectID": "fx.crt_scanlines", "parameters": { "spacing": 4, "speed": 0.15, "opacity": 32 } }
+      ]
+    },
+    {
+      "id": "preset.motionfx.warm_negative",
+      "name": "暖調底片",
+      "description": "輕抬暗部，為高反差邊緣加上紅橙光暈，再以柔焦收斂細節。",
+      "tags": ["膠片", "柔焦", "Halation"],
+      "effects": [
+        { "effectID": "color.levels", "parameters": { "outputBlack": 0.015, "gamma": 1.05 } },
+        { "effectID": "fx.film_halation", "parameters": { "radius": 16, "threshold": 0.42, "strength": 1.1 } },
+        { "effectID": "fx.pro_diffusion", "parameters": { "strength": 28, "radius": 6, "warmth": 0.46 } }
+      ]
     }
   ]
 }
