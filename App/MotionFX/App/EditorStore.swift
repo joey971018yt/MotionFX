@@ -2390,7 +2390,7 @@ public final class EditorStore {
             }
             var list = proj.compositions[cIdx].layers[lIdx].effects
             guard let srcIdx = list.firstIndex(where: { $0.id == effectID }) else { return }
-            let dstIdx = (srcIdx + offset).clamped(to: 0...(max(0, list.count - 1)))
+            let dstIdx = max(0, min(max(0, list.count - 1), srcIdx + offset))
             guard dstIdx != srcIdx else { return }
             let item = list.remove(at: srcIdx)
             list.insert(item, at: dstIdx)
