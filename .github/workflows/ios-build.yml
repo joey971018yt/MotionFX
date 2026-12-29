@@ -1,4 +1,4 @@
-name: iOS Build & Test (Xcode 26 & 27)
+name: iOS Build & Test (Xcode 27)
 
 on:
   push:
@@ -11,19 +11,9 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build (${{ matrix.label }})
-    runs-on: ${{ matrix.runner }}
+    name: Build (Xcode 27)
+    runs-on: xcode-27
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: xcode26
-            runner: macos-26-intel
-            xcode_path: ""
-          - label: xcode27
-            runner: xcode-27
-            xcode_path: /Applications/Xcode_27.2.app
 
     steps:
       - name: Checkout repository
@@ -63,10 +53,15 @@ jobs:
           print(f"OK: {len(expected_ids)}/{len(catalog_ids)} effects covered, {len(metal_kernels)} Metal kernels aligned, 0 HLSL hits.")
           PY
 
-      - name: Select Xcode (if specified)
+      - name: Select Xcode 27
         run: |
-          if [ -n "${{ matrix.xcode_path }}" ] && [ -d "${{ matrix.xcode_path }}" ]; then
-            sudo xcode-select -s "${{ matrix.xcode_path }}"
+          if [ -d "/Applications/Xcode_27.2.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_27.2.app"
+          else
+            FOUND_XCODE="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "$FOUND_XCODE" ] && [ -d "$FOUND_XCODE" ]; then
+              sudo xcode-select -s "$FOUND_XCODE"
+            fi
           fi
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -122,15 +117,15 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
-          rm -rf Payload "MotionFX-unsigned-${{ matrix.label }}.ipa"
+          rm -rf Payload "MotionFX-unsigned.ipa"
           mkdir -p Payload
           cp -R build/Release-iphoneos/MotionFX.app Payload/
-          zip -qr "MotionFX-unsigned-${{ matrix.label }}.ipa" Payload
-          ls -lh "MotionFX-unsigned-${{ matrix.label }}.ipa"
+          zip -qr "MotionFX-unsigned.ipa" Payload
+          ls -lh "MotionFX-unsigned.ipa"
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MotionFX-unsigned-ipa-${{ matrix.label }}
-          path: MotionFX-unsigned-${{ matrix.label }}.ipa
+          name: MotionFX-unsigned-ipa
+          path: MotionFX-unsigned.ipa
           retention-days: 14

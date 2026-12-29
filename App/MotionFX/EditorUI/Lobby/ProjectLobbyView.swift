@@ -27,24 +27,10 @@ public struct ProjectLobbyView: View {
     @State private var showingFileImporter: Bool = false
 
     @State private var newProjectName: String = ""
-    @State private var newProjectAspect: AspectPreset = .portrait9x16
+    @State private var newProjectWidth: Int = 1080
+    @State private var newProjectHeight: Int = 1920
+    @State private var newProjectAspectLocked: Bool = false
     @State private var newProjectFPS: Double = 60.0
-
-    enum AspectPreset: String, CaseIterable, Identifiable {
-        case portrait9x16 = "9:16 豎版"
-        case square1x1 = "1:1 正方"
-        case landscape16x9 = "16:9 橫版"
-
-        var id: String { rawValue }
-
-        var dimensions: (width: Int, height: Int) {
-            switch self {
-            case .portrait9x16: return (1080, 1920)
-            case .square1x1: return (1080, 1080)
-            case .landscape16x9: return (1920, 1080)
-            }
-        }
-    }
 
     public init(store: EditorStore) {
         self.store = store
@@ -219,9 +205,8 @@ public struct ProjectLobbyView: View {
 
     private func projectCard(_ project: Project) -> some View {
         let comp = project.compositions.first ?? Composition()
-        let isPortrait = comp.height > comp.width
-        let isSquare = comp.height == comp.width
-        let ratioLabel = isSquare ? "1:1" : (isPortrait ? "9:16" : "16:9")
+        let ratioLabel = CanvasAspectRatio.displayRatioLabel(width: comp.width, height: comp.height)
+        let previewFrame = projectPreviewSize(width: comp.width, height: comp.height)
 
         return VStack(alignment: .leading, spacing: 10) {
             Button {
@@ -243,10 +228,7 @@ public struct ProjectLobbyView: View {
 
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .stroke(Color.cyan.opacity(0.45), lineWidth: 1.2)
-                        .frame(
-                            width: isPortrait ? 64 : (isSquare ? 96 : 148),
-                            height: isPortrait ? 114 : (isSquare ? 96 : 84)
-                        )
+                        .frame(width: previewFrame.width, height: previewFrame.height)
                         .overlay {
                             VStack(spacing: 4) {
                                 Image(systemName: "play.fill")
@@ -516,16 +498,18 @@ public struct ProjectLobbyView: View {
                     TextField("專案名稱", text: $newProjectName)
                 }
 
-                Section("畫布規格") {
-                    Picker("比例", selection: $newProjectAspect) {
-                        ForEach(AspectPreset.allCases) { preset in
-                            Text(preset.rawValue).tag(preset)
-                        }
-                    }
+                CanvasSizeEditorSection(
+                    width: $newProjectWidth,
+                    height: $newProjectHeight,
+                    aspectLocked: $newProjectAspectLocked
+                )
+
+                Section("幀率") {
                     Picker("幀率", selection: $newProjectFPS) {
                         Text("24 fps").tag(24.0)
                         Text("30 fps").tag(30.0)
                         Text("60 fps").tag(60.0)
+                        Text("120 fps").tag(120.0)
                     }
                 }
             }
@@ -536,11 +520,10 @@ public struct ProjectLobbyView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("建立") {
-                        let dims = newProjectAspect.dimensions
                         store.createProject(
                             name: newProjectName,
-                            width: dims.width,
-                            height: dims.height,
+                            width: CanvasDimensionLimits.sanitized(newProjectWidth),
+                            height: CanvasDimensionLimits.sanitized(newProjectHeight),
                             fps: newProjectFPS
                         )
                         showingNewProjectSheet = false
@@ -548,7 +531,7 @@ public struct ProjectLobbyView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
     }
 
     // MARK: - ZIP Import Confirmation Sheet
@@ -671,9 +654,17 @@ public struct ProjectLobbyView: View {
         }
     }
 
+    private func projectPreviewSize(width: Int, height: Int) -> CGSize {
+        let maxW: CGFloat = 156
+        let maxH: CGFloat = 114
+        let ratio = Swift.max(CGFloat(Swift.max(width, 1)) / CGFloat(Swift.max(height, 1)), 0.05)
+        if ratio >= maxW / maxH {
+            return CGSize(width: maxW, height: Swift.max(28, maxW / ratio))
+        }
+        return CGSize(width: Swift.max(28, maxH * ratio), height: maxH)
+    }
+
     private func resolutionTag(_ comp: Composition) -> String {
-        if comp.width >= 3840 || comp.height >= 3840 { return "4K" }
-        if max(comp.width, comp.height) >= 1920 { return "1080p" }
         return "\(comp.width)×\(comp.height)"
     }
 

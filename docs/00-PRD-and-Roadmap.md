@@ -126,7 +126,7 @@ App 啟動時會依據晶片與統一記憶體容量自動設定預設畫質策�
 
 - **進階合成**：預合成（Pre-compose / Group，支援巢狀合成）、鋼筆貝茲路徑遮罩（含 Mask Path 關鍵幀動畫）、文字動畫器（逐字/逐詞 Range Selector）與自訂字體匯入（TTF / OTF）。
 - **第二波特效**：`VHS`、`DigitalGlitch`、`VolumetricRays`、`StarGlint`、`MultiLensFlare`、`FilmHalation`、`HeatwaveDistort`、`EctoEdgeGlow`、`ChromaKey`（綠幕摳像）、`LumaKey`、簡化表達式修飾器（`Wiggle` / `Loop` / `AudioReact`）。
-- **熱門風格預設包**：內建並支援社群匯入 OmarFX 風格 X-Shake、Impact Zoom 轉場、4K CC 調色預設包、閃黑/閃白節拍預設。
+- **熱門風格預設包**：內建並支援社群匯入短影音卡點 X-Shake、Impact Zoom 轉場、4K CC 調色預設包、閃黑/閃白節拍預設。
 - **效率增強**：iPadOS 26 外接螢幕全螢幕預覽、Apple Pencil 懸停微調、專案雲端同步預留介面（iCloud Drive）。
 
 **驗收標準（AC）**：
@@ -240,7 +240,7 @@ App 啟動時會依據晶片與統一記憶體容量自動設定預設畫質策�
 
 ### 4.3 C 組：熱門短影音風格一鍵預設包（`.mfxpreset.zip`）
 支援將「多個特效實例 + 關鍵幀 + 貝茲曲線 + LUT」打包分享。內建範本包含：
-1. **OmarFX 風格 X-Shake / Impact Shake**：高衝擊卡點震動（結合 `MotionTile` + `MultiOctaveShake` + `MotionCurveBlur` + 曝光閃白）。
+1. **短影音卡點 X-Shake / Impact Shake**：高衝擊卡點震動（結合 `MotionTile` + `MultiOctaveShake` + `MotionCurveBlur` + 曝光閃白）。
 2. **BlurMoCurves 推拉轉場包**：Pull-In / Pull-Out / Spin-Zoom 含預設極速 Speed Graph。
 3. **4K CC 高質感調色包**：動漫（AMV）/ 足球運動 / 電影冷暖調色（串接 `FSR 1.0 RCAS` 或 `MetalFX` + `MicroContrastSharpen` + `DeepBloom` + `ColorWheels` + `Vignette`）。
 4. **節拍衝擊包**：Beat Flash（閃白/閃黑）、RGB Split Impact、Turbulent Glitch Hit。

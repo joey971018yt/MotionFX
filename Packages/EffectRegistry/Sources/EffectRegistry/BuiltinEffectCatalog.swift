@@ -110,7 +110,7 @@ public enum BuiltinEffectCatalog {
             id: "fx.multi_octave_shake",
             category: .distort,
             displayName: "進階多頻震動",
-            searchAliases: ["S_Shake", "Shake", "X-Shake", "OmarFX", "震動", "卡點震", "sapphire"],
+            searchAliases: ["S_Shake", "Shake", "X-Shake", "Impact Shake", "震動", "卡點震", "sapphire"],
             minTier: .tierC,
             milestone: "M3",
             parameters: [

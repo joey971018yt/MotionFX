@@ -8,12 +8,12 @@
 
 | 維度 | 規劃重點 |
 |---|---|
-| **目標平台** | 同時支援 **iPhone**（直式拇指操作 + 橫式預覽）與 **iPad**（橫式專業工作區 + Apple Pencil / 鍵盤快捷鍵）；最低門檻 **iOS 26.0 / iPadOS 26.0** |
+| **目標平台** | 同時支援 **iPhone**（直式拇指操作 + 橫式預覽）與 **iPad**（橫式專業工作區 + Apple Pencil / 鍵盤快捷鍵）；支援自訂畫布像素長寬與比例；最低門檻 **iOS 26.0 / iPadOS 26.0** |
 | **曲線靈魂** | 同時支援 **Value Graph / Speed Graph**、三次貝茲雙手把（鎖定/斷開）、X/Y 軸分離、曲線複製貼上與自訂預設 |
 | **曲線變速** | 整合 **Speed Ramp** 速度曲線（`0.05x～10x`、`0x` 定格、負值倒放）與 AE 風格 **Time Remap**，搭配音訊波形與節拍磁吸 |
 | **雙超分自選** | 開放用戶自由切換 **AMD FSR 1.0（EASU + RCAS）** 與 **Apple MetalFX（Spatial / Temporal）**，內建畫布即時分割對比滑桿 |
 | **補幀與模糊** | 可選下載 **RIFE Core ML** 光流補幀（支援任意小數時間戳 `t ∈ (0, 1)` + 切鏡偵測 + 預烘焙快取）、評估 **MetalFX Frame Interpolation（固定 2x）**，以及雙模式動態模糊（Transform 快門多採樣 + 像素級光流模糊） |
-| **特效生態** | 涵蓋 AE 原生核心特效與熱門第三方插件（Sapphire / Deep Glow / BCC / Magic Bullet Looks / Universe / Twixtor / RSMB）等效自研 FP16 Metal Shader，並附 **OmarFX 等短影音風格一鍵預設包** |
+| **特效生態** | 涵蓋 AE 原生核心特效與熱門第三方插件（Sapphire / Deep Glow / BCC / Magic Bullet Looks / Universe / Twixtor / RSMB）等效自研 FP16 Metal Shader，並附 **短影音卡點／轉場／4K 調色一鍵預設包** |
 | **分享格式** | 統一採用 **ZIP 封裝格式**（預設包 `.mfxpreset.zip`、完整專案包 `.mfxproj.zip`），含校驗碼、安全解壓防護與自訂 `UTType` 整合 |
 
 ---
@@ -33,10 +33,10 @@
 ## 開發環境說明
 
 - 目前工作區為 Linux 環境，適合進行架構設計、規格文件維護、純 Swift 核心套件邏輯與單元測試、以及 Metal Shader 程式碼撰寫與靜態審查。
-- 最終的 Xcode 編譯、iOS 26 模擬器預覽、Metal 4 / MetalFX / Core ML ANE 實機效能調校與 4K Jetsam 記憶體壓測，需在 **macOS + Xcode 26+** 環境搭配 iPhone / iPad 實機進行。
+- 最終的 Xcode 編譯與自動打包以 **Xcode 27** 為單一建置與發布目標（維持最低部署門檻 **iOS 26.0 / iPadOS 26.0**），並於 GitHub Actions 自動發布未簽章 `.ipa` 至 Release `latest`；實機 Metal 4 / MetalFX / Core ML ANE 調校建議搭配 iPhone / iPad 實機進行。
 
 ---
 
 ## 命名與合規聲明
 
-- 文件內提及之 Adobe After Effects、Boris FX Sapphire、Deep Glow、BCC、Magic Bullet Looks、Red Giant Universe、Twixtor、RSMB、OmarFX 等名稱僅作為功能等效定位與搜尋別名參考；正式 App 內所有特效與 Shader 均為自主研發，並採用自有命名以符合 App Store 審核規範與商標法規。
+- 文件內提及之 Adobe After Effects、Boris FX Sapphire、Deep Glow、BCC、Magic Bullet Looks、Red Giant Universe、Twixtor、RSMB 等名稱僅作為功能等效定位與搜尋別名參考；正式 App 內所有特效與 Shader 均為自主研發，並採用自有命名以符合 App Store 審核規範與商標法規。

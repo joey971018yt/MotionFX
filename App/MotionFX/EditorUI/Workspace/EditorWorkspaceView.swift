@@ -234,6 +234,14 @@ public struct EditorWorkspaceView: View {
                             )
                         }
                         Button {
+                            store.activeSheet = .canvasSettings
+                        } label: {
+                            Label(
+                                "畫布尺寸與比例（\(store.activeComposition.width)×\(store.activeComposition.height)）",
+                                systemImage: "aspectratio"
+                            )
+                        }
+                        Button {
                             store.activeSheet = .sharePresetZip
                         } label: {
                             Label("分享預設 ZIP", systemImage: "square.and.arrow.up")
@@ -244,6 +252,18 @@ public struct EditorWorkspaceView: View {
                             .background(.ultraThinMaterial, in: Circle())
                     }
                 } else {
+                    Button {
+                        store.activeSheet = .canvasSettings
+                    } label: {
+                        Label("\(store.activeComposition.width)×\(store.activeComposition.height)", systemImage: "aspectratio")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
                     Menu {
                         previewScaleMenuItems
                     } label: {
@@ -834,6 +854,9 @@ public struct EditorWorkspaceView: View {
 
         case .sharePresetZip:
             sharePresetZipSheetView
+
+        case .canvasSettings:
+            CanvasSettingsSheetView(store: store)
         }
     }
 
@@ -843,9 +866,15 @@ public struct EditorWorkspaceView: View {
             Form {
                 Section("輸出規格") {
                     LabeledContent("解析度", value: "\(comp.width) × \(comp.height)")
+                    LabeledContent("比例", value: CanvasAspectRatio.displayRatioLabel(width: comp.width, height: comp.height))
                     LabeledContent("幀率", value: "\(Int(comp.fps)) fps")
                     LabeledContent("編碼", value: store.project.globalExportSettings.codec.rawValue.uppercased())
                     LabeledContent("超分引擎", value: store.upscalerConfig.engine.rawValue)
+                    Button {
+                        store.activeSheet = .canvasSettings
+                    } label: {
+                        Label("調整畫布尺寸與比例…", systemImage: "aspectratio")
+                    }
                 }
 
                 if store.isExporting {
@@ -997,6 +1026,65 @@ public struct EditorWorkspaceView: View {
         if scale >= 0.9 { return "1/1" }
         if scale >= 0.4 { return "1/2" }
         return "1/4"
+    }
+}
+
+private struct CanvasSettingsSheetView: View {
+    @Bindable var store: EditorStore
+
+    @State private var width: Int
+    @State private var height: Int
+    @State private var fps: Double
+    @State private var aspectLocked: Bool = false
+    @State private var scaleMatchingSolids: Bool = true
+
+    init(store: EditorStore) {
+        self.store = store
+        let comp = store.activeComposition
+        self._width = State(initialValue: CanvasDimensionLimits.sanitized(comp.width))
+        self._height = State(initialValue: CanvasDimensionLimits.sanitized(comp.height))
+        self._fps = State(initialValue: comp.fps)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                CanvasSizeEditorSection(
+                    width: $width,
+                    height: $height,
+                    aspectLocked: $aspectLocked
+                )
+
+                Section("合成選項") {
+                    Picker("幀率", selection: $fps) {
+                        Text("24 fps").tag(24.0)
+                        Text("30 fps").tag(30.0)
+                        Text("60 fps").tag(60.0)
+                        Text("120 fps").tag(120.0)
+                    }
+                    Toggle("同步調整滿版純色背景", isOn: $scaleMatchingSolids)
+                }
+            }
+            .navigationTitle("畫布尺寸與比例")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { store.activeSheet = nil }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("套用") {
+                        store.updateActiveCompositionCanvas(
+                            width: width,
+                            height: height,
+                            fps: fps,
+                            scaleMatchingSolids: scaleMatchingSolids
+                        )
+                        store.activeSheet = nil
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .presentationDetents([.large])
     }
 }
 #endif

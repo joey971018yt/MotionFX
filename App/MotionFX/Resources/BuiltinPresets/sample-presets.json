@@ -3,12 +3,12 @@
   "schemaVersion": 1,
   "presets": [
     {
-      "id": "preset.omarfx.impact_x_shake",
-      "name": "OmarFX 風格 Impact X-Shake",
+      "id": "preset.motionfx.impact_x_shake",
+      "name": "短影音卡點 Impact X-Shake",
       "author": "MotionFX Studio",
       "category": "impact",
       "description": "卡點爆震 X 軸橫向震動預設：內建鏡像動態拼貼防止黑邊、多頻率衰減 X-Shake、瞬時曝光閃白與輕微色散畸變。",
-      "tags": ["OmarFX", "X-Shake", "Impact", "卡點", "震動"],
+      "tags": ["AMV", "X-Shake", "Impact", "卡點", "震動"],
       "durationMode": "stretchToClip",
       "referenceDurationSeconds": 0.65,
       "anchor": "clipStart",

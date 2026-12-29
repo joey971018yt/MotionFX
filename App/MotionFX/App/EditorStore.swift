@@ -25,6 +25,7 @@ public enum ActiveEditorSheet: Identifiable, Sendable {
     case effectPicker
     case velocityEditor
     case graphEditor
+    case canvasSettings
 
     public var id: String {
         switch self {
@@ -33,6 +34,7 @@ public enum ActiveEditorSheet: Identifiable, Sendable {
         case .effectPicker: return "effectPicker"
         case .velocityEditor: return "velocityEditor"
         case .graphEditor: return "graphEditor"
+        case .canvasSettings: return "canvasSettings"
         }
     }
 }
@@ -1091,13 +1093,16 @@ public final class EditorStore {
     // MARK: - Project Lobby Helpers
 
     public func createProject(name: String, width: Int, height: Int, fps: Double) {
+        let safeW = CanvasDimensionLimits.sanitized(width)
+        let safeH = CanvasDimensionLimits.sanitized(height)
+        let safeFPS = fps.isFinite ? Swift.min(Swift.max(fps, 1.0), 240.0) : 60.0
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = trimmed.isEmpty ? "未命名專案 \(projects.count + 1)" : trimmed
         let comp = Composition(
             name: "主合成",
-            width: width,
-            height: height,
-            fps: fps,
+            width: safeW,
+            height: safeH,
+            fps: safeFPS,
             duration: .fromSeconds(10.0),
             backgroundColor: RGBA(r: 0.05, g: 0.06, b: 0.08, a: 1.0),
             layers: [
@@ -1107,13 +1112,13 @@ public final class EditorStore {
                     inPoint: .zero,
                     outPoint: .fromSeconds(6.0),
                     isMotionBlurEnabled: true,
-                    payload: .solid(color: RGBA(r: 0.14, g: 0.19, b: 0.30, a: 1.0), width: width, height: height)
+                    payload: .solid(color: RGBA(r: 0.14, g: 0.19, b: 0.30, a: 1.0), width: safeW, height: safeH)
                 )
             ]
         )
         let newProject = Project(
             name: title,
-            globalExportSettings: ExportSettings(width: width, height: height, fps: fps),
+            globalExportSettings: ExportSettings(width: safeW, height: safeH, fps: safeFPS),
             compositions: [comp],
             activeCompositionID: comp.id
         )
@@ -1122,6 +1127,64 @@ public final class EditorStore {
         Task { [storage] in
             try? await storage.saveProject(newProject)
         }
+    }
+
+    public func updateActiveCompositionCanvas(
+        width: Int,
+        height: Int,
+        fps: Double? = nil,
+        scaleMatchingSolids: Bool = true
+    ) {
+        let newW = CanvasDimensionLimits.sanitized(width)
+        let newH = CanvasDimensionLimits.sanitized(height)
+        let clampedFPS = fps.map { value -> Double in
+            value.isFinite ? Swift.min(Swift.max(value, 1.0), 240.0) : 60.0
+        }
+
+        var invalidatedLayerIDs: [UUID] = []
+
+        document.mutate(label: "調整畫布尺寸") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj) else { return }
+            let prevW = proj.compositions[cIdx].width
+            let prevH = proj.compositions[cIdx].height
+            let prevFPS = proj.compositions[cIdx].fps
+            let didChangeSpec = (newW != prevW) || (newH != prevH) || (clampedFPS != nil && clampedFPS != prevFPS)
+
+            proj.compositions[cIdx].width = newW
+            proj.compositions[cIdx].height = newH
+            proj.globalExportSettings.width = newW
+            proj.globalExportSettings.height = newH
+            if let clampedFPS {
+                proj.compositions[cIdx].fps = clampedFPS
+                proj.globalExportSettings.fps = clampedFPS
+            }
+
+            for lIdx in proj.compositions[cIdx].layers.indices {
+                if scaleMatchingSolids,
+                   case let .solid(color, sw, sh) = proj.compositions[cIdx].layers[lIdx].payload,
+                   sw == prevW && sh == prevH {
+                    proj.compositions[cIdx].layers[lIdx].payload = .solid(
+                        color: color,
+                        width: newW,
+                        height: newH
+                    )
+                }
+
+                if didChangeSpec {
+                    if proj.compositions[cIdx].layers[lIdx].interpolation.prebakeCacheKey != nil {
+                        proj.compositions[cIdx].layers[lIdx].interpolation.prebakeCacheKey = nil
+                    }
+                    invalidatedLayerIDs.append(proj.compositions[cIdx].layers[lIdx].id)
+                }
+            }
+        }
+
+        for layerID in invalidatedLayerIDs {
+            invalidatePrebakeUIState(for: layerID)
+        }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
     }
 
     public func openProject(_ target: Project) {
@@ -1211,8 +1274,8 @@ public final class EditorStore {
         let assetsByID = Dictionary(uniqueKeysWithValues: currentProject.assets.map { ($0.id, $0) })
         let assetURLs = resolvedAssetURLs(for: currentProject)
         var settings = currentProject.globalExportSettings
-        settings.width = max(2, comp.width)
-        settings.height = max(2, comp.height)
+        settings.width = CanvasDimensionLimits.sanitized(comp.width)
+        settings.height = CanvasDimensionLimits.sanitized(comp.height)
         settings.fps = max(1.0, comp.fps)
         settings.upscaler = upscalerConfig
 

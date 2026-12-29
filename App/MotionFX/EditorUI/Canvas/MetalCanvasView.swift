@@ -59,6 +59,9 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: MTKView, context: Context) {
+        let sizeChanged =
+            snapshot.composition.width != context.coordinator.snapshot.composition.width ||
+            snapshot.composition.height != context.coordinator.snapshot.composition.height
         context.coordinator.snapshot = snapshot
         context.coordinator.allCompositions = allCompositions
         context.coordinator.assetURLs = assetURLs
@@ -68,7 +71,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         if let renderActor {
             context.coordinator.setRenderActorIfNeeded(renderActor)
         }
-        if isResetRequired {
+        if isResetRequired || sizeChanged {
             context.coordinator.pendingReset = true
         }
         uiView.clearColor = MTLClearColor(
@@ -629,13 +632,14 @@ public struct MetalCanvasView: View {
 
     private func fittedSize(for container: CGSize, aspect: CGFloat) -> CGSize {
         let pad: CGFloat = 16
-        let availW = max(120, container.width - pad * 2)
-        let availH = max(120, container.height - pad * 2)
+        let availW = Swift.max(120, container.width - pad * 2)
+        let availH = Swift.max(120, container.height - pad * 2)
+        let safeAspect = Swift.max(aspect, 0.05)
         let containerAspect = availW / availH
-        if containerAspect > aspect {
-            return CGSize(width: availH * aspect, height: availH)
+        if containerAspect > safeAspect {
+            return CGSize(width: Swift.max(24, availH * safeAspect), height: availH)
         } else {
-            return CGSize(width: availW, height: availW / aspect)
+            return CGSize(width: availW, height: Swift.max(24, availW / safeAspect))
         }
     }
 

@@ -31,8 +31,8 @@ final class EffectRegistryTests: XCTestCase {
         let deepGlow = registry.search(query: "Deep Glow")
         XCTAssertEqual(deepGlow.first?.id, "fx.deep_bloom")
 
-        let omar = registry.search(query: "omarfx")
-        XCTAssertEqual(omar.first?.id, "fx.multi_octave_shake")
+        let xShake = registry.search(query: "X-Shake")
+        XCTAssertEqual(xShake.first?.id, "fx.multi_octave_shake")
 
         let turbulent = registry.search(query: "置換")
         XCTAssertTrue(turbulent.contains { $0.id == "distort.turbulent_displace" })

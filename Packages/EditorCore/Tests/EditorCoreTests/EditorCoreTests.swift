@@ -68,7 +68,7 @@ final class EditorCoreTests: XCTestCase {
 
         // 環狀參照不應無限遞迴
         var a = Layer(name: "A", type: .null, payload: .null)
-        var b = Layer(name: "B", type: .null, parentID: a.id, payload: .null)
+        let b = Layer(name: "B", type: .null, parentID: a.id, payload: .null)
         a.parentID = b.id
         let cycleMatrix = LayerTransformResolver.worldMatrix(for: a.id, in: [a, b], at: .zero)
         XCTAssertTrue(cycleMatrix.m02.isFinite)
@@ -123,5 +123,47 @@ final class EditorCoreTests: XCTestCase {
         XCTAssertEqual(decoded.name, doc.project.name)
         XCTAssertEqual(decoded.compositions[0].layers.count, 2)
         XCTAssertEqual(report.migratedVersion, Project.currentSchemaVersion)
+    }
+
+    func testCanvasDimensionSanitizationAndAspectRatios() {
+        XCTAssertEqual(CanvasDimensionLimits.sanitized(10), 64)
+        XCTAssertEqual(CanvasDimensionLimits.sanitized(65), 66)
+        XCTAssertEqual(CanvasDimensionLimits.sanitized(1081), 1082)
+        XCTAssertEqual(CanvasDimensionLimits.sanitized(1920), 1920)
+        XCTAssertEqual(CanvasDimensionLimits.sanitized(7680), 7680)
+        XCTAssertEqual(CanvasDimensionLimits.sanitized(9999), 7680)
+
+        XCTAssertEqual(CanvasAspectRatio.displayRatioLabel(width: 1080, height: 1920), "9:16")
+        XCTAssertEqual(CanvasAspectRatio.displayRatioLabel(width: 1920, height: 1080), "16:9")
+        XCTAssertEqual(CanvasAspectRatio.displayRatioLabel(width: 1080, height: 1350), "4:5")
+        XCTAssertEqual(CanvasAspectRatio.displayRatioLabel(width: 2560, height: 1080), "21:9")
+        XCTAssertEqual(CanvasAspectRatio.displayRatioLabel(width: 1200, height: 1400), "6:7")
+        XCTAssertEqual(CanvasAspectRatio.displayRatioLabel(width: 2000, height: 750), "8:3")
+
+        let custom5x7 = CanvasAspectRatio.dimensionsFitting(ratioWidth: 5, ratioHeight: 7, baseShortEdge: 1000)
+        XCTAssertEqual(custom5x7.width, 1000)
+        XCTAssertEqual(custom5x7.height, 1400)
+
+        let cinema = CanvasAspectRatio.dimensionsFitting(ratioWidth: 2.39, ratioHeight: 1, baseShortEdge: 1080)
+        XCTAssertEqual(cinema.height, 1080)
+        XCTAssertEqual(cinema.width % 2, 0)
+        XCTAssertEqual(Double(cinema.width) / Double(cinema.height), 2.39, accuracy: 0.01)
+
+        let anchoredW = CanvasAspectRatio.dimensionsFitting(ratioWidth: 4, ratioHeight: 5, anchorWidth: 1080)
+        XCTAssertEqual(anchoredW.width, 1080)
+        XCTAssertEqual(anchoredW.height, 1350)
+
+        let anchoredH = CanvasAspectRatio.dimensionsFitting(ratioWidth: 16, ratioHeight: 9, anchorHeight: 720)
+        XCTAssertEqual(anchoredH.width, 1280)
+        XCTAssertEqual(anchoredH.height, 720)
+
+        let clamped = CanvasAspectRatio.dimensionsFitting(ratioWidth: 4, ratioHeight: 1, anchorWidth: 9000)
+        XCTAssertLessThanOrEqual(clamped.width, CanvasDimensionLimits.maxDimension)
+        XCTAssertEqual(clamped.width % 2, 0)
+        XCTAssertEqual(clamped.height % 2, 0)
+
+        let scaled4K = CanvasAspectRatio.scaledDimensions(width: 1080, height: 1350, targetShortEdge: 2160)
+        XCTAssertEqual(scaled4K.width, 2160)
+        XCTAssertEqual(scaled4K.height, 2700)
     }
 }

@@ -57,7 +57,7 @@ static inline float shakeNoise(float t, float octaves, float seed) {
     return fbm3D(float3(t, seed * 0.137f, seed * 0.293f), octaves);
 }
 
-/// 進階多頻震動（等效 S_Shake / OmarFX X-Shake，內建 Reflect 邊緣與多採樣動態模糊）
+/// 進階多頻震動（等效 S_Shake / 短影音卡點 X-Shake，內建 Reflect 邊緣與多採樣動態模糊）
 kernel void multi_octave_shake_kernel(
     texture2d<half, access::sample> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],

@@ -273,7 +273,7 @@ public struct FrameSampleRequest: Sendable {
 
 | 檔案類型 | 建議副檔名 | 自訂 UTType | 用途 |
 |---|---|---|---|
-| **預設包（Preset）** | `.mfxpreset.zip` | `com.motionfx.preset-zip`（conforms to `public.zip-archive`） | 分享特效堆疊、關鍵幀曲線、轉場、4K CC 調色、OmarFX 風格包 |
+| **預設包（Preset）** | `.mfxpreset.zip` | `com.motionfx.preset-zip`（conforms to `public.zip-archive`） | 分享特效堆疊、關鍵幀曲線、轉場、4K CC 調色、短影音卡點風格包 |
 | **完整專案包（Project）** | `.mfxproj.zip` | `com.motionfx.project-zip`（conforms to `public.zip-archive`） | 完整專案搬遷、備份、跨 iPhone/iPad 交接或教學工程檔分享 |
 
 > **副檔名相容策略**：若社群平台將檔案改名為 `.zip`，匯入器仍會檢查根目錄的 `manifest.json` 並自動辨識為 Preset 或 Project。
@@ -281,7 +281,7 @@ public struct FrameSampleRequest: Sendable {
 ### 3.1 預設包 `.mfxpreset.zip` 內部結構
 
 ```text
-my-omarfx-shake.mfxpreset.zip
+my-impact-shake.mfxpreset.zip
 ├── manifest.json            # 格式版本、類型、作者、相容性、所需可選模組（如 RIFE）
 ├── preset.json              # 特效堆疊、相對時間關鍵幀、貝茲曲線、Transform 動畫
 ├── preview.jpg              # 縮圖封面（建議 720p 以內，快速瀏覽）

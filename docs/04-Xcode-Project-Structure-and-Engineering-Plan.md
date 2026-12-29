@@ -75,7 +75,7 @@ ios-ae-editor/
     │   │   └── Inspector/                   # 屬性面板、特效搜尋/堆疊、超分與匯出面板
     │   └── Resources/
     │       ├── Info.plist                   # UTExportedTypeDeclarations (.mfxpreset.zip / .mfxproj.zip)
-    │       └── BuiltinPresets/              # 內建 OmarFX 風格 X-Shake / 4K CC / BlurMoCurves 範例預設
+    │       └── BuiltinPresets/              # 內建短影音卡點 X-Shake / 4K CC / BlurMoCurves 範例預設
     └── MotionFXTests/                       # XCTest / Metal Golden Frame 測試 / 效能壓測
 ```
 
@@ -126,7 +126,7 @@ ios-ae-editor/
 | **M2 曲線與雙端** | Sprint 3–4 | `CurveMath`、iPhone/iPad 自適應工作區、Value/Speed Graph、Speed Ramp / Time Remap、音訊波形與節拍吸附、`PresetArchive` 核心 | 曲線 120Hz 跟手、積分誤差 ≤1e-4s、ZIP 安全測試全過、iPad 鍵盤快捷鍵可用、iPadOS 26 視窗紅綠燈零遮擋 |
 | **M3 核心動效** | Sprint 5–6 | Parenting/Null、調整圖層、Transform Motion Blur、Top 25 特效 Shaders（含 `MotionTile` / `BlurMoCurves` / `Shake` / `TurbulentDisplace` / `DeepBloom` / 調色 / LUT）、預設儲存分享 | 典型 AMV 轉場預覽流暢、Golden Frame 測試通過、`.mfxpreset.zip` 可跨裝置 Share/匯入 |
 | **M4 超分與補幀** | Sprint 7–8 | `FSR 1.0 (EASU+RCAS)`、`MetalFX Spatial / Temporal`、分割對比滑桿、RIFE Core ML 下載管理 + 切鏡偵測 + 預烘焙快取、`PixelMotionBlur`、評估 `MetalFX 2x` | 雙超分可即時對比切換、RIFE 切鏡零鬼影、4K 壓測不閃退 |
-| **M5 生態與進階** | Sprint 9–10 | Pre-compose、鋼筆路徑遮罩動畫、文字動畫器與字體匯入、第二波特效（VHS/Glitch/Rays/Glint/LensFlare/Halation/Keying）、表達式修飾器、OmarFX 風格範例包 | 2 層巢狀 Pre-comp 正確渲染、完整特效目錄上線、通過 TestFlight 實機 Beta 驗證 |
+| **M5 生態與進階** | Sprint 9–10 | Pre-compose、鋼筆路徑遮罩動畫、文字動畫器與字體匯入、第二波特效（VHS/Glitch/Rays/Glint/LensFlare/Halation/Keying）、表達式修飾器、短影音卡點風格範例包 | 2 層巢狀 Pre-comp 正確渲染、完整特效目錄上線、通過 TestFlight 實機 Beta 驗證 |
 
 ---
 
