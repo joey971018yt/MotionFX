@@ -6,17 +6,18 @@
 
 - **GitHub Repository**：`joey971018yt/MotionFX`（本地路徑：`/home/antigravity/joey971018yt/MotionFX`）
 - **目前主分支**：`main`
-- **最新功能合併 Commit**：`092e628`（`092e62893f5ff4aa48c6ac6edaa071ea199082c7`，PR #2 squash merge）
-- **前一次功能合併 Commit**：`8be19c1`（PR #1 squash merge，`v1.0.15`）
-- **最新 GitHub Release**：[MotionFX v1.0.16 (Xcode 27 · Unsigned IPA)](https://github.com/joey971018yt/MotionFX/releases/tag/latest)
-  - **Tag**：`latest`（Build `16`）
-  - **檔案**：`MotionFX-unsigned.ipa`（`4,161,050` bytes，約 `3.97 MB`）
-  - **SHA-256**：`1e9f0473298c04a62a74183fcd0715d85057a77f8a77d5c2298be7d287e58745`
-  - **BariStore / AltStore / SideStore 自動更新來源**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（已同步更新至 `v1.0.16`：`chore(altsource): publish MotionFX v1.0.16 (run 52441939230)`）
+- **最新功能合併 Commit**：`b68142b`（`b68142bc8cb496114a55a1e8dcf56d7ff3a72726`，PR #3 squash merge）
+- **前兩次功能合併 Commit**：`092e628`（PR #2 squash merge，`v1.0.16`）、`8be19c1`（PR #1 squash merge，`v1.0.15`）
+- **最新 GitHub Release**：[MotionFX v1.0.18 (Xcode 27 · Unsigned IPA)](https://github.com/joey971018yt/MotionFX/releases/tag/latest)
+  - **Tag**：`latest`（Build `18`）
+  - **檔案**：`MotionFX-unsigned.ipa`（`4,244,759` bytes，約 `4.05 MB`）
+  - **SHA-256**：`8cfa7da39a93dd558aa21697b41079b1bdffa732461f38a66a23710f6446814b`
+  - **BariStore / AltStore / SideStore 自動更新來源**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（已同步更新至 `v1.0.18`）
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
-  - 備註：`main` push 觸發的 `52443542876` 因 hosted `xcode-27` runner 排隊 15m1s 未取得機位被取消（非程式碼錯誤）；經確認 `git diff dccc95a 092e628` 完全為空後，已直接從 `52441939230` 透過 `workflow_dispatch` 發布 `v1.0.16`。
+  - [PR #3](https://github.com/joey971018yt/MotionFX/pull/3)（已合併為 `b68142b`）· 驗證通過的 Xcode 27 CI：[Run 52451311944](https://github.com/joey971018yt/MotionFX/actions/runs/52451311944)（31/31 測試通過，0 Swift 錯誤／0 警告）· Release 發布：[Run 52454053144](https://github.com/joey971018yt/MotionFX/actions/runs/52454053144)（`10s` 成功）
+  - 備註：PR #3 首次 `52451311944` 排隊逾時（0 steps），重試 1 次即通過；因 `git diff a0b734b b68142b` 完全為空，已直接從 `52451311944` 透過 `workflow_dispatch` 發布 `v1.0.18`（並取消重複的 `main` push 建置 `52453998653`）。
 
 ---
 
@@ -55,6 +56,17 @@
    - `App/MotionFX/App/EditorStore.swift` & `MetalCanvasView.swift`：磁吸輔助線統一由 `EditorStore.activeSnapGuides` 驅動；新增 `beginTransformSliderEdit`、`endTransformSliderEdit`、`updatePositionAxisWithSnap`、`updateScaleWithSnap`（邊緣線性斜率精準對齊 + `100%` 吸附）、`updateRotationWithSnap`（45° 倍數 ±4° 吸附）。
    - `App/MotionFX/EditorUI/Inspector/InspectorPanelView.swift`：位置 X/Y、縮放／縮放 X／縮放 Y、旋轉拉桿全面接入磁吸開關、即時參考線、觸覺回饋與單筆 Undo 交易，並於 Transform 標題列新增 `磁吸` 開關。
 
+### PR #3 — `v1.0.18`（commit `b68142b`）
+1. **縮放基準點固定為「素材中心點」（不可更改）**：
+   - `Packages/EditorCore/Sources/EditorCore/TransformMatrix.swift`：`localMatrix` 分離縮放與旋轉樞紐為 `T(pos) * T(anchor) * R(rot) * T(-anchor) * S(scale)`，`contentToWorldMatrix` 對所有圖層統一套用素材中心點樞紐。
+   - `App/MotionFX/EditorUI/Inspector/InspectorPanelView.swift`：「縮放」標題旁新增 `基準：素材中心` 固定標示。
+2. **可自訂式旋轉錨點（預設素材中心點）**：
+   - `Packages/EditorCore/Sources/EditorCore/TransformMatrix.swift`：新增 `Matrix3x3.inverted()`、`mediaCenterPivot`、`parentContextMatrix`、`clampedAnchorToComposition`、`rotationAnchorInWorld`、`resolveAnchorMove`（移動錨點時補償 `position` 使已旋轉畫面不跳動）、`mediaAnchorSnapPoints`（素材中心、四頂點、四邊中點共 9 點）與 `AnchorSnapEngine`（`snap2D` / `snapAxis`，僅吸附落於視窗內的基準點並嚴格夾緊 `[0, width] × [0, height]`）。
+   - `App/MotionFX/App/EditorStore.swift`：新增 `isAnchorPointUnlocked`、`isActivelyRotating`、`activeAnchorSnapPoint`，以及 `rotationAnchorInCanvas`、`mediaAnchorSnapPoints`、`begin/update/endAnchorPointDrag`、`updateRotationAnchorAxisWithSnap`、`setRotationAnchorManual`、`resetRotationAnchor`（以未裁切素材中心計算，避免裁切＋旋轉時跳動）。
+   - `App/MotionFX/EditorUI/Canvas/MetalCanvasView.swift`：新增 `rotationAnchorOverlay`（實心圓點＋空心小圓＋四向超出預覽窗的虛線，裁切後無穿幫、**不隨畫面旋轉**，僅於正在旋轉或解鎖時顯示）與九點磁吸提示點、HUD `錨點已解鎖` 膠囊與優先手指拖曳手勢。
+   - `App/MotionFX/EditorUI/Inspector/InspectorPanelView.swift`：新增「旋轉錨點」區塊（`解除鎖定` 開關、`重置` 按鈕、`錨點 X/Y` 拉桿、手動數字輸入 `TextField`＋`套用`／Enter／失焦提交）；旋轉滑桿拖曳期間連動 `store.isActivelyRotating`。
+   - `Packages/EditorCore/Tests/EditorCoreTests/EditorCoreTests.swift`：更新既有旋轉方塊案例並新增 3 組測試（共 14 項 EditorCore 測試，全 repo 31/31 通過）。
+
 ---
 
 ## 3. 核心架構與不可破壞之約定
@@ -64,8 +76,9 @@
    - `Compositor.metal` 的 `output_transform_kernel` 必須維持 `access::sample` 雙線性 UV 縮放與 HDR-only `softCompressHDR`（**禁止對 SDR `[0, 1]` 跑 ACES tone map**）。
    - `RenderActor.clearTexture` 必須維持 `srgbToLinear` 預乘。
    - `VideoExporter` 輸出給 `AVAssetWriter` 的 `CVPixelBuffer` 必須維持 `.bgra8Unorm`（不可改 sRGB，否則會雙重 gamma）。
-2. **座標與自動貼合**：
-   - `.video` / `.image` 透過 `LayerTransformResolver.contentToWorldMatrix` 自動貼合置中與畫布中心軸心變換；`.solid` / `.shape` / `.text` / `.precomp` / `.null` / `.adjustment` / `.audio` 維持 `usesAutoFit = false` 以保護既有測試與自訂色塊行為。
+2. **座標、縮放樞紐與自動貼合**：
+   - `.video` / `.image` 透過 `LayerTransformResolver.contentToWorldMatrix` 自動貼合置中；所有圖層皆以**素材中心點**為固定縮放基準（不可更改），並繞自訂 `anchorPoint`（相對素材中心點偏移，視窗範圍夾緊於 `[0, width] × [0, height]`）旋轉。
+   - `.solid` / `.shape` / `.text` / `.precomp` / `.null` / `.adjustment` / `.audio` 維持 `usesAutoFit = false` 以保護既有測試與自訂色塊行為。
    - `fitLayerToCanvas` 必須使用 `LayerTransformResolver.baseFittedSize(...)`。
 3. **資料模型向下相容**：
    - `LayerModels.swift` 與 `ProjectModels.swift` 新增欄位一律以 `decodeIfPresent` 搭配合理預設值解碼，並在 `EditorCoreTests.swift` 補齊舊版 JSON 解碼測試。
