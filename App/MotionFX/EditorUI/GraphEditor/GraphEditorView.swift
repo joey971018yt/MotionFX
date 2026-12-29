@@ -351,6 +351,32 @@ public struct GraphEditorView: View {
 
 
     public var body: some View {
+        VStack(spacing: 0) {
+            GraphEditorMiniTimelineSection(
+                target: effectiveTarget,
+                targetTitle: activeTargetTitle,
+                store: store,
+                currentLayer: currentLayer,
+                activeKeyframeChips: activeKeyframeChips,
+                segmentIndex: $segmentIndex,
+                isScrubbingMiniTimeline: $isScrubbingMiniTimeline,
+                miniTimelineSnapTime: $miniTimelineSnapTime,
+                lastMiniTimelineSnapTime: $lastMiniTimelineSnapTime,
+                onReloadCurve: loadCurveFromSelection,
+                onLightHaptic: triggerLightHaptic
+            )
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            controls
+        }
+        .background(Color(red: 0.08, green: 0.08, blue: 0.10))
+        .foregroundStyle(Color.white)
+        .onChange(of: store.project.updatedAt) { _, _ in
+            if !isDragging { loadCurveFromSelection() }
+        }
+    }
+
+    private var controls: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(spacing: 10) {
                 GraphEditorHeaderBar(
@@ -378,18 +404,6 @@ public struct GraphEditorView: View {
                     isScaleTarget: isScaleTarget,
                     activeEffectBadge: activeEffectBadge,
                     onReloadCurve: loadCurveFromSelection
-                )
-
-                GraphEditorMiniTimelineSection(
-                    store: store,
-                    currentLayer: currentLayer,
-                    activeKeyframeChips: activeKeyframeChips,
-                    segmentIndex: $segmentIndex,
-                    isScrubbingMiniTimeline: $isScrubbingMiniTimeline,
-                    miniTimelineSnapTime: $miniTimelineSnapTime,
-                    lastMiniTimelineSnapTime: $lastMiniTimelineSnapTime,
-                    onReloadCurve: loadCurveFromSelection,
-                    onLightHaptic: triggerLightHaptic
                 )
 
                 if let layer = currentLayer {
@@ -446,6 +460,7 @@ public struct GraphEditorView: View {
         .background(Color(red: 0.08, green: 0.08, blue: 0.10))
         .foregroundStyle(Color.white)
         .onAppear {
+            focusSegmentForCurrentPlayhead()
             clampSegmentIndexIfNeeded()
             loadCurveFromSelection()
         }
@@ -1338,6 +1353,8 @@ private struct GraphEditorTargetAndModeRow: View {
 
 @MainActor
 private struct GraphEditorMiniTimelineSection: View {
+    let target: GraphCurveTarget
+    let targetTitle: String
     let store: EditorStore
     let currentLayer: Layer?
     let activeKeyframeChips: [GraphKeyframeChip]
@@ -1367,18 +1384,18 @@ private struct GraphEditorMiniTimelineSection: View {
 
 private func miniTimelineCard(layer: Layer) -> some View {
     let clipStart = layer.inPoint.seconds
-    let clipEnd = max(clipStart + 0.1, layer.outPoint.seconds)
-    let clipDuration = max(0.1, clipEnd - clipStart)
+    let clipEnd = max(clipStart + 0.0001, layer.outPoint.seconds)
+    let clipDuration = max(0.0001, clipEnd - clipStart)
     let chips = activeKeyframeChips
     let clampedSegIdx = chips.count >= 2 ? min(max(0, segmentIndex), chips.count - 2) : 0
     let snapEnabled = store.isTimelineSnapEnabled
     let snapFill: Color = snapEnabled ? Color.cyan.opacity(0.20) : Color.white.opacity(0.07)
     let snapFg: Color = snapEnabled ? Color.cyan : Color.secondary
-    let footerHint: String = chips.isEmpty ? "拖曳白色指針移動播放頭" : "點擊兩點之間可切換編輯區段"
+    let footerHint: String = chips.isEmpty ? "拖曳白色指針移動播放頭" : (layer.isLocked ? "圖層已鎖定" : "點按選取 · 長按 ◆ 拖曳改時間")
 
     return VStack(spacing: 6) {
         HStack(spacing: 6) {
-            Label("片段時間軸", systemImage: "timeline.selection")
+            Label(targetTitle, systemImage: "timeline.selection")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.82))
                 .lineLimit(1)
@@ -1499,6 +1516,7 @@ private func miniTimelineTrack(
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        if store.isPlaying { store.pause() }
                         isScrubbingMiniTimeline = true
                         let nx = Double((value.location.x - trackMinX) / trackWidth).clamped(to: 0.0...1.0)
                         let rawCompSec = clipStart + nx * clipDuration
@@ -1530,15 +1548,16 @@ private func miniTimelineTrack(
             ForEach(chips) { chip in
                 let compSec = layer.startTime.seconds + chip.time.seconds
                 let dx = xForCompTime(compSec)
-                miniTimelineDiamondButton(
-                    chip: chip,
-                    layer: layer,
-                    compSec: compSec,
-                    dx: dx,
-                    trackCenterY: trackCenterY,
-                    chipsCount: chips.count,
-                    clampedSegIdx: clampedSegIdx
-                )
+                if compSec >= clipStart - 0.00001 && compSec <= clipEnd + 0.00001 {
+                    GraphTimelineDiamond(
+                        store: store, layer: layer, target: target, chip: chip, chips: chips,
+                        trackWidth: trackWidth,
+                        isEndpoint: chips.count >= 2 && (chip.index == clampedSegIdx || chip.index == clampedSegIdx + 1),
+                        segmentIndex: $segmentIndex, snapTime: $miniTimelineSnapTime,
+                        onReload: onReloadCurve, haptic: onLightHaptic
+                    )
+                    .position(x: dx, y: trackCenterY)
+                }
             }
 
             // 可拖曳播放頭指針（白色垂直線＋頂部把手；不攔截下方菱形點擊，頂部把手區域直接由軌道拖曳手勢承接）
@@ -1546,6 +1565,7 @@ private func miniTimelineTrack(
         }
     }
     .frame(height: 46)
+    .coordinateSpace(name: "graphTrack")
 }
 
 private func drawMiniTimelineCanvas(
@@ -1619,53 +1639,6 @@ private func drawMiniTimelineCanvas(
     }
 }
 
-private func miniTimelineDiamondButton(
-    chip: GraphKeyframeChip,
-    layer: Layer,
-    compSec: Double,
-    dx: CGFloat,
-    trackCenterY: CGFloat,
-    chipsCount: Int,
-    clampedSegIdx: Int
-) -> some View {
-    let isEndpoint = chipsCount >= 2 && (chip.index == clampedSegIdx || chip.index == clampedSegIdx + 1)
-    let isAtPlayhead = abs(compSec - store.playheadTime.seconds) < 0.015
-    let diamondSize: CGFloat = isEndpoint ? 11 : 9
-    let strokeColor: Color = isEndpoint ? .cyan : (isAtPlayhead ? .white : Color.black.opacity(0.7))
-    let strokeWidth: CGFloat = isEndpoint ? 2.0 : 1.2
-    let shadowColor: Color = isEndpoint ? Color.cyan.opacity(0.75) : Color.black.opacity(0.5)
-    let shadowRadius: CGFloat = isEndpoint ? 4 : 2
-
-    return Button {
-        store.playheadTime = max(.zero, layer.startTime + chip.time)
-        if chipsCount >= 2 {
-            segmentIndex = min(chip.index, chipsCount - 2)
-            onReloadCurve()
-        }
-        onLightHaptic()
-    } label: {
-        ZStack {
-            if isEndpoint {
-                Rectangle()
-                    .fill(Color.cyan.opacity(0.35))
-                    .frame(width: 15, height: 15)
-                    .rotationEffect(.degrees(45))
-            }
-            Rectangle()
-                .fill(Color.yellow)
-                .frame(width: diamondSize, height: diamondSize)
-                .overlay(Rectangle().stroke(strokeColor, lineWidth: strokeWidth))
-                .rotationEffect(.degrees(45))
-                .shadow(color: shadowColor, radius: shadowRadius)
-        }
-        .frame(width: 24, height: 24)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .position(x: dx, y: trackCenterY)
-    .accessibilityLabel("關鍵幀 \(chip.index + 1)")
-}
-
 private func miniTimelinePlayheadNeedle(playheadX: CGFloat, isSnapped: Bool) -> some View {
     let needleColor: Color = isSnapped ? .cyan : .white
     let shadowColor: Color = needleColor.opacity(0.45)
@@ -1726,6 +1699,138 @@ private func scrubMiniTimeline(
     }
 }
 
+}
+
+@MainActor
+private struct GraphTimelineDiamond: View {
+    let store: EditorStore
+    let layer: Layer
+    let target: GraphCurveTarget
+    let chip: GraphKeyframeChip
+    let chips: [GraphKeyframeChip]
+    let trackWidth: CGFloat
+    let isEndpoint: Bool
+    @Binding var segmentIndex: Int
+    @Binding var snapTime: Double?
+    let onReload: () -> Void
+    let haptic: () -> Void
+
+    @GestureState private var holding = false
+    @State private var origin: Double?
+    @State private var moving = false
+    @State private var targets: [TimelineSnapTarget] = []
+
+    private var time: Double { layer.startTime.seconds + chip.time.seconds }
+
+    private var owner: TimelineKeyframeOwner {
+        switch target {
+        case .effectParameter(let effect, let key, _):
+            return .effectParameter(effectInstanceID: effect, parameterKey: key, keyframeID: chip.id)
+        case .transform(let channel):
+            // Linked axes share one vector key and one owner on the main timeline.
+            let canonical: TransformCurveChannel
+            switch channel {
+            case .positionY where !layer.transform.separateDimensions && !layer.transform.position.keyframes.isEmpty:
+                canonical = .positionX
+            case .scaleX, .scaleY:
+                canonical = !layer.transform.separateScaleDimensions && !layer.transform.scale.keyframes.isEmpty ? .scale : channel
+            case .anchorY: canonical = .anchorX
+            default: canonical = channel
+            }
+            return .transform(channel: canonical, keyframeID: chip.id)
+        }
+    }
+
+    private func select() {
+        store.pause()
+        store.seek(to: layer.startTime + chip.time)
+        store.selectedTimelineKeyframeLayerID = layer.id
+        store.selectedTimelineKeyframeMembers = [owner]
+        segmentIndex = min(chip.index, max(0, chips.count - 2))
+        onReload()
+        haptic()
+    }
+
+    private func move(_ dx: CGFloat) {
+        guard let origin, layer.outPoint > layer.inPoint else { return }
+        let i = chip.index
+        let offset = layer.startTime.seconds
+        let result = TimelineSnapEngine.graphKeyframeTime(
+            start: origin, translation: Double(dx), width: Double(trackWidth),
+            clip: layer.inPoint.seconds...layer.outPoint.seconds,
+            previous: i > 0 ? offset + chips[i - 1].time.seconds : nil,
+            next: i + 1 < chips.count ? offset + chips[i + 1].time.seconds : nil,
+            fps: store.activeComposition.fps, targets: targets
+        )
+        if result.didSnap && snapTime != result.snappedTime { haptic() }
+        snapTime = result.didSnap ? result.snappedTime : nil
+        guard abs(result.snappedTime - time) > 0.00001 else { return }
+        if !moving {
+            store.beginTimelineKeyframeDrag(layerID: layer.id, members: [owner])
+            moving = true
+        }
+        store.moveTimelineKeyframes(layerID: layer.id, members: [owner], toCompositionTime: result.snappedTime)
+    }
+
+    private func finish() {
+        guard origin != nil else { return }
+        if moving { store.endTimelineKeyframeDrag() }
+        origin = nil
+        moving = false
+        targets = []
+        snapTime = nil
+    }
+
+    private var retime: some Gesture {
+        LongPressGesture(minimumDuration: 0.22, maximumDistance: 12)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("graphTrack")))
+            .updating($holding) { value, state, _ in
+                if case .second(true, _) = value { state = true }
+            }
+            .onChanged { value in
+                guard case .second(true, let drag) = value, !layer.isLocked else { return }
+                if origin == nil {
+                    origin = time
+                    select()
+                    if store.isTimelineSnapEnabled {
+                        targets = store.timelineSnapTargets(excludingPlayhead: true,
+                            excludingKeyframeMembers: [owner], keyframeOwnerLayerID: layer.id)
+                    }
+                }
+                if let drag, moving || abs(drag.translation.width) >= 1 { move(drag.translation.width) }
+            }
+            .onEnded { _ in finish() }
+    }
+
+    // Keep the hit areas of densely spaced diamonds from covering each other.
+    private var hitWidth: CGFloat {
+        let i = chip.index
+        let span = max(0.0001, layer.outPoint.seconds - layer.inPoint.seconds)
+        let before = i > 0 ? chip.time.seconds - chips[i - 1].time.seconds : span
+        let after = i + 1 < chips.count ? chips[i + 1].time.seconds - chip.time.seconds : span
+        return min(34, max(1, trackWidth * CGFloat(min(before, after) / span)))
+    }
+
+    var body: some View {
+        let active = origin != nil || (store.selectedTimelineKeyframeLayerID == layer.id &&
+            store.selectedTimelineKeyframeMembers.contains(owner) && abs(time - store.playheadTime.seconds) < 0.005)
+        let side: CGFloat = active ? 14 : (isEndpoint ? 11 : 9)
+        Rectangle()
+            .fill(active ? Color.orange : Color.yellow)
+            .overlay(Rectangle().stroke(active ? Color.white : (isEndpoint ? Color.cyan : Color.black), lineWidth: 2))
+            .frame(width: side, height: side)
+            .rotationEffect(.degrees(45))
+            .shadow(color: active ? .orange : .cyan.opacity(0.5), radius: active ? 6 : 2)
+            .frame(width: hitWidth, height: 32)
+            .contentShape(Rectangle())
+            .gesture(retime.exclusively(before: TapGesture().onEnded { select() }))
+            .onChange(of: holding) { _, held in if !held { finish() } }
+            .onDisappear { finish() }
+            .accessibilityLabel("關鍵幀 \(chip.index + 1)")
+            .accessibilityValue(String(format: "%.3fs", time))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { select() }
+    }
 }
 
 fileprivate func graphSegmentIndex(containing compTime: Double, layer: Layer, chips: [GraphKeyframeChip]) -> Int? {
@@ -1863,6 +1968,7 @@ private func valueControlSlider(
             in: sliderMin...sliderMax,
             onEditingChanged: { editing in
                 if editing {
+                    store.pause()
                     isValueSliderDragging = true
                     valueSliderEditingTransform = isTransformTarget
                     if valueSliderEditingTransform {

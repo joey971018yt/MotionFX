@@ -34,7 +34,6 @@ public struct EditorWorkspaceView: View {
     @State private var mediaImportKind: AssetKind = .video
     @State private var showingNewTextSheet: Bool = false
     @State private var newTextContent: String = "MotionFX 標題"
-    @State private var graphSheetDetent: PresentationDetent = .large
     @State private var velocitySheetDetent: PresentationDetent = .large
 
     @AppStorage("motionfx.layout.inspectorWidthRatio") private var inspectorWidthRatio: Double = 0.28
@@ -72,7 +71,9 @@ public struct EditorWorkspaceView: View {
                 Color(red: 0.04, green: 0.045, blue: 0.06)
                     .ignoresSafeArea()
 
-                if isCompactHeight {
+                if store.activeSheet == .graphEditor {
+                    GraphWorkspace(store: store)
+                } else if isCompactHeight {
                     iPhoneLandscapeLayout
                 } else if isWidePad {
                     iPadWideLayout(isNarrowToolbar: false, totalSize: geo.size)
@@ -82,7 +83,7 @@ public struct EditorWorkspaceView: View {
                     iPhonePortraitLayout(totalSize: geo.size)
                 }
 
-                keyboardShortcutLayer
+                if store.activeSheet != .graphEditor { keyboardShortcutLayer }
             }
             .onChange(of: store.inspectorOpenNonce) { _, _ in
                 if isCompactHeight {
@@ -94,7 +95,13 @@ public struct EditorWorkspaceView: View {
                 }
             }
         }
-        .sheet(item: $store.activeSheet) { sheet in
+        .onChange(of: store.activeSheet) { _, sheet in
+            if sheet == .graphEditor { showLandscapeInspectorSheet = false }
+        }
+        .sheet(item: Binding<ActiveEditorSheet?>(
+            get: { store.activeSheet == .graphEditor ? nil : store.activeSheet },
+            set: { if store.activeSheet != .graphEditor { store.activeSheet = $0 } }
+        )) { sheet in
             activeSheetView(for: sheet)
         }
         .sheet(isPresented: $showLandscapeInspectorSheet) {
@@ -1100,23 +1107,7 @@ public struct EditorWorkspaceView: View {
     private func activeSheetView(for sheet: ActiveEditorSheet) -> some View {
         switch sheet {
         case .graphEditor:
-            NavigationStack {
-                GraphEditorView(store: store)
-                    .navigationTitle("曲線編輯器")
-                    #if canImport(UIKit)
-                    .navigationBarTitleDisplayMode(.inline)
-                    #endif
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { store.activeSheet = nil }
-                        }
-                    }
-            }
-            .presentationDetents([.medium, .large], selection: $graphSheetDetent)
-            .onAppear {
-                graphSheetDetent = .large
-            }
-
+            EmptyView() // Presented inline so only one Metal viewport is active.
         case .velocityEditor:
             NavigationStack {
                 VelocityEditorView(store: store)

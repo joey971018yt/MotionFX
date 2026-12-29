@@ -1291,3 +1291,28 @@ final class EditorCoreTests: XCTestCase {
         XCTAssertEqual(clampedClipMiss.snappedInTime, 0.0, accuracy: 1e-9)
     }
 }
+
+extension EditorCoreTests {
+    func testGraphDragUsesAbsoluteTranslationAndTrimBounds() {
+        func move(_ dx: Double) -> Double {
+            TimelineSnapEngine.graphKeyframeTime(start: 7, translation: dx, width: 400,
+                clip: 6...10, previous: nil, next: nil, fps: 30, targets: []).snappedTime
+        }
+        XCTAssertEqual(move(50), 7.5)
+        XCTAssertEqual(move(-200), 6)
+        XCTAssertEqual(move(500), 10)
+    }
+
+    func testGraphDragRejectsCollisionsButSnapsToBeat() {
+        func move(_ dx: Double) -> TimelineSnapResult {
+            TimelineSnapEngine.graphKeyframeTime(start: 2, translation: dx, width: 400,
+                clip: 0...4, previous: 1, next: 3, fps: 25,
+                targets: [.init(time: 3, kind: .keyframe), .init(time: 2.5, kind: .beatMarker)])
+        }
+        XCTAssertEqual(move(48).snappedTime, 2.5)
+        XCTAssertTrue(move(48).didSnap)
+        XCTAssertFalse(move(100).didSnap)
+        XCTAssertEqual(move(100).snappedTime, 2.96, accuracy: 0.0001)
+        XCTAssertEqual(move(-200).snappedTime, 1.04, accuracy: 0.0001)
+    }
+}

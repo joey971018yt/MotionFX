@@ -362,7 +362,10 @@ public struct MetalCanvasView: View {
     @State private var anchorDragLayerID: UUID?
     @State private var anchorDragStartCanvas: Vec2 = .zero
 
-    public init(store: EditorStore) {
+    private let previewOnly: Bool
+
+    public init(store: EditorStore, previewOnly: Bool = false) {
+        self.previewOnly = previewOnly
         self.store = store
     }
 
@@ -398,6 +401,7 @@ public struct MetalCanvasView: View {
                     .shadow(color: .black.opacity(0.55), radius: 18, x: 0, y: 8)
                     .scaleEffect(zoomScale)
                     .offset(panOffset)
+                    .allowsHitTesting(!previewOnly)
                     .gesture(canvasZoomGesture)
                     .simultaneousGesture(canvasPanGesture)
                     .onTapGesture(count: 2) {
@@ -481,6 +485,9 @@ public struct MetalCanvasView: View {
                     }
                     Spacer()
                 }
+                .opacity(previewOnly ? 0 : 1)
+                .allowsHitTesting(!previewOnly)
+                .accessibilityHidden(previewOnly)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -518,7 +525,7 @@ public struct MetalCanvasView: View {
             }
 
             // 可拖曳選取圖層或旋轉錨點的透明互動層（解鎖錨點時優先拖曳旋轉錨點並啟用九點磁吸）
-            if canDragSelectedLayer {
+            if !previewOnly && canDragSelectedLayer {
                 if store.isAnchorPointUnlocked {
                     Color.clear
                         .contentShape(Rectangle())
@@ -531,17 +538,17 @@ public struct MetalCanvasView: View {
             }
 
             // 選取圖層真實世界空間外框與中心點
-            if let layer = store.selectedLayer {
+            if !previewOnly, let layer = store.selectedLayer {
                 selectedLayerOverlay(layer: layer, size: size)
             }
 
             // 吸附輔助參考線（四邊 + 水平/垂直中線）
-            if !store.activeSnapGuides.isEmpty {
+            if !previewOnly && !store.activeSnapGuides.isEmpty {
                 snapGuidesOverlay(guides: store.activeSnapGuides, size: size)
             }
 
             // 旋轉錨點疊層：僅於「解除錨點鎖定」或「正在旋轉」時顯示，且不隨畫面旋轉
-            if let layer = store.selectedLayer,
+            if !previewOnly, let layer = store.selectedLayer,
                layer.type != .audio,
                (store.isAnchorPointUnlocked || store.isActivelyRotating) {
                 rotationAnchorOverlay(layer: layer, size: size)

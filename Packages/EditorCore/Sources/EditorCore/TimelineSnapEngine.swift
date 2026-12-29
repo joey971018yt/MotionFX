@@ -207,3 +207,23 @@ public enum TimelineSnapEngine {
         )
     }
 }
+
+extension TimelineSnapEngine {
+    /// Retiming uses the original key time and total drag translation. Snapping
+    /// must never merge adjacent keys or push a key past the trimmed clip.
+    public static func graphKeyframeTime(
+        start: Double, translation: Double, width: Double, clip: ClosedRange<Double>,
+        previous: Double?, next: Double?, fps: Double, targets: [TimelineSnapTarget]
+    ) -> TimelineSnapResult {
+        let duration = clip.upperBound - clip.lowerBound
+        guard width > 0, duration > 0, clip.contains(start), translation.isFinite else {
+            return TimelineSnapResult(snappedTime: start, matchedTarget: nil)
+        }
+        let frame = 1 / max(fps, 1)
+        let lower = max(clip.lowerBound, previous.map { min(start, $0 + frame) } ?? clip.lowerBound)
+        let upper = min(clip.upperBound, next.map { max(start, $0 - frame) } ?? clip.upperBound)
+        return snap(rawTime: start + translation * duration / width,
+                    targets: targets.filter { (lower...upper).contains($0.time) },
+                    threshold: 10 * duration / width, minTime: lower, maxTime: upper)
+    }
+}
