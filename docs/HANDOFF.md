@@ -1,19 +1,19 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新：2026-12-29（`main` 分支已同步合併 **PR #6** 並發布 **`v1.0.29`**，CI 已切換為 **Apple Silicon `macos-26-arm64` / Xcode 26.6**，無未合併 PR）
+> 最後更新：2026-12-29（`main` 分支已同步合併 **PR #7** 並發布 **`v1.0.32`**，CI 為 **Apple Silicon `macos-26-arm64` / Xcode 26.6**，無未合併 PR）
 
 ## 1. 當前最新狀態
 
 - **GitHub Repository**：`joey971018yt/MotionFX`（本地路徑：`/home/antigravity/ios-ae-editor`）
 - **目前主分支**：`main`
-- **最新功能／修復合併 Commit**：`7378fd4`（`7378fd45b545b180cc0a91e8d3429215a9202265`，PR #6 squash merge）
-- **先前功能合併 Commit**：`d719c74`（PR #5，`v1.0.25`）、`572efdb`（PR #4，`v1.0.22`）、`b68142b`（PR #3，`v1.0.18`）、`092e628`（PR #2，`v1.0.16`）、`8be19c1`（PR #1，`v1.0.15`）
-- **最新 GitHub Release**：[MotionFX v1.0.29 (Xcode 26 · Unsigned IPA)](https://github.com/joey971018yt/MotionFX/releases/tag/latest)
-  - **Tag**：`latest`（Build `29`）
+- **最新功能／修復合併 Commit**：`af940b6`（`af940b6662fde98af05aef7f8edc5b3d67476007`，PR #7 squash merge）
+- **先前功能合併 Commit**：`7378fd4`（PR #6，`v1.0.29`）、`d719c74`（PR #5，`v1.0.25`）、`572efdb`（PR #4，`v1.0.22`）、`b68142b`（PR #3，`v1.0.18`）、`092e628`（PR #2，`v1.0.16`）、`8be19c1`（PR #1，`v1.0.15`）
+- **最新 GitHub Release**：[MotionFX v1.0.32 (Xcode 26 · Unsigned IPA)](https://github.com/joey971018yt/MotionFX/releases/tag/latest)
+  - **Tag**：`latest`（Build `32`）
   - **建置環境**：`macos-26-arm64`（macOS 26.7.3，Apple Silicon `arm64`，**Xcode 26.6 / Build `17F113`**）
-  - **檔案**：`MotionFX-unsigned.ipa`（`4,739,479` bytes，約 `4.52 MB`）
-  - **SHA-256**：`886663ae88ae61efa05d4e728a376ec2b620f2d6219ed5e7cffaf73475b0f466`
-  - **BariStore / AltStore / SideStore 自動更新來源**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（已同步更新至 `v1.0.29`，commit `d6c3674`）
+  - **檔案**：`MotionFX-unsigned.ipa`（`4,750,551` bytes，約 `4.53 MB`）
+  - **SHA-256**：`ea723791cad245976bcec30718607c58c5a5ea6602d5da58edaf5775b8ef6e17`
+  - **BariStore / AltStore / SideStore 自動更新來源**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（已同步更新至 `v1.0.32`，commit `3aeff6f`）
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
@@ -21,7 +21,8 @@
   - [PR #4](https://github.com/joey971018yt/MotionFX/pull/4)（已合併為 `572efdb`）· 驗證通過的 Xcode 27 CI：[Run 52464794981](https://github.com/joey971018yt/MotionFX/actions/runs/52464794981)（`4m30s`，33/33 測試通過，0 Swift／Metal 錯誤與警告）· Release 發布：[Run 52465588213](https://github.com/joey971018yt/MotionFX/actions/runs/52465588213)（`9s` 成功）
   - [PR #5](https://github.com/joey971018yt/MotionFX/pull/5)（已合併為 `d719c74`）· 驗證通過的 Xcode 27 CI：[Run 52483616672](https://github.com/joey971018yt/MotionFX/actions/runs/52483616672)（`4m43s`，35/35 測試通過，0 Swift／Metal 錯誤與警告）· Release 發布：[Run 52489113813](https://github.com/joey971018yt/MotionFX/actions/runs/52489113813)（`13s` 成功）
   - [PR #6](https://github.com/joey971018yt/MotionFX/pull/6)（已合併為 `7378fd4`）· 驗證通過的 Xcode 26 Apple Silicon CI：[Run 52511466567](https://github.com/joey971018yt/MotionFX/actions/runs/52511466567)（`4m41s`，`arm64` / Xcode 26.6，28/29 特效、30 Metal kernels、0 HLSL、35/35 測試通過，0 Swift／Metal 錯誤與警告）· Release 發布：[Run 52512440364](https://github.com/joey971018yt/MotionFX/actions/runs/52512440364)（`9s` 成功）
-  - 備註：確認 PR #6 通過驗證的 commit `ba1a034` 與 `main` merge commit `7378fd4` 的 git tree SHA 完全相同（`ca5a0985f57f9fc71e4e51f06437ac112a63caf8`），已直接從 `52511466567` 透過 `workflow_dispatch` 發布 `v1.0.29`（並取消重複排隊中的 `main` push 建置 `52512394229`）。
+  - [PR #7](https://github.com/joey971018yt/MotionFX/pull/7)（已合併為 `af940b6`）· 驗證通過的 Xcode 26 Apple Silicon CI：[Run 52523671156](https://github.com/joey971018yt/MotionFX/actions/runs/52523671156)（`arm64` / Xcode 26.6 `17F113`，28/29 特效、30 Metal kernels、0 HLSL、35/35 測試通過，0 編譯錯誤）· Release 發布：[Run 52524869160](https://github.com/joey971018yt/MotionFX/actions/runs/52524869160)（成功）
+  - 備註：確認 PR #7 通過驗證的 commit `6e3364d` 與 `main` merge commit `af940b6` 的 git tree SHA 完全相同（`a6ac17a2d918a8ed38a4c28c5eb0d6c32e4f3b8b`），已直接從 `52523671156` 透過 `workflow_dispatch` 發布 `v1.0.32`（並取消重複的 `main` push 建置 `52524750103`）。
 
 ---
 
@@ -106,6 +107,19 @@
 2. **切換 CI Runner 為 Apple Silicon `macos-26`（Xcode 26.6，`arm64`）**：
    - `.github/workflows/ios-build.yml` 與 `.github/workflows/release-ipa.yml`：由經常排隊滿 15 分鐘逾時的 `xcode-27` 改為 `runs-on: macos-26`（官方 Apple Silicon `arm64`，嚴禁 `macos-26-intel`），並在建置步驟加入 `uname -m == arm64` 硬性防護與自動選用最新 `/Applications/Xcode_26*.app`。
 
+### PR #7 — `v1.0.32`（commit `af940b6`）
+1. **直式內嵌底部檢視器面板（不覆蓋預覽與時間軸）**：
+   - `App/MotionFX/EditorUI/Workspace/EditorWorkspaceView.swift`：新增獨立非泛型 `@MainActor private struct DockedPortraitInspectorContainer: View`，於 `iPadNarrowLayout` 與 `iPhonePortraitLayout` 開啟屬性／特效／超分時直接停靠在 `TimelineView` 下方，支援頂部拖曳調整高度（`@AppStorage("motionfx.layout.portraitInspectorHeightRatio")`）、雙擊重置與右上角「收合」。
+   - `iPhonePortraitLayout` 的「特效」按鈕改為切換底部內嵌 `.effects` 分頁（不再彈出 `.effectPicker` modal sheet）；底部按鈕與 `iPadNarrowLayout` 面板鈕新增青色高亮狀態；橫向緊湊模式（`iPhoneLandscapeLayout`）保留 `showLandscapeInspectorSheet`。
+2. **修復時間軸右側尺規與軌道頂部留白偏移**：
+   - `App/MotionFX/EditorUI/Timeline/TimelineView.swift`：`timelineBody` 改為 `HStack(alignment: .top, spacing: 0)`，右側 `ScrollView([.horizontal, .vertical])` 以 `GeometryReader` 包裹並固定 `.frame(width: trackCanvasWidth, height: trackCanvasHeight, alignment: .topLeading)`；節拍垂直吸附線補上明確高度，`playheadIndicator(lineHeight:)` 貫穿整個可視時間軸高度，尺規與左側「圖層」標題切齊 `y = 0`。
+3. **修復不可見磁吸按鈕與無效 `"magnet"` / `"magnet.fill"` SF Symbol**：
+   - 全專案移除不存在的 `"magnet"`／`"magnet.fill"`（`TimelineView.swift`、`MetalCanvasView.swift`、`InspectorPanelView.swift`、`GraphEditorView.swift`），統一替換為 `"scope"`（`App/` 確認 `0` 殘留）。
+   - 將時間軸磁吸開關抽離為 `TimelineSnapToggleButton`（常駐外框與 `"磁吸"` 文字膠囊按鈕，開／關皆清晰可見）。
+4. **時間軸工具列去重與加寬縮放控制**：
+   - 移除 `TimelineView.timelineToolbar` 中與上方 `transportBar` 重複的播放控制、時間碼、`scissors`、`trash` 與 `bookmark.fill`，快速動作欄與磁吸按鈕左移。
+   - 抽離非泛型 `TimelineZoomControl`，將縮放滑桿由 `72pt` (`.mini`) 加寬至 `minWidth: 116, idealWidth: 156, maxWidth: 180` (`.small`, `.tint(.cyan)`)，`-`／`+` 按鈕點擊熱區加大至 `28×26pt`（同時解決單行內聯 Swift 型別推斷逾時）。
+
 ---
 
 ## 3. 核心架構與不可破壞之約定
@@ -170,5 +184,5 @@
 
 ## 6. 任務狀態
 
-- PR #1（`v1.0.15`）、PR #2（`v1.0.16`）、PR #3（`v1.0.18`）、PR #4（`v1.0.22`）、PR #5（`v1.0.25`）、**PR #6（`v1.0.29`，修復 iPadOS 27.3.1 `TypeDecoder` 堆疊溢位閃退並切換 CI 至 Apple Silicon `macos-26` / Xcode 26.6）** 皆已完成、通過 CI（35/35 測試，0 錯誤／0 警告）、合併至 `main` 並發布至 GitHub Release 與 BariStore AltSource。
-- 目前**無未合併 PR、無待辦開發任務**（待使用者於 iPad 上透過 BariStore 更新至 `v1.0.29` 實測開啟舊專案與新建專案）。
+- PR #1（`v1.0.15`）、PR #2（`v1.0.16`）、PR #3（`v1.0.18`）、PR #4（`v1.0.22`）、PR #5（`v1.0.25`）、PR #6（`v1.0.29`）、**PR #7（`v1.0.32`，直式內嵌底部檢視器、修復時間軸頂部留白偏移與磁吸圖示、精簡工具列並加寬縮放滑桿）** 皆已完成、通過 CI（35/35 測試，0 編譯錯誤）、合併至 `main` 並發布至 GitHub Release 與 BariStore AltSource。
+- 目前**無未合併 PR、無待辦開發任務**（待使用者於 iPad／iPhone 上透過 BariStore 更新至 `v1.0.32` 實測）。
