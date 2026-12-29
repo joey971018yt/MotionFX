@@ -102,6 +102,12 @@ public final class EditorDocument {
         return true
     }
 
+    // Navigation is editor state, not an undoable content edit.
+    public func activateComposition(_ id: UUID) {
+        guard project.compositions.contains(where: { $0.id == id }) else { return }
+        project.activeCompositionID = id
+    }
+
     public func beginContinuousEdit(label: String) {
         undoManager.beginTransaction(label: label, currentProject: project)
     }

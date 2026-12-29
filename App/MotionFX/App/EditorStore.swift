@@ -25,7 +25,7 @@ public enum ScaleSnapAxis: Sendable, Equatable, Hashable {
 public enum InspectorTab: String, CaseIterable, Sendable {
     case properties = "屬性"
     case effects = "特效"
-    case curves = "曲線"
+    case speed = "變速"
     case upscaler = "超分"
 }
 
@@ -244,7 +244,18 @@ public final class EditorStore {
     // MARK: - Navigation, Lobby & Backend Pipeline State
 
     public var projects: [Project]
-    public var isEditorPresented: Bool = false
+    public var isEditorPresented: Bool = false {
+        didSet { if !isEditorPresented { exitTimelineMultiSelectMode() } }
+    }
+    public private(set) var isTimelineMultiSelectMode = false
+    public private(set) var selectedLayerIDs: Set<UUID> = []
+    private var speedBase: Layer?
+    private var speedDuration: RationalTime = .zero
+    private var compositionNavigationStack: [(id: UUID, time: RationalTime, layer: UUID)] = []
+    public var parentName: String? {
+        guard let last = compositionNavigationStack.last else { return nil }
+        return project.compositions.first { $0.id == last.id }?.name
+    }
     public var expandedPropertyFilter: String?
     public var rifeModels: [RIFEModelItem]
     public var prebakeCacheSizeGB: Double = 0.0
@@ -571,6 +582,9 @@ public final class EditorStore {
     // MARK: - Undo / Redo
 
     public func undo() {
+        endSpeedEdit()
+        exitTimelineMultiSelectMode()
+        let previous = activeComposition.id
         isTransformSliderEditing = false
         isEffectSliderEditing = false
         isLayerTrimming = false
@@ -578,6 +592,7 @@ public final class EditorStore {
         lastScalarSnapKey = nil
         clearActiveSnapGuides()
         if document.undo() {
+            if activeComposition.id != previous { restoreNavigation() }
             documentRevision &+= 1
             syncSelectionAfterMutation()
             syncAudioWaveformStateAfterStateChange()
@@ -586,6 +601,9 @@ public final class EditorStore {
     }
 
     public func redo() {
+        endSpeedEdit()
+        exitTimelineMultiSelectMode()
+        let previous = activeComposition.id
         isTransformSliderEditing = false
         isEffectSliderEditing = false
         isLayerTrimming = false
@@ -593,6 +611,7 @@ public final class EditorStore {
         lastScalarSnapKey = nil
         clearActiveSnapGuides()
         if document.redo() {
+            if activeComposition.id != previous { restoreNavigation() }
             documentRevision &+= 1
             syncSelectionAfterMutation()
             syncAudioWaveformStateAfterStateChange()
@@ -802,24 +821,103 @@ public final class EditorStore {
     }
 
     public func toggleReverseLayer(layerID: UUID) {
-        var didInvalidateCache = false
-        document.mutate(label: "切換片段倒放") { proj in
-            guard let cIdx = Self.activeCompositionIndex(in: proj),
-                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
-                return
-            }
-            proj.compositions[cIdx].layers[lIdx].isReversed.toggle()
-            if proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
-                proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
-                didInvalidateCache = true
-            }
-        }
-        if didInvalidateCache {
-            invalidatePrebakeUIState(for: layerID)
-        }
+        guard selectedLayer?.id == layerID, selectedLayer?.supportsReverse == true else { return }
+        editSpeed(layerID, label: "切換片段倒放") { $0.isReversed.toggle() }
+    }
+
+    public func enterTimelineMultiSelectMode() {
+        pause()
+        endSpeedEdit()
+        clearSelectedTimelineKeyframes()
+        selectedLayerIDs.removeAll()
+        selectedLayerID = nil
+        selectedEffectID = nil
+        isTimelineMultiSelectMode = true
+    }
+
+    public func exitTimelineMultiSelectMode() {
+        isTimelineMultiSelectMode = false
+        selectedLayerIDs.removeAll()
+    }
+
+    public func toggleLayerMultiSelection(_ id: UUID) {
+        guard isTimelineMultiSelectMode, activeComposition.layers.contains(where: { $0.id == id }) else { return }
+        if !selectedLayerIDs.insert(id).inserted { selectedLayerIDs.remove(id) }
+    }
+
+    public var canCreateCompoundClip: Bool { isTimelineMultiSelectMode && selectedLayerIDs.count >= 2 }
+
+    public func createCompoundClipFromSelection() {
+        guard canCreateCompoundClip else { return }
+        let ids = selectedLayerIDs
+        var wrapper: UUID?
+        document.mutate(label: "建立複合片段") { wrapper = $0.createCompoundClip(selected: ids) }
+        guard let wrapper else { return }
+        for id in ids { invalidatePrebakeUIState(for: id) }
+        exitTimelineMultiSelectMode()
         documentRevision &+= 1
+        selectedLayerID = wrapper
+        selectedEffectID = nil
+        syncAudioWaveformStateAfterStateChange()
         syncCurrentProjectInLobby()
         scheduleAutoSave()
+    }
+
+    public func enterCompound(_ layer: Layer) {
+        guard !isTimelineMultiSelectMode, case let .precomp(id) = layer.payload,
+              id != activeComposition.id, !compositionNavigationStack.contains(where: { $0.id == id }),
+              let child = project.compositions.first(where: { $0.id == id }) else { return }
+        let time = ClipTimeMap(layer, duration: child.duration.seconds).childTime(at: playheadTime)
+        compositionNavigationStack.append((activeComposition.id, playheadTime, layer.id))
+        navigate(id, time: time, selection: child.layers.first?.id)
+    }
+
+    public func leaveCompound() {
+        guard let previous = compositionNavigationStack.popLast() else { return }
+        navigate(previous.id, time: previous.time, selection: previous.layer)
+    }
+
+    private func navigate(_ id: UUID, time: RationalTime, selection: UUID?) {
+        pause()
+        endSpeedEdit()
+        exitTimelineMultiSelectMode()
+        document.activateComposition(id)
+        documentRevision &+= 1
+        clearSelectedTimelineKeyframes()
+        selectedLayerID = selection
+        selectedEffectID = nil
+        seek(to: time)
+        waveformPeaks = []
+        syncAudioWaveformStateAfterStateChange()
+    }
+
+    private func restoreNavigation() {
+        exitTimelineMultiSelectMode()
+        compositionNavigationStack.removeAll()
+        var target = activeComposition.id
+        var seen: Set<UUID> = [target]
+        while let parent = project.compositions.first(where: { c in
+            !seen.contains(c.id) && c.layers.contains { $0.payload == .precomp(compositionID: target) }
+        }), let wrapper = parent.layers.first(where: { $0.payload == .precomp(compositionID: target) }) {
+            compositionNavigationStack.insert((parent.id, wrapper.inPoint, wrapper.id), at: 0)
+            target = parent.id
+            seen.insert(target)
+        }
+        seek(to: playheadTime)
+    }
+
+    public func waveform(for layer: Layer) -> [Float] {
+        guard case let .audio(id, _) = layer.payload, !waveformPeaks.isEmpty else { return [] }
+        let window = layer.sourceWindow
+        let duration = project.assets.first { $0.id == id }?.duration?.seconds ?? (window.head + window.span)
+        guard duration > 0 else { return [] }
+        let map = ClipTimeMap(layer, duration: duration)
+        let peaks = waveformPeaks
+        return peaks.indices.map { i in
+            let u = Double(i) / Double(max(1, peaks.count - 1))
+            let source = map.source(at: layer.inPoint.seconds + u * layer.outputSpan)
+            return peaks[min(peaks.count - 1, Int(source / duration * Double(peaks.count - 1)))]
+        }
     }
 
     public func resetTransform(layerID: UUID) {
@@ -1653,7 +1751,7 @@ public final class EditorStore {
     }
 
     public func beginLayerTimelineDrag(layerID: UUID) {
-        _ = layerID
+        invalidatePrebakeUIState(for: layerID)
         isLayerTimelineDragging = true
         document.beginContinuousEdit(label: "移動素材片段")
     }
@@ -1670,9 +1768,10 @@ public final class EditorStore {
                   let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
                 return
             }
+            let delta = startTime - proj.compositions[cIdx].layers[lIdx].startTime
+            proj.compositions[cIdx].layers[lIdx].shiftClip(by: delta)
             proj.compositions[cIdx].layers[lIdx].inPoint = inPoint
             proj.compositions[cIdx].layers[lIdx].outPoint = outPoint
-            proj.compositions[cIdx].layers[lIdx].startTime = startTime
             if outPoint > proj.compositions[cIdx].duration {
                 proj.compositions[cIdx].duration = outPoint
             }
@@ -1931,7 +2030,7 @@ public final class EditorStore {
             return (minIn: 0.0, maxOut: nil)
 
         case let .audio(assetID, _):
-            if let assetDur = assets.first(where: { $0.id == assetID })?.duration, assetDur.seconds > 0.05 {
+            if !layer.usesCurve, let assetDur = assets.first(where: { $0.id == assetID })?.duration, assetDur.seconds > 0.05 {
                 let stretch = max(1e-4, abs(layer.stretch))
                 let start = layer.startTime.seconds
                 let minIn = max(0.0, start)
@@ -1988,6 +2087,13 @@ public final class EditorStore {
         guard newOut > newIn else { return false }
 
         let timingChanged = (newIn != layer.inPoint || newOut != layer.outPoint)
+        if layer.usesCurve {
+            let w = layer.sourceWindow
+            let rate = w.span / layer.outputSpan
+            let offset = layer.isReversed ? layer.outPoint - newOut : newIn - layer.inPoint
+            proj.compositions[cIdx].layers[lIdx].timeRemap?.sourceHead = max(0, w.head + offset.seconds * rate)
+            proj.compositions[cIdx].layers[lIdx].timeRemap?.sourceSpan = (newOut - newIn).seconds * rate
+        }
         proj.compositions[cIdx].layers[lIdx].inPoint = newIn
         proj.compositions[cIdx].layers[lIdx].outPoint = newOut
         if allowExtendComposition && newOut > proj.compositions[cIdx].duration {
@@ -2984,15 +3090,15 @@ public final class EditorStore {
         }
 
         // 3. TimeRemap keyframes & speed points (already in composition time)
-        if let remap = layer.timeRemap {
-            for kf in remap.sourceTimeKeyframes.keyframes {
+        if let remap = layer.timeRemap, layer.usesCurve, !remap.isSimple {
+            for kf in remap.sourceTimeKeyframes.keyframes where remap.mode == .keyframeMap {
                 entries.append(ClusterEntry(
                     time: kf.time.seconds,
                     owner: .timeRemapKeyframe(keyframeID: kf.id),
                     graphTarget: nil
                 ))
             }
-            for pt in remap.speedPoints {
+            for pt in remap.speedPoints where remap.mode == .speedRamp {
                 entries.append(ClusterEntry(
                     time: pt.outputTime.seconds,
                     owner: .timeRemapSpeedPoint(pointID: pt.id),
@@ -3945,26 +4051,62 @@ public final class EditorStore {
         scheduleAutoSave()
     }
 
-    public func updateTimeRemap(layerID: UUID, track: TimeRemapTrack) {
-        var didInvalidateCache = false
-        document.mutate(label: "更新曲線變速") { proj in
-            guard let cIdx = Self.activeCompositionIndex(in: proj),
-                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
-                return
-            }
-            let oldTrack = proj.compositions[cIdx].layers[lIdx].timeRemap
-            proj.compositions[cIdx].layers[lIdx].timeRemap = track
-            if oldTrack != track && proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey != nil {
-                proj.compositions[cIdx].layers[lIdx].frameInterpolation.prebakeCacheKey = nil
-                didInvalidateCache = true
-            }
-        }
-        if didInvalidateCache {
-            invalidatePrebakeUIState(for: layerID)
-        }
+    public func beginSpeedEdit(_ layer: Layer) {
+        guard speedBase == nil, !isTimelineMultiSelectMode else { return }
+        pause()
+        speedBase = layer
+        speedDuration = activeComposition.duration
+        document.beginContinuousEdit(label: "調整變速")
+    }
+
+    public func endSpeedEdit() {
+        guard speedBase != nil else { return }
+        speedBase = nil
+        document.commitContinuousEdit()
         documentRevision &+= 1
         syncCurrentProjectInLobby()
         scheduleAutoSave()
+    }
+
+    public func editSpeed(_ id: UUID, label: String = "調整變速", _ change: (inout Layer) -> Void) {
+        guard !isTimelineMultiSelectMode, var next = activeComposition.layers.first(where: { $0.id == id }),
+              next.supportsSpeed, speedBase == nil || speedBase?.id == id else { return }
+        let duration = speedBase == nil ? activeComposition.duration : speedDuration
+        let original = next
+        change(&next)
+        guard next != original else { return }
+        next.frameInterpolation.prebakeCacheKey = nil
+        if speedBase == nil || bakeTasks[id] != nil || original.frameInterpolation.prebakeCacheKey != nil {
+            invalidatePrebakeUIState(for: id)
+        }
+        func update(_ project: inout Project) {
+            guard let c = Self.activeCompositionIndex(in: project),
+                  let i = project.compositions[c].layers.firstIndex(where: { $0.id == id }) else { return }
+            project.compositions[c].layers[i] = next
+            project.compositions[c].duration = max(duration, next.outPoint)
+        }
+        if speedBase != nil { document.applyContinuousEdit(update) }
+        else { document.mutate(label: label, update) }
+        documentRevision &+= 1
+        if speedBase == nil {
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        }
+    }
+
+    public func setLinearSpeed(_ value: Double, for layer: Layer) {
+        editSpeed(layer.id) { current in
+            if let base = speedBase { current = base }
+            current.setLinearSpeed(value)
+        }
+    }
+
+    public func editTrack(_ layer: Layer, _ change: (inout TimeRemapTrack) -> Void) {
+        editSpeed(layer.id) { current in
+            guard var track = current.timeRemap, current.usesCurve else { return }
+            change(&track)
+            current.applyTrack(track)
+        }
     }
 
     private func invalidatePrebakeUIState(for layerID: UUID) {
@@ -4628,10 +4770,11 @@ public final class EditorStore {
         clearActiveSnapGuides()
         document = EditorDocument(project: target)
         documentRevision &+= 1
+        restoreNavigation()
         playheadTime = .zero
         upscalerConfig = target.globalExportSettings.upscaler
-        selectedLayerID = target.compositions.first?.layers.first?.id
-        selectedEffectID = target.compositions.first?.layers.first?.effects.first?.id
+        selectedLayerID = activeComposition.layers.first?.id
+        selectedEffectID = activeComposition.layers.first?.effects.first?.id
         isSuppressingAutoSave = false
     }
 

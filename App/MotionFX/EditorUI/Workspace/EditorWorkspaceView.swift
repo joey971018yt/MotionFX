@@ -34,7 +34,9 @@ public struct EditorWorkspaceView: View {
     @State private var mediaImportKind: AssetKind = .video
     @State private var showingNewTextSheet: Bool = false
     @State private var newTextContent: String = "MotionFX 標題"
-    @State private var velocitySheetDetent: PresentationDetent = .large
+    private var inlineGraph: Bool {
+        store.activeSheet == .graphEditor || store.activeSheet == .velocityEditor
+    }
 
     @AppStorage("motionfx.layout.inspectorWidthRatio") private var inspectorWidthRatio: Double = 0.28
     @AppStorage("motionfx.layout.timelineHeightRatio") private var timelineHeightRatio: Double = 0.30
@@ -71,7 +73,7 @@ public struct EditorWorkspaceView: View {
                 Color(red: 0.04, green: 0.045, blue: 0.06)
                     .ignoresSafeArea()
 
-                if store.activeSheet == .graphEditor {
+                if inlineGraph {
                     GraphWorkspace(store: store)
                 } else if isCompactHeight {
                     iPhoneLandscapeLayout
@@ -83,7 +85,7 @@ public struct EditorWorkspaceView: View {
                     iPhonePortraitLayout(totalSize: geo.size)
                 }
 
-                if store.activeSheet != .graphEditor { keyboardShortcutLayer }
+                if !inlineGraph && !store.isTimelineMultiSelectMode { keyboardShortcutLayer }
             }
             .onChange(of: store.inspectorOpenNonce) { _, _ in
                 if isCompactHeight {
@@ -96,17 +98,18 @@ public struct EditorWorkspaceView: View {
             }
         }
         .onChange(of: store.activeSheet) { _, sheet in
-            if sheet == .graphEditor { showLandscapeInspectorSheet = false }
+            if sheet == .graphEditor || sheet == .velocityEditor { showLandscapeInspectorSheet = false }
         }
         .sheet(item: Binding<ActiveEditorSheet?>(
-            get: { store.activeSheet == .graphEditor ? nil : store.activeSheet },
-            set: { if store.activeSheet != .graphEditor { store.activeSheet = $0 } }
+            get: { inlineGraph ? nil : store.activeSheet },
+            set: { if !inlineGraph { store.activeSheet = $0 } }
         )) { sheet in
             activeSheetView(for: sheet)
         }
         .sheet(isPresented: $showLandscapeInspectorSheet) {
             NavigationStack {
                 InspectorPanelView(store: store)
+                .disabled(store.isTimelineMultiSelectMode)
                     .navigationTitle("屬性與特效")
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
@@ -651,6 +654,7 @@ public struct EditorWorkspaceView: View {
             topToolbar(isNarrow: true)
 
             MetalCanvasView(store: store)
+                .allowsHitTesting(!store.isTimelineMultiSelectMode)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             transportBar
@@ -702,9 +706,10 @@ public struct EditorWorkspaceView: View {
                 }
                 bottomToolButton(
                     title: "變速",
-                    icon: "speedometer"
+                    icon: "speedometer",
+                    isActive: showNarrowInspectorDrawer && store.inspectorTab == .speed
                 ) {
-                    store.activeSheet = .velocityEditor
+                    togglePortraitInspector(tab: .speed)
                 }
                 bottomToolButton(
                     title: "特效",
@@ -724,6 +729,7 @@ public struct EditorWorkspaceView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 8)
             .background(.ultraThinMaterial)
+            .disabled(store.isTimelineMultiSelectMode)
         }
     }
 
@@ -741,6 +747,7 @@ public struct EditorWorkspaceView: View {
     private var iPhoneLandscapeLayout: some View {
         ZStack(alignment: .bottom) {
             MetalCanvasView(store: store)
+                .allowsHitTesting(!store.isTimelineMultiSelectMode)
                 .ignoresSafeArea()
 
             VStack {
@@ -812,6 +819,7 @@ public struct EditorWorkspaceView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     MetalCanvasView(store: store)
+                .allowsHitTesting(!store.isTimelineMultiSelectMode)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     transportBar
                 }
@@ -825,6 +833,7 @@ public struct EditorWorkspaceView: View {
                 )
 
                 InspectorPanelView(store: store)
+                .disabled(store.isTimelineMultiSelectMode)
                     .frame(width: currentInspectorW)
                     .background(Color(red: 0.065, green: 0.07, blue: 0.09))
             }
@@ -868,6 +877,7 @@ public struct EditorWorkspaceView: View {
             Divider().overlay(Color.white.opacity(0.08))
 
             MetalCanvasView(store: store)
+                .allowsHitTesting(!store.isTimelineMultiSelectMode)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack(spacing: 0) {
@@ -1106,29 +1116,12 @@ public struct EditorWorkspaceView: View {
     @ViewBuilder
     private func activeSheetView(for sheet: ActiveEditorSheet) -> some View {
         switch sheet {
-        case .graphEditor:
-            EmptyView() // Presented inline so only one Metal viewport is active.
-        case .velocityEditor:
-            NavigationStack {
-                VelocityEditorView(store: store)
-                    .navigationTitle("曲線變速")
-                    #if canImport(UIKit)
-                    .navigationBarTitleDisplayMode(.inline)
-                    #endif
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { store.activeSheet = nil }
-                        }
-                    }
-            }
-            .presentationDetents([.medium, .large], selection: $velocitySheetDetent)
-            .onAppear {
-                velocitySheetDetent = .large
-            }
-
+        case .graphEditor, .velocityEditor:
+            EmptyView() // Both use the inline Metal workspace.
         case .effectPicker:
             NavigationStack {
                 InspectorPanelView(store: store)
+                .disabled(store.isTimelineMultiSelectMode)
                     .navigationTitle("特效選擇器")
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
@@ -1776,6 +1769,7 @@ private struct DockedPortraitInspectorContainer: View {
             .accessibilityLabel("調整底部檢視器面板高度比例")
 
             InspectorPanelView(store: store)
+                .disabled(store.isTimelineMultiSelectMode)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(height: currentHeight)

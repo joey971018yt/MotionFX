@@ -73,7 +73,14 @@ public struct TimelineView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            timelineToolbar
+            if let parent = store.parentName, !store.isTimelineMultiSelectMode {
+                TimelineBreadcrumb(store: store, parent: parent)
+            }
+            if store.isTimelineMultiSelectMode {
+                TimelineSelectionBar(store: store)
+            } else {
+                timelineToolbar
+            }
             Divider().overlay(Color.white.opacity(0.08))
             timelineBody
         }
@@ -101,35 +108,7 @@ public struct TimelineView: View {
     // MARK: - 頂部工具列
 
     private var timelineToolbar: some View {
-        HStack(spacing: 10) {
-            // 左側：點擊選取素材後顯示快速動作選單（避免與長按拖曳衝突）
-            if let selected = store.selectedLayer {
-                TimelineSelectedLayerQuickActionsBar(
-                    store: store,
-                    layer: selected,
-                    onLightHaptic: triggerLightHaptic
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                Spacer(minLength: 8)
-            }
-
-            // 時間軸磁吸開關（永遠顯示膠囊外框與文字，避免關閉狀態不可見）
-            TimelineSnapToggleButton(isEnabled: store.isTimelineSnapEnabled) {
-                store.isTimelineSnapEnabled.toggle()
-                triggerLightHaptic()
-            }
-
-            Divider()
-                .frame(height: 16)
-                .overlay(Color.white.opacity(0.14))
-
-            // 縮放控制（加寬滑桿與放大按鈕點擊區域）
-            TimelineZoomControl(pixelsPerSecond: $pixelsPerSecond)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(Color.white.opacity(0.03))
+        TimelineNormalBar(store: store, pixelsPerSecond: $pixelsPerSecond, haptic: triggerLightHaptic)
     }
 
     // MARK: - 主軌道區
@@ -156,7 +135,12 @@ public struct TimelineView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 0) {
                         ForEach(store.activeComposition.layers) { layer in
-                            layerHeaderCell(layer)
+                            if store.isTimelineMultiSelectMode {
+                                TimelineChoice(store: store, layer: layer)
+                                    .frame(width: headerWidth, height: trackHeight)
+                            } else {
+                                layerHeaderCell(layer)
+                            }
                             Divider().overlay(Color.white.opacity(0.06))
                         }
                         if store.hasAudioLayers {
@@ -191,73 +175,80 @@ public struct TimelineView: View {
                             Divider().overlay(Color.white.opacity(0.10))
 
                             ForEach(store.activeComposition.layers) { layer in
-                                let isDragging = (draggingLayerID == layer.id)
-                                let isTrimming = (trimmingLayerID == layer.id)
-                                let isDraggingKeyframeInRow = (draggingKeyframeLayerID == layer.id)
-                                let activeEdge = isTrimming ? trimmingEdge : nil
-                                let rowClusters = displayedKeyframeClusters(for: layer)
-                                let selectedMembers: Set<TimelineKeyframeOwner> = store.selectedTimelineKeyframeLayerID == layer.id
-                                    ? store.selectedTimelineKeyframeMembers
-                                    : []
-                                TimelineTrackRowView(
-                                    layer: layer,
-                                    isSelected: store.selectedLayerID == layer.id,
-                                    isDragging: isDragging,
-                                    isTrimming: isTrimming,
-                                    isTrimmingTrailing: activeEdge == .trailing,
-                                    isAnyKeyframeDragging: draggingKeyframeLayerID != nil,
-                                    dragVerticalOffset: isDragging ? dragRowOffset : 0,
-                                    draggingTimeLabel: isDragging
-                                        ? "\(formatTimelineTimecode(layer.inPoint.seconds)) – \(formatTimelineTimecode(layer.outPoint.seconds))"
-                                        : nil,
-                                    trimmingTimeLabel: activeEdge.map { trimHUDLabel(for: layer, edge: $0) },
-                                    pixelsPerSecond: pixelsPerSecond,
-                                    contentWidth: contentWidth,
-                                    rowHeight: trackHeight,
-                                    bakeProgress: store.bakeProgressByLayer[layer.id],
-                                    keyframeClusters: rowClusters,
-                                    selectedKeyframeMembers: selectedMembers,
-                                    draggingKeyframeClusterID: isDraggingKeyframeInRow ? draggingKeyframeClusterID : nil,
-                                    onTap: {
-                                        store.selectedLayerID = layer.id
-                                        store.clearSelectedTimelineKeyframes()
-                                    },
-                                    onLongPressDragChanged: { translation in
-                                        handleClipDragChanged(layer: layer, translation: translation)
-                                    },
-                                    onLongPressDragEnded: { translation in
-                                        handleClipDragEnded(layer: layer, translation: translation)
-                                    },
-                                    onLeadingTrimChanged: { translationX in
-                                        handleTrimChanged(layer: layer, edge: .leading, translationX: translationX)
-                                    },
-                                    onLeadingTrimEnded: {
-                                        handleTrimEnded(layer: layer)
-                                    },
-                                    onTrailingTrimChanged: { translationX in
-                                        handleTrimChanged(layer: layer, edge: .trailing, translationX: translationX)
-                                    },
-                                    onTrailingTrimEnded: {
-                                        handleTrimEnded(layer: layer)
-                                    },
-                                    onKeyframeTap: { cluster in
-                                        store.selectTimelineKeyframeCluster(cluster)
-                                        triggerLightHaptic()
-                                    },
-                                    onKeyframeDragChanged: { cluster, translationX in
-                                        handleKeyframeDragChanged(layer: layer, cluster: cluster, translationX: translationX)
-                                    },
-                                    onKeyframeDragEnded: {
-                                        handleKeyframeDragEnded()
-                                    }
-                                )
-                                .zIndex((isDragging || isTrimming || isDraggingKeyframeInRow) ? 15 : 0)
+                                if store.isTimelineMultiSelectMode {
+                                    TimelineChoice(store: store, layer: layer)
+                                        .frame(width: max(26, CGFloat(layer.outputSpan) * pixelsPerSecond), height: trackHeight)
+                                        .offset(x: CGFloat(layer.inPoint.seconds) * pixelsPerSecond)
+                                        .frame(width: contentWidth, alignment: .leading)
+                                } else {
+                                    let isDragging = (draggingLayerID == layer.id)
+                                    let isTrimming = (trimmingLayerID == layer.id)
+                                    let isDraggingKeyframeInRow = (draggingKeyframeLayerID == layer.id)
+                                    let activeEdge = isTrimming ? trimmingEdge : nil
+                                    let rowClusters = displayedKeyframeClusters(for: layer)
+                                    let selectedMembers: Set<TimelineKeyframeOwner> = store.selectedTimelineKeyframeLayerID == layer.id
+                                        ? store.selectedTimelineKeyframeMembers
+                                        : []
+                                    TimelineTrackRowView(
+                                        layer: layer,
+                                        isSelected: store.selectedLayerID == layer.id,
+                                        isDragging: isDragging,
+                                        isTrimming: isTrimming,
+                                        isTrimmingTrailing: activeEdge == .trailing,
+                                        isAnyKeyframeDragging: draggingKeyframeLayerID != nil,
+                                        dragVerticalOffset: isDragging ? dragRowOffset : 0,
+                                        draggingTimeLabel: isDragging
+                                            ? "\(formatTimelineTimecode(layer.inPoint.seconds)) – \(formatTimelineTimecode(layer.outPoint.seconds))"
+                                            : nil,
+                                        trimmingTimeLabel: activeEdge.map { trimHUDLabel(for: layer, edge: $0) },
+                                        pixelsPerSecond: pixelsPerSecond,
+                                        contentWidth: contentWidth,
+                                        rowHeight: trackHeight,
+                                        bakeProgress: store.bakeProgressByLayer[layer.id],
+                                        keyframeClusters: rowClusters,
+                                        selectedKeyframeMembers: selectedMembers,
+                                        draggingKeyframeClusterID: isDraggingKeyframeInRow ? draggingKeyframeClusterID : nil,
+                                        onTap: {
+                                            store.selectedLayerID = layer.id
+                                            store.clearSelectedTimelineKeyframes()
+                                        },
+                                        onLongPressDragChanged: { translation in
+                                            handleClipDragChanged(layer: layer, translation: translation)
+                                        },
+                                        onLongPressDragEnded: { translation in
+                                            handleClipDragEnded(layer: layer, translation: translation)
+                                        },
+                                        onLeadingTrimChanged: { translationX in
+                                            handleTrimChanged(layer: layer, edge: .leading, translationX: translationX)
+                                        },
+                                        onLeadingTrimEnded: {
+                                            handleTrimEnded(layer: layer)
+                                        },
+                                        onTrailingTrimChanged: { translationX in
+                                            handleTrimChanged(layer: layer, edge: .trailing, translationX: translationX)
+                                        },
+                                        onTrailingTrimEnded: {
+                                            handleTrimEnded(layer: layer)
+                                        },
+                                        onKeyframeTap: { cluster in
+                                            store.selectTimelineKeyframeCluster(cluster)
+                                            triggerLightHaptic()
+                                        },
+                                        onKeyframeDragChanged: { cluster, translationX in
+                                            handleKeyframeDragChanged(layer: layer, cluster: cluster, translationX: translationX)
+                                        },
+                                        onKeyframeDragEnded: {
+                                            handleKeyframeDragEnded()
+                                        }
+                                    )
+                                    .zIndex((isDragging || isTrimming || isDraggingKeyframeInRow) ? 15 : 0)
+                                }
                                 Divider().overlay(Color.white.opacity(0.06))
                             }
 
                             if store.hasAudioLayers, let audioLayer = store.primaryAudioLayer {
                                 TimelineWaveformStrip(
-                                    peaks: store.waveformPeaks,
+                                    peaks: store.waveform(for: audioLayer),
                                     beats: sortedBeats,
                                     audioInPoint: audioLayer.inPoint.seconds,
                                     audioOutPoint: audioLayer.outPoint.seconds,
@@ -774,6 +765,145 @@ public struct TimelineView: View {
 // MARK: - 子元件：時間軸磁吸開關與縮放控制（非泛型獨立 View 防火牆）
 
 @MainActor
+private struct TimelineNormalBar: View {
+    let store: EditorStore
+    @Binding var pixelsPerSecond: CGFloat
+    let haptic: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                TimelineQuickRow(store: store, haptic: haptic).frame(minWidth: 210)
+                TimelineFixedActions(store: store, haptic: haptic)
+                TimelineZoomControl(pixelsPerSecond: $pixelsPerSecond)
+            }
+            VStack(spacing: 4) {
+                TimelineQuickRow(store: store, haptic: haptic)
+                HStack(spacing: 4) {
+                    TimelineFixedActions(store: store, haptic: haptic)
+                    TimelineZoomControl(pixelsPerSecond: $pixelsPerSecond, compact: true)
+                }
+            }
+        }
+        .padding(.horizontal, 7).padding(.vertical, 5)
+        .background(Color.white.opacity(0.03))
+    }
+}
+
+@MainActor
+private struct TimelineQuickRow: View {
+    let store: EditorStore
+    let haptic: () -> Void
+
+    var body: some View {
+        if let selected = store.selectedLayer {
+            TimelineSelectedLayerQuickActionsBar(store: store, layer: selected, onLightHaptic: haptic)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+@MainActor
+private struct TimelineFixedActions: View {
+    let store: EditorStore
+    let haptic: () -> Void
+
+    var body: some View {
+        if let layer = store.selectedLayer, layer.supportsReverse {
+            Button {
+                store.toggleReverseLayer(layerID: layer.id)
+            } label: {
+                Label("倒放", systemImage: "backward.fill")
+                    .font(.caption2.bold()).padding(6)
+                    .background(layer.isReversed ? Color.purple : Color.white.opacity(0.09), in: Capsule())
+            }.buttonStyle(.plain).fixedSize()
+        }
+        Button { store.enterTimelineMultiSelectMode() } label: {
+            Label("選取", systemImage: "checkmark.circle")
+                .font(.caption2.bold()).padding(6).background(.white.opacity(0.09), in: Capsule())
+        }.buttonStyle(.plain).fixedSize()
+        TimelineSnapToggleButton(isEnabled: store.isTimelineSnapEnabled) {
+            store.isTimelineSnapEnabled.toggle()
+            haptic()
+        }
+    }
+}
+
+@MainActor
+private struct TimelineSpeedActions: View {
+    let store: EditorStore
+    let layer: Layer
+
+    var body: some View {
+        if layer.type == .precomp {
+            Button { store.enterCompound(layer) } label: {
+                Label("進入編輯", systemImage: "rectangle.stack").font(.caption2.bold())
+            }.buttonStyle(.bordered).controlSize(.small)
+        }
+        Button { store.openInspector(tab: .speed) } label: {
+            Label("變速", systemImage: "speedometer").font(.caption2.bold())
+                .foregroundStyle(.mint).padding(6).background(.mint.opacity(0.13), in: Capsule())
+        }.buttonStyle(.plain)
+    }
+}
+
+@MainActor
+private struct TimelineChoice: View {
+    let store: EditorStore
+    let layer: Layer
+
+    var body: some View {
+        let checked = store.selectedLayerIDs.contains(layer.id)
+        Button { store.toggleLayerMultiSelection(layer.id) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(checked ? Color.cyan : Color.secondary)
+                Text(layer.name).font(.caption2).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(checked ? Color.cyan.opacity(0.18) : Color.white.opacity(0.06))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(checked ? Color.cyan : Color.clear, lineWidth: 2))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).padding(.vertical, 3)
+    }
+}
+
+@MainActor
+private struct TimelineSelectionBar: View {
+    let store: EditorStore
+
+    var body: some View {
+        HStack {
+            Text("已選 \(store.selectedLayerIDs.count) 個").foregroundStyle(.cyan)
+                .padding(6).background(.cyan.opacity(0.13), in: Capsule())
+            Spacer(minLength: 0)
+            Button { store.createCompoundClipFromSelection() } label: {
+                Label("建立複合片段", systemImage: "rectangle.stack.badge.plus")
+            }.buttonStyle(.borderedProminent).disabled(!store.canCreateCompoundClip)
+            Button("取消") { store.exitTimelineMultiSelectMode() }.buttonStyle(.bordered)
+        }.font(.caption.bold()).padding(6)
+        if !store.canCreateCompoundClip {
+            Text("請選取至少兩個素材").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 4)
+        }
+    }
+}
+
+@MainActor
+private struct TimelineBreadcrumb: View {
+    let store: EditorStore
+    let parent: String
+
+    var body: some View {
+        Button { store.leaveCompound() } label: {
+            Label(parent + " / " + store.activeComposition.name, systemImage: "chevron.left")
+                .lineLimit(1).font(.caption.bold()).padding(5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+@MainActor
 private struct TimelineSnapToggleButton: View {
     let isEnabled: Bool
     let onToggle: () -> Void
@@ -808,6 +938,7 @@ private struct TimelineSnapToggleButton: View {
 @MainActor
 private struct TimelineZoomControl: View {
     @Binding var pixelsPerSecond: CGFloat
+    var compact = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -824,7 +955,7 @@ private struct TimelineZoomControl: View {
             .accessibilityLabel("縮小時間軸")
 
             Slider(value: $pixelsPerSecond, in: 28...260)
-                .frame(minWidth: 116, idealWidth: 156, maxWidth: 180)
+                .frame(minWidth: compact ? 36 : 116, idealWidth: 156, maxWidth: 180)
                 .controlSize(.small)
                 .tint(.cyan)
                 .accessibilityLabel("時間軸縮放")
@@ -859,6 +990,9 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
     private func selectedLayerQuickActionsBar(for layer: Layer) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                if layer.supportsSpeed {
+                    TimelineSpeedActions(store: store, layer: layer)
+                }
                 if layer.type == .audio {
                     audioQuickActions(for: layer)
                 } else {
@@ -1074,24 +1208,6 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
             )
         }
 
-        Button {
-            store.toggleReverseLayer(layerID: layer.id)
-        } label: {
-            quickBarPill(title: "倒放", icon: "backward.fill", tint: .purple, isActive: layer.isReversed)
-        }
-        .buttonStyle(.plain)
-
-        Button {
-            store.activeSheet = .velocityEditor
-        } label: {
-            quickBarPill(
-                title: "變速",
-                icon: "gauge.with.dots.needle.67percent",
-                tint: .mint,
-                isActive: layer.timeRemap != nil && layer.timeRemap?.mode != .disabled
-            )
-        }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -1371,7 +1487,7 @@ private struct TimelineTrackRowView: View {
                         .lineLimit(1)
                         .foregroundStyle(.white.opacity(layer.isEnabled ? 0.92 : 0.45))
 
-                    if layer.isReversed {
+                    if layer.supportsReverse && layer.isReversed {
                         Text("倒放")
                             .font(.system(size: 8, weight: .bold))
                             .padding(.horizontal, 4)

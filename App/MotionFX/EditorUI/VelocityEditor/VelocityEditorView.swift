@@ -4,425 +4,557 @@ import EditorCore
 
 #if canImport(SwiftUI)
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
-/// 曲線變速編輯器：串接 `VelocityIntegrator`，顯示真實 `beatMarkers`、`waveformPeaks` 與積分取樣結果，並接通真實預烘焙狀態與錯誤。
+@MainActor
+func speedHaptic() {
+    #if canImport(UIKit)
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    #endif
+}
+
+@MainActor
+struct SpeedNumberField: View {
+    let value: Double
+    let unit: String
+    let commit: (Double) -> Void
+    @State private var draft = ""
+
+    var body: some View {
+        HStack(spacing: 5) {
+            TextField(String(format: "%.3g", value), text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 84)
+                .onSubmit(apply)
+            Text(unit)
+            if !draft.isEmpty {
+                Button("套用", action: apply)
+            }
+        }.font(.callout.monospacedDigit())
+    }
+
+    private func apply() {
+        if let v = Double(draft.replacingOccurrences(of: ",", with: ".")), v.isFinite { commit(v) }
+        draft = ""
+    }
+}
+
 @MainActor
 public struct VelocityEditorView: View {
-    private struct SpeedPreset: Identifiable, Sendable {
-        let id: String
-        let label: String
-        let value: Double
-    }
+    let store: EditorStore
+    let compact: Bool
 
-    private static let speedPresets: [SpeedPreset] = [
-        SpeedPreset(id: "freeze", label: "定格 0x", value: 0.0),
-        SpeedPreset(id: "slow", label: "0.25x", value: 0.25),
-        SpeedPreset(id: "normal", label: "1x", value: 1.0),
-        SpeedPreset(id: "fast", label: "4x", value: 4.0),
-        SpeedPreset(id: "reverse", label: "倒放 -1x", value: -1.0)
-    ]
-
-    @Bindable private var store: EditorStore
-    @State private var selectedPointID: UUID?
-    @State private var isDraggingSpeedPoint: Bool = false
-
-    public init(store: EditorStore) {
+    public init(store: EditorStore, compact: Bool = false) {
         self.store = store
-    }
-
-    private var currentLayer: Layer? { store.selectedLayer }
-
-    private var activeTrack: TimeRemapTrack {
-        guard let layer = currentLayer else {
-            return TimeRemapTrack(mode: .speedRamp)
-        }
-        if let existing = layer.timeRemap, !existing.speedPoints.isEmpty {
-            return existing
-        }
-        let t0 = layer.inPoint
-        let tMid = RationalTime.fromSeconds((layer.inPoint.seconds + layer.outPoint.seconds) * 0.5)
-        let t1 = layer.outPoint
-        return TimeRemapTrack(
-            mode: layer.timeRemap?.mode ?? .speedRamp,
-            speedPoints: [
-                SpeedPoint(outputTime: t0, speed: 1.0),
-                SpeedPoint(outputTime: tMid, speed: 3.0),
-                SpeedPoint(outputTime: t1, speed: 0.5)
-            ],
-            sourceTimeKeyframes: layer.timeRemap?.sourceTimeKeyframes ?? AnimatableProperty(
-                staticValue: 0.0,
-                keyframes: [
-                    Keyframe(time: t0, value: 0.0),
-                    Keyframe(time: t1, value: max(0.5, t1.seconds - t0.seconds))
-                ]
-            )
-        )
-    }
-
-    private func sourceDurationSeconds(for layer: Layer) -> Double {
-        if case let .video(_, srcDur) = layer.payload, srcDur.seconds > 0.05 {
-            return srcDur.seconds
-        }
-        return max(0.1, layer.outPoint.seconds - layer.inPoint.seconds)
-    }
-
-    private var integrator: VelocityIntegrator {
-        let cps = activeTrack.speedPoints.map {
-            SpeedControlPoint(
-                outputTime: $0.outputTime.seconds,
-                speed: $0.speed,
-                outInfluence: $0.outInfluence,
-                inInfluence: $0.inInfluence
-            )
-        }
-        return VelocityIntegrator(controlPoints: cps, initialSourceTime: 0.0, samplesPerSegment: 64)
+        self.compact = compact
     }
 
     public var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
-            VStack(spacing: 12) {
-                headerBar
-
-                if let layer = currentLayer {
-                    modePicker(layer: layer)
-                    curveCanvas(layer: layer)
-                    sampleReadoutBar(layer: layer)
-                    quickSpeedCapsules(layer: layer)
-                    Divider().overlay(Color.white.opacity(0.08))
-                    interpolationControls(layer: layer)
-                } else {
-                    emptyState
-                }
-            }
-            .padding(14)
+        if let layer = store.selectedLayer, layer.usesCurve, let track = layer.timeRemap {
+            let editor = VelocityPanel(store: store, graph: SpeedGraphData(layer, track), compact: compact)
+            if compact { editor } else { ScrollView { editor.padding() } }
+        } else {
+            ContentUnavailableView("尚未啟用曲線變速", systemImage: "speedometer",
+                                   description: Text("請回到變速分頁開啟曲線變速，或重做上次操作。"))
         }
-        .scrollDisabled(isDraggingSpeedPoint)
-        .background(Color(red: 0.08, green: 0.08, blue: 0.10))
-        .foregroundStyle(Color.white)
     }
+}
 
-    // MARK: - 頂部列
+private struct SpeedNode: Identifiable {
+    let id: UUID
+    let u: Double
+    let value: Double
+}
 
-    private var headerBar: some View {
-        HStack(spacing: 8) {
-            if store.activeSheet == .velocityEditor {
-                if let layer = currentLayer {
-                    Label(layer.name, systemImage: "gauge.with.dots.needle.67percent")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.78))
-                        .lineLimit(1)
-                }
-            } else {
-                Label("曲線變速編輯器", systemImage: "gauge.with.dots.needle.67percent")
-                    .font(.headline)
-                    .lineLimit(1)
-            }
+private struct SpeedGraphData {
+    let layer: Layer
+    let track: TimeRemapTrack
+    let nodes: [SpeedNode]
+    let ramp: VelocityIntegrator?
+    let range: ClosedRange<Double>
+    var isMap: Bool { track.mode == .keyframeMap }
+    var unit: String { isMap ? "s" : "×" }
 
-            Spacer(minLength: 8)
-
-            if let layer = currentLayer {
-                let sample = integrator.sampleRequest(
-                    atOutputTime: store.playheadTime.seconds,
-                    sourceFPS: store.activeComposition.fps,
-                    sourceDuration: sourceDurationSeconds(for: layer)
-                )
-                Text(String(format: "%.2fx  src %.2fs", sample.instantSpeed, sample.sourceTime))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color.mint)
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.mint.opacity(0.14), in: Capsule())
-            }
+    init(_ layer: Layer, _ track: TimeRemapTrack) {
+        self.layer = layer
+        self.track = track
+        let window = layer.sourceWindow
+        func progress(_ time: RationalTime) -> Double { (time - layer.inPoint).seconds / layer.outputSpan }
+        if track.isSimple {
+            range = 0.1...10
+            ramp = track.simpleIntegrator
+            nodes = track.simplePoints.map { SpeedNode(id: $0.id, u: $0.normalizedTime, value: $0.speed) }
+        } else if track.mode == .keyframeMap {
+            range = window.head...(window.head + window.span)
+            ramp = nil
+            nodes = track.sourceTimeKeyframes.keyframes.map { SpeedNode(id: $0.id, u: progress($0.time), value: $0.value) }
+        } else {
+            range = -2...10
+            ramp = track.proIntegrator(head: window.head)
+            nodes = track.speedPoints.map { SpeedNode(id: $0.id, u: progress($0.outputTime), value: $0.speed) }
         }
     }
 
-    private func modePicker(layer: Layer) -> some View {
-        HStack {
-            Picker("變速模式", selection: Binding(
-                get: { activeTrack.mode == .keyframeMap ? TimeRemapMode.keyframeMap : TimeRemapMode.speedRamp },
-                set: { newMode in
-                    var track = activeTrack
-                    track.mode = newMode
-                    store.updateTimeRemap(layerID: layer.id, track: track)
-                }
-            )) {
-                Text("Speed Ramp").tag(TimeRemapMode.speedRamp)
+    func seconds(_ u: Double) -> Double { layer.inPoint.seconds + u * layer.outputSpan }
+    func progress(_ time: RationalTime) -> Double { ((time - layer.inPoint).seconds / layer.outputSpan).clamped(to: 0...1) }
+    func value(_ u: Double) -> Double {
+        if let ramp { return ramp.instantSpeed(atOutputTime: track.isSimple ? u : seconds(u)) }
+        return track.sourceTimeKeyframes.evaluate(at: .fromSeconds(seconds(u)))
+    }
+
+    func y(_ value: Double) -> Double {
+        let v = value.clamped(to: range)
+        if track.isSimple { return (1 - log10(v)) / 2 }
+        return (range.upperBound - v) / (range.upperBound - range.lowerBound)
+    }
+
+    func nearest(_ u: Double) -> SpeedNode? {
+        let nearest = nodes.min { abs($0.u - u) < abs($1.u - u) }
+        guard let nearest, abs(nearest.u - u) <= max(0.001, min(0.01, 0.012 / layer.outputSpan)) else { return nil }
+        return nearest
+    }
+
+    func locked(_ node: SpeedNode) -> Bool {
+        track.isSimple && (node.id == nodes.first?.id || node.id == nodes.last?.id)
+    }
+
+    @MainActor
+    func move(_ node: SpeedNode, to input: Double, value: Double, store: EditorStore) {
+        guard let i = nodes.firstIndex(where: { $0.id == node.id }) else { return }
+        let gap = max(0.001, 1.0 / (60000 * layer.outputSpan))
+        let lo = i == 0 ? 0 : max(0, nodes[i-1].u + gap)
+        let hi = i == nodes.count-1 ? 1 : min(1, nodes[i+1].u - gap)
+        let u = locked(node) || hi < lo ? node.u : input.clamped(to: lo...hi)
+        let v = value.clamped(to: range)
+        let time = RationalTime.fromSeconds(seconds(u))
+        store.editTrack(layer) { next in
+            if next.isSimple, let j = next.simplePoints.firstIndex(where: { $0.id == node.id }) {
+                next.simplePoints[j].normalizedTime = u
+                next.simplePoints[j].speed = v
+                next.simplePresetID = "custom"
+            } else if isMap, let j = next.sourceTimeKeyframes.keyframes.firstIndex(where: { $0.id == node.id }) {
+                next.sourceTimeKeyframes.keyframes[j].time = time
+                next.sourceTimeKeyframes.keyframes[j].value = v
+            } else if let j = next.speedPoints.firstIndex(where: { $0.id == node.id }) {
+                next.speedPoints[j].outputTime = time
+                next.speedPoints[j].speed = v
+            }
+        }
+        let span = store.selectedLayer?.outputSpan ?? layer.outputSpan
+        store.seek(to: .fromSeconds(layer.inPoint.seconds + u * span))
+    }
+}
+
+@MainActor
+private struct VelocityPanel: View {
+    let store: EditorStore
+    let graph: SpeedGraphData
+    let compact: Bool
+
+    var body: some View {
+        let u = graph.progress(store.playheadTime)
+        let node = graph.nearest(u)
+        VStack(alignment: .leading, spacing: 12) {
+            VelocityModes(store: store, graph: graph)
+            SpeedPlot(store: store, graph: graph, u: u)
+                .frame(height: compact ? 194 : 292)
+            VelocityActions(store: store, graph: graph, u: u, node: node)
+            if !graph.track.isSimple, let node {
+                ProfessionalControls(store: store, graph: graph, node: node)
+            }
+            VelocityReadout(store: store, layer: graph.layer)
+            if graph.layer.type == .video {
+                VelocityBakeControls(store: store, layer: graph.layer)
+            }
+        }
+        .onDisappear { store.endSpeedEdit() }
+    }
+}
+
+@MainActor
+private struct VelocityModes: View {
+    let store: EditorStore
+    let graph: SpeedGraphData
+
+    var body: some View {
+        let track = graph.track
+        let layer = graph.layer
+        Picker("曲線變速", selection: Binding(get: { track.curveStyle }, set: { style in
+            store.editTrack(layer) {
+                $0.curveStyle = style
+                $0.mode = .speedRamp
+            }
+        })) {
+            Text("簡易模式").tag(CurveSpeedStyle.simpleCapCut)
+            Text("專業模式").tag(CurveSpeedStyle.proAE)
+        }.pickerStyle(.segmented)
+        if track.isSimple {
+            SpeedTemplates(store: store, layer: layer)
+        } else {
+            Picker("時間模式", selection: Binding(get: { track.mode }, set: { mode in
+                store.editTrack(layer) { $0.mode = mode }
+            })) {
+                Text("Speed Graph").tag(TimeRemapMode.speedRamp)
                 Text("Time Remap").tag(TimeRemapMode.keyframeMap)
-            }
-            .pickerStyle(.segmented)
-
-            Button {
-                addPointAtPlayhead(layer: layer)
-            } label: {
-                Image(systemName: "plus.diamond.fill")
-                    .font(.system(size: 14))
-                    .padding(6)
-                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
-            }
-            .buttonStyle(.plain)
-            .help("在播放頭新增控制點")
+            }.pickerStyle(.segmented)
         }
+        HStack {
+            Text(String(format: "%.2fs → %.2fs", layer.sourceWindow.span, layer.outputSpan))
+                .monospacedDigit()
+            Spacer()
+            Button("重置為 1x") {
+                store.editTrack(layer) {
+                    if track.isSimple {
+                        $0.simplePresetID = "custom"
+                        $0.simplePoints = SpeedTemplate.custom.points
+                    } else if graph.isMap { $0.sourceTimeKeyframes.keyframes = [] }
+                    else { $0.speedPoints = [] }
+                }
+            }
+        }.font(.caption)
     }
+}
 
-    // MARK: - 波形 + 真實節拍標記 + 變速曲線畫布
+@MainActor
+private struct SpeedTemplates: View {
+    let store: EditorStore
+    let layer: Layer
 
-    private func curveCanvas(layer: Layer) -> some View {
-        let startSec = layer.inPoint.seconds
-        let endSec = max(startSec + 0.1, layer.outPoint.seconds)
-        let span = max(0.1, endSec - startSec)
-        let srcDuration = sourceDurationSeconds(for: layer)
-        let minSpeed = -1.5
-        let maxSpeed = 4.5
-        let speedSpan = maxSpeed - minSpeed
-        let currentTrack = activeTrack
-        let activeIntegrator = integrator
-        let beatsInClip = store.project.beatMarkers.filter {
-            $0.time.seconds >= startSec && $0.time.seconds <= endSec
-        }
-
-        return GeometryReader { geo in
-            let inset: CGFloat = 20
-            let rect = CGRect(
-                x: inset,
-                y: inset,
-                width: max(40, geo.size.width - inset * 2),
-                height: max(40, geo.size.height - inset * 2)
-            )
-
-            let pointFor: (Double, Double) -> CGPoint = { time, value in
-                let nx = (time - startSec) / span
-                let ny: Double
-                if currentTrack.mode == .speedRamp {
-                    ny = (value - minSpeed) / speedSpan
-                } else {
-                    ny = value / max(0.1, srcDuration)
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+                ForEach(SpeedTemplate.allCases, id: \.self) { item in
+                    let active = (layer.timeRemap?.simplePresetID ?? "custom") == item.rawValue
+                    Button(item.title) {
+                        store.editTrack(layer) {
+                            $0.simplePoints = item.points
+                            $0.simplePresetID = item.rawValue
+                        }
+                        store.seek(to: layer.inPoint)
+                    }
+                    .buttonStyle(.bordered).tint(active ? Color.cyan : Color.secondary)
                 }
-                return CGPoint(
-                    x: rect.minX + CGFloat(nx.clamped(to: 0.0...1.0)) * rect.width,
-                    y: rect.maxY - CGFloat(ny.clamped(to: 0.0...1.0)) * rect.height
-                )
             }
+        }.controlSize(.small)
+    }
+}
 
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.black.opacity(0.46))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12), lineWidth: 1))
+@MainActor
+private struct SpeedPlot: View {
+    let store: EditorStore
+    let graph: SpeedGraphData
+    let u: Double
+    @State private var dragged: UUID?
+    @State private var lastStop: Double?
 
-                Canvas { context, _ in
-                    // 底層真實音訊波形（由 AudioWaveformAnalyzer 分析寫入）
-                    if !store.waveformPeaks.isEmpty {
-                        let count = store.waveformPeaks.count
-                        let step = rect.width / CGFloat(max(1, count))
-                        let baseY = rect.maxY
-                        for i in 0..<count {
-                            let amp = CGFloat(max(0.02, min(1.0, Double(store.waveformPeaks[i]))))
-                            let h = amp * rect.height * 0.42
-                            let barRect = CGRect(
-                                x: rect.minX + CGFloat(i) * step,
-                                y: baseY - h,
-                                width: max(1.2, step * 0.7),
-                                height: h
-                            )
-                            context.fill(Path(barRect), with: .color(Color.teal.opacity(0.24)))
-                        }
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            let beats = store.project.beatMarkers.filter { $0.time >= graph.layer.inPoint && $0.time <= graph.layer.outPoint }
+            ZStack {
+                SpeedPlotLines(store: store, graph: graph, beats: beats, u: u)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+                        store.pause()
+                        let x = Double(event.location.x / max(1, size.width)).clamped(to: 0...1)
+                        store.seek(to: .fromSeconds(graph.seconds(x)))
+                    })
+                ForEach(graph.nodes) { node in
+                    if (0...1).contains(node.u) {
+                        let selected = graph.nearest(u)?.id == node.id
+                        Circle().fill(selected ? Color.yellow : Color.cyan)
+                            .frame(width: 14, height: 14)
+                            .overlay(Circle().stroke(.white, lineWidth: 1.6))
+                            .frame(width: 32, height: 34).contentShape(Rectangle())
+                            .gesture(pointGesture(node, size: size, beats: beats))
+                            .position(x: CGFloat(node.u) * size.width, y: CGFloat(graph.y(node.value)) * size.height)
                     }
-
-                    // 1x、0x、4x 速度參考線
-                    if currentTrack.mode == .speedRamp {
-                        for (spd, label, opacity) in [(0.0, "0x", 0.3), (1.0, "1x", 0.42), (4.0, "4x", 0.18)] {
-                            let y = pointFor(startSec, spd).y
-                            var line = Path()
-                            line.move(to: CGPoint(x: rect.minX, y: y))
-                            line.addLine(to: CGPoint(x: rect.maxX, y: y))
-                            context.stroke(line, with: .color(Color.white.opacity(opacity)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                            context.draw(
-                                Text(label).font(.system(size: 9, design: .monospaced)).foregroundColor(Color.white.opacity(0.55)),
-                                at: CGPoint(x: rect.minX + 12, y: y - 7)
-                            )
-                        }
-                    }
-
-                    // 真實節拍標記線（自動偵測為紅色、手動標記為黃色）
-                    for beat in beatsInClip {
-                        let bx = pointFor(beat.time.seconds, 0).x
-                        let color = beat.isAutoDetected ? Color.red : Color.yellow
-                        var line = Path()
-                        line.move(to: CGPoint(x: bx, y: rect.minY))
-                        line.addLine(to: CGPoint(x: bx, y: rect.maxY))
-                        context.stroke(line, with: .color(color.opacity(0.62)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-
-                        let markerRect = CGRect(x: bx - 2.5, y: rect.minY - 2, width: 5, height: 5)
-                        context.fill(Path(ellipseIn: markerRect), with: .color(color))
-                    }
-
-                    // 播放頭位置線
-                    let px = pointFor(store.playheadTime.seconds, 0).x
-                    var playLine = Path()
-                    playLine.move(to: CGPoint(x: px, y: rect.minY))
-                    playLine.addLine(to: CGPoint(x: px, y: rect.maxY))
-                    context.stroke(playLine, with: .color(Color.white.opacity(0.75)), lineWidth: 1.2)
-
-                    // 主曲線繪製（VelocityIntegrator Simpson 積分 / 即時速度取樣）
-                    let sampleCount = 96
-                    var path = Path()
-                    var fill = Path()
-                    let baselineY = currentTrack.mode == .speedRamp ? pointFor(startSec, 0.0).y : rect.maxY
-                    let hasCustomTimeKeyframes = !currentTrack.sourceTimeKeyframes.keyframes.isEmpty
-
-                    for i in 0...sampleCount {
-                        let frac = Double(i) / Double(sampleCount)
-                        let t = startSec + frac * span
-                        let yVal: Double
-                        if currentTrack.mode == .speedRamp {
-                            yVal = activeIntegrator.instantSpeed(atOutputTime: t)
-                        } else if hasCustomTimeKeyframes {
-                            yVal = currentTrack.sourceTimeKeyframes.evaluate(at: .fromSeconds(t)).clamped(to: 0.0...srcDuration)
-                        } else {
-                            yVal = activeIntegrator.sourceTime(atOutputTime: t, clampedTo: srcDuration)
-                        }
-                        let pt = pointFor(t, yVal)
-                        if i == 0 {
-                            path.move(to: pt)
-                            fill.move(to: CGPoint(x: pt.x, y: baselineY))
-                            fill.addLine(to: pt)
-                        } else {
-                            path.addLine(to: pt)
-                            fill.addLine(to: pt)
-                        }
-                    }
-                    fill.addLine(to: CGPoint(x: rect.maxX, y: baselineY))
-                    fill.closeSubpath()
-
-                    let curveColor: Color = currentTrack.mode == .speedRamp ? .mint : .purple
-                    context.fill(fill, with: .color(curveColor.opacity(0.18)))
-                    context.stroke(path, with: .color(curveColor), lineWidth: 2.5)
                 }
-
-                if store.waveformPeaks.isEmpty {
-                    Text("尚未分析音軌波形（匯入音訊後顯示真實波形）")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color.white.opacity(0.35))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, 6)
+                if let node = graph.nodes.first(where: { $0.id == dragged }) {
+                    Text(String(format: "%.3f", node.value) + graph.unit)
+                        .font(.caption.bold().monospacedDigit()).padding(6)
+                        .background(Color.black.opacity(0.9), in: Capsule()).foregroundStyle(.yellow)
+                        .position(x: min(size.width - 34, max(34, size.width * CGFloat(node.u))),
+                                  y: max(12, size.height * CGFloat(graph.y(node.value)) - 34))
                         .allowsHitTesting(false)
                 }
+            }
+            .coordinateSpace(name: "velocityPlot")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 22)
+        .background(Color.black.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
+    }
 
-                // 可拖曳的速度控制點
-                if currentTrack.mode == .speedRamp {
-                    ForEach(currentTrack.speedPoints) { point in
-                        let isSelected = selectedPointID == point.id
-                        let ptPos = pointFor(point.outputTime.seconds, point.speed)
-                        Circle()
-                            .fill(isSelected ? Color.yellow : Color.mint)
-                            .frame(width: isSelected ? 18 : 14, height: isSelected ? 18 : 14)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 2))
-                            .shadow(color: Color.mint.opacity(0.5), radius: isSelected ? 6 : 2)
-                            .padding(8)
-                            .contentShape(Circle())
-                            .position(ptPos)
-                            .onTapGesture { selectedPointID = point.id }
-                            .highPriorityGesture(
-                                DragGesture(minimumDistance: 0)
-                                    .onChanged { gesture in
-                                        isDraggingSpeedPoint = true
-                                        selectedPointID = point.id
-                                        let nx = Double((gesture.location.x - rect.minX) / max(1, rect.width)).clamped(to: 0.0...1.0)
-                                        let ny = Double((rect.maxY - gesture.location.y) / max(1, rect.height)).clamped(to: 0.0...1.0)
-                                        var nextTime = startSec + nx * span
-                                        // 真實節拍標記磁吸
-                                        if let beat = beatsInClip.min(by: { abs($0.time.seconds - nextTime) < abs($1.time.seconds - nextTime) }),
-                                           abs(beat.time.seconds - nextTime) <= span * 0.025 {
-                                            nextTime = beat.time.seconds
-                                        }
-                                        let nextSpeed = (minSpeed + ny * speedSpan).clamped(to: -2.0...10.0)
-                                        var updated = activeTrack
-                                        if let idx = updated.speedPoints.firstIndex(where: { $0.id == point.id }) {
-                                            updated.speedPoints[idx].outputTime = .fromSeconds(nextTime)
-                                            updated.speedPoints[idx].speed = nextSpeed
-                                            updated.speedPoints.sort { $0.outputTime < $1.outputTime }
-                                            store.updateTimeRemap(layerID: layer.id, track: updated)
-                                        }
-                                    }
-                                    .onEnded { _ in
-                                        isDraggingSpeedPoint = false
-                                    }
-                            )
+    private func pointGesture(_ node: SpeedNode, size: CGSize, beats: [BeatMarker]) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("velocityPlot"))
+            .onChanged { event in
+                store.pause()
+                if dragged == nil {
+                    dragged = node.id
+                    store.seek(to: .fromSeconds(graph.seconds(node.u)))
+                }
+                guard abs(event.translation.width) + abs(event.translation.height) > 2 else { return }
+                store.beginSpeedEdit(graph.layer)
+                // A moving view's local coordinates also move. Use a named, stationary plot space.
+                var x = Double(event.location.x / max(1, size.width)).clamped(to: 0...1)
+                if store.isTimelineSnapEnabled,
+                   let beat = beats.min(by: { abs(graph.progress($0.time) - x) < abs(graph.progress($1.time) - x) }),
+                   abs(graph.progress(beat.time) - x) * Double(size.width) < 8 {
+                    x = graph.progress(beat.time)
+                }
+                let y = Double(event.location.y / max(1, size.height)).clamped(to: 0...1)
+                let limits = graph.range
+                var v = limits.upperBound - y * (limits.upperBound - limits.lowerBound)
+                if graph.track.isSimple { v = pow(10, 1 - 2*y) }
+                if !graph.isMap {
+                    let stops = graph.track.isSimple ? SpeedScale.stops : [-2, -1, 0, 1, 2, 5, 10]
+                    let stop = stops.first { abs(graph.y($0) - y) < 0.018 }
+                    if let stop {
+                        v = stop
+                        if stop != lastStop { speedHaptic() }
+                    }
+                    lastStop = stop
+                }
+                graph.move(node, to: x, value: v, store: store)
+            }
+            .onEnded { _ in
+                dragged = nil
+                lastStop = nil
+                store.endSpeedEdit()
+            }
+    }
+}
+
+@MainActor
+private struct SpeedPlotLines: View {
+    let store: EditorStore
+    let graph: SpeedGraphData
+    let beats: [BeatMarker]
+    let u: Double
+
+    var body: some View {
+        let audio = store.primaryAudioLayer
+        let peaks = audio.map { store.waveform(for: $0) } ?? []
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            if let audio, !peaks.isEmpty {
+                var bars = Path()
+                for i in peaks.indices {
+                    let t = audio.inPoint.seconds + audio.outputSpan * Double(i) / Double(peaks.count)
+                    let x = w * CGFloat((t - graph.layer.inPoint.seconds) / graph.layer.outputSpan)
+                    guard x >= 0 && x <= w else { continue }
+                    let dy = CGFloat(peaks[i]) * h * 0.4
+                    bars.move(to: CGPoint(x: x, y: h/2 - dy))
+                    bars.addLine(to: CGPoint(x: x, y: h/2 + dy))
+                }
+                context.stroke(bars, with: .color(.teal.opacity(0.36)), lineWidth: 2)
+            }
+            for beat in beats {
+                let x = w * CGFloat(graph.progress(beat.time))
+                context.fill(Path(CGRect(x: x, y: 0, width: 1, height: h)), with: .color(.orange.opacity(0.52)))
+            }
+            let labels = [graph.range.lowerBound, graph.isMap ? graph.value(0.5) : 1, graph.range.upperBound]
+            for v in labels {
+                let y = h * CGFloat(graph.y(v))
+                var line = Path()
+                line.move(to: CGPoint(x: 0, y: y))
+                line.addLine(to: CGPoint(x: w, y: y))
+                context.stroke(line, with: .color(.white.opacity(0.34)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                let label = Text(String(format: "%.3g", v) + graph.unit).font(.caption2).foregroundColor(.secondary)
+                context.draw(label, at: CGPoint(x: 10, y: y - 2), anchor: .bottomLeading)
+            }
+            var line = Path()
+            for i in 0...300 {
+                let p = Double(i) / 300
+                let point = CGPoint(x: w * CGFloat(p), y: h * CGFloat(graph.y(graph.value(p))))
+                if i == 0 { line.move(to: point) } else { line.addLine(to: point) }
+            }
+            context.stroke(line, with: .color(.cyan), lineWidth: 2.6)
+            context.fill(Path(CGRect(x: CGFloat(u) * w - 1, y: 0, width: 2, height: h)), with: .color(.white))
+        }
+    }
+}
+
+@MainActor
+private struct VelocityActions: View {
+    let store: EditorStore
+    let graph: SpeedGraphData
+    let u: Double
+    let node: SpeedNode?
+
+    var body: some View {
+        HStack {
+            if let node {
+                if graph.locked(node) {
+                    Button("重置端點為 1x") { graph.move(node, to: node.u, value: 1, store: store) }
+                } else {
+                    Button("刪除點", role: .destructive) {
+                        store.editTrack(graph.layer) { track in
+                            if track.isSimple {
+                                track.simplePoints.removeAll { $0.id == node.id }
+                                track.simplePresetID = "custom"
+                            } else if graph.isMap {
+                                track.sourceTimeKeyframes.keyframes.removeAll { $0.id == node.id }
+                            } else {
+                                track.speedPoints.removeAll { $0.id == node.id }
+                            }
+                        }
+                    }.disabled(graph.nodes.count < 2)
+                }
+                Spacer()
+                SpeedNumberField(value: node.value, unit: graph.unit) {
+                    graph.move(node, to: node.u, value: $0, store: store)
+                }.id(node.id)
+            } else {
+                Button("新增點", action: add)
+                Spacer()
+                Text(String(format: "%.3f", graph.value(u)) + graph.unit).monospacedDigit()
+            }
+        }.font(.caption.bold()).buttonStyle(.bordered)
+    }
+
+    private func add() {
+        let value = graph.value(u)
+        let time = RationalTime.fromSeconds(graph.seconds(u))
+        store.editTrack(graph.layer) { track in
+            if track.isSimple {
+                track.simplePoints.append(SimpleSpeedPoint(normalizedTime: u, speed: value))
+                track.simplePresetID = "custom"
+            } else if graph.isMap {
+                track.sourceTimeKeyframes.keyframes.append(Keyframe(time: time, value: value, interpolation: .linear))
+                track.sourceTimeKeyframes.keyframes.sort { $0.time < $1.time }
+            } else {
+                track.speedPoints.append(SpeedPoint(outputTime: time, speed: value))
+                track.speedPoints.sort { $0.outputTime < $1.outputTime }
+            }
+        }
+        if let layer = store.selectedLayer { store.seek(to: layer.inPoint + .fromSeconds(u * layer.outputSpan)) }
+    }
+}
+
+@MainActor
+private struct ProfessionalControls: View {
+    let store: EditorStore
+    let graph: SpeedGraphData
+    let node: SpeedNode
+
+    var body: some View {
+        if graph.isMap, let key = graph.track.sourceTimeKeyframes.keyframes.first(where: { $0.id == node.id }) {
+            Picker("插值", selection: Binding(get: { key.interpolation }, set: { interpolation in
+                store.editTrack(graph.layer) { track in
+                    if let i = track.sourceTimeKeyframes.keyframes.firstIndex(where: { $0.id == node.id }) {
+                        track.sourceTimeKeyframes.keyframes[i].interpolation = interpolation
                     }
                 }
+            })) {
+                Text("貝茲").tag(KeyframeInterpolation.bezier)
+                Text("線性").tag(KeyframeInterpolation.linear)
+                Text("定格").tag(KeyframeInterpolation.hold)
+            }.pickerStyle(.segmented)
+        } else if let point = graph.track.speedPoints.first(where: { $0.id == node.id }) {
+            SpeedHandles(store: store, layer: graph.layer, point: point)
+        }
+    }
+}
+
+@MainActor
+private struct SpeedHandles: View {
+    let store: EditorStore
+    let layer: Layer
+    let point: SpeedPoint
+
+    var body: some View {
+        Picker("手把", selection: Binding(get: { point.handleLock }, set: { mode in
+            update { $0.handleLock = mode }
+        })) {
+            Text("Smooth").tag(HandleLockMode.smooth)
+            Text("Broken").tag(HandleLockMode.broken)
+        }.pickerStyle(.segmented)
+        HStack {
+            Button("Linear") { preset(1.0/3, 1.0/3) }
+            Button("Easy Ease") { preset(0.5, 0) }
+            Button("Expo") { preset(0.88, 0) }
+            Button("定格") { update { $0.speed = 0 } }
+        }.font(.caption).buttonStyle(.bordered)
+        SpeedHandlePair(store: store, layer: layer, label: "入", value: point.inInfluence) { v in
+            update {
+                $0.inInfluence = v
+                if $0.handleLock != .broken { $0.outInfluence = Vec2(x: v.x, y: 1 - v.y) }
             }
         }
-        .frame(minHeight: 200, idealHeight: 230, maxHeight: 280)
-    }
-
-    // MARK: - 真實 VelocityIntegrator 取樣與節拍統計列
-
-    private func sampleReadoutBar(layer: Layer) -> some View {
-        let srcDuration = sourceDurationSeconds(for: layer)
-        let sample = integrator.sampleRequest(
-            atOutputTime: store.playheadTime.seconds,
-            sourceFPS: store.activeComposition.fps,
-            sourceDuration: srcDuration
-        )
-        let beatsInClip = store.project.beatMarkers.filter {
-            $0.time.seconds >= layer.inPoint.seconds && $0.time.seconds <= layer.outPoint.seconds
-        }
-
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                metricChip(label: "瞬時", value: String(format: "%.2fx", sample.instantSpeed), color: Color.mint)
-                metricChip(label: "影格", value: "F\(sample.sourceFrameIndex0)→F\(sample.sourceFrameIndex1)", color: Color.cyan)
-                metricChip(label: "小數 t", value: String(format: "%.3f", sample.fractionT), color: Color.white)
-                Label("\(beatsInClip.count) 節拍", systemImage: "bookmark.fill")
-                    .font(.caption2.monospacedDigit())
-                    .lineLimit(1)
-                    .foregroundStyle(beatsInClip.isEmpty ? Color.secondary : Color.red)
-                    .padding(.horizontal, 6)
-            }
-        }
-    }
-
-    private func metricChip(label: String, value: String, color: Color) -> some View {
-        HStack(spacing: 4) {
-            Text(label)
-                .font(.system(size: 9))
-                .foregroundStyle(Color.secondary)
-                .lineLimit(1)
-            Text(value)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(color)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(Color.white.opacity(0.06), in: Capsule())
-    }
-
-    // MARK: - 快捷倍率膠囊
-
-    private func quickSpeedCapsules(layer: Layer) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Self.speedPresets) { preset in
-                    Button {
-                        applySpeedPreset(preset.value, to: layer)
-                    } label: {
-                        Text(preset.label)
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.09), in: Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
+        SpeedHandlePair(store: store, layer: layer, label: "出", value: point.outInfluence) { v in
+            update {
+                $0.outInfluence = v
+                if $0.handleLock != .broken { $0.inInfluence = Vec2(x: v.x, y: 1 - v.y) }
             }
         }
     }
 
-    // MARK: - 插值引擎、切鏡靈敏度與真實預烘焙進度
+    private func update(_ change: (inout SpeedPoint) -> Void) {
+        store.editTrack(layer) { track in
+            if let i = track.speedPoints.firstIndex(where: { $0.id == point.id }) { change(&track.speedPoints[i]) }
+        }
+    }
 
-    private func interpolationControls(layer: Layer) -> some View {
+    private func preset(_ x: Double, _ y: Double) {
+        update {
+            $0.outInfluence = Vec2(x: x, y: y)
+            $0.inInfluence = Vec2(x: x, y: 1 - y)
+        }
+    }
+}
+
+@MainActor
+private struct SpeedHandlePair: View {
+    let store: EditorStore
+    let layer: Layer
+    let label: String
+    let value: Vec2
+    let commit: (Vec2) -> Void
+
+    var body: some View {
+        HStack {
+            Text(label + " X")
+            Slider(value: Binding(get: { value.x }, set: { commit(Vec2(x: $0, y: value.y)) }),
+                   in: 0...1, onEditingChanged: editing)
+            Text("Y")
+            Slider(value: Binding(get: { value.y }, set: { commit(Vec2(x: value.x, y: $0)) }),
+                   in: 0...1, onEditingChanged: editing)
+        }.font(.caption)
+    }
+
+    private func editing(_ active: Bool) {
+        if active { store.beginSpeedEdit(layer) } else { store.endSpeedEdit() }
+    }
+}
+
+@MainActor
+private struct VelocityReadout: View {
+    let store: EditorStore
+    let layer: Layer
+
+    var body: some View {
+        let window = layer.sourceWindow
+        let map = ClipTimeMap(layer, duration: window.head + window.span)
+        let sample = map.sample(at: store.playheadTime.seconds, fps: store.activeComposition.fps)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(String(format: "瞬時倍率 %.3f×   來源 %.3fs", sample.instantSpeed, sample.sourceTime))
+            Text("影格 \(sample.sourceFrameIndex0) → \(sample.sourceFrameIndex1)    t " + String(format: "%.3f", sample.fractionT))
+            Toggle("節拍磁吸  ·  \(store.project.beatMarkers.count) 個節拍",
+                   isOn: Binding(get: { store.isTimelineSnapEnabled }, set: { store.isTimelineSnapEnabled = $0 }))
+                .controlSize(.small)
+        }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+    }
+}
+
+@MainActor
+private struct VelocityBakeControls: View {
+    let store: EditorStore
+    let layer: Layer
+    var body: some View {
         let cfg = layer.frameInterpolation
         let progress = store.bakeProgressByLayer[layer.id]
         let bakeError = store.bakeErrorByLayer[layer.id]
@@ -439,7 +571,7 @@ public struct VelocityEditorView: View {
                     set: { newMode in
                         var next = cfg
                         next.mode = newMode
-                        store.updateInterpolation(layerID: layer.id, config: next)
+                        store.editSpeed(layer.id) { $0.frameInterpolation = next }
                     }
                 )) {
                     Text("無插補").tag(FrameInterpolationMode.nearest)
@@ -466,10 +598,12 @@ public struct VelocityEditorView: View {
                         set: { newValue in
                             var next = cfg
                             next.sceneCutThreshold = newValue
-                            store.updateInterpolation(layerID: layer.id, config: next)
+                            store.editSpeed(layer.id) { $0.frameInterpolation = next }
                         }
                     ),
-                    in: 0.05...0.95
+                    in: 0.05...0.95, onEditingChanged: { editing in
+                        if editing { store.beginSpeedEdit(layer) } else { store.endSpeedEdit() }
+                    }
                 )
                 .tint(Color.orange)
             }
@@ -510,52 +644,6 @@ public struct VelocityEditorView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "film.stack")
-                .font(.largeTitle)
-                .foregroundStyle(Color.secondary)
-            Text("請先在時間軸選取影片圖層")
-                .font(.subheadline)
-                .foregroundStyle(Color.secondary)
-        }
-        .frame(maxWidth: .infinity, minHeight: 160)
-    }
-
-    // MARK: - 輔助操作
-
-    private func applySpeedPreset(_ speed: Double, to layer: Layer) {
-        var track = activeTrack
-        track.mode = .speedRamp
-        if let selectedID = selectedPointID,
-           let idx = track.speedPoints.firstIndex(where: { $0.id == selectedID }) {
-            track.speedPoints[idx].speed = speed
-        } else {
-            let playhead = store.playheadTime
-            if let idx = track.speedPoints.firstIndex(where: { abs($0.outputTime.seconds - playhead.seconds) < 0.08 }) {
-                track.speedPoints[idx].speed = speed
-                selectedPointID = track.speedPoints[idx].id
-            } else {
-                let newPoint = SpeedPoint(outputTime: playhead, speed: speed)
-                track.speedPoints.append(newPoint)
-                track.speedPoints.sort { $0.outputTime < $1.outputTime }
-                selectedPointID = newPoint.id
-            }
-        }
-        store.updateTimeRemap(layerID: layer.id, track: track)
-    }
-
-    private func addPointAtPlayhead(layer: Layer) {
-        var track = activeTrack
-        let t = store.playheadTime
-        let spd = integrator.instantSpeed(atOutputTime: t.seconds).clamped(to: -2.0...10.0)
-        let newPoint = SpeedPoint(outputTime: t, speed: spd)
-        track.speedPoints.append(newPoint)
-        track.speedPoints.sort { $0.outputTime < $1.outputTime }
-        selectedPointID = newPoint.id
-        store.updateTimeRemap(layerID: layer.id, track: track)
     }
 }
 #endif

@@ -282,6 +282,7 @@ public struct SpeedPoint: Codable, Sendable, Equatable, Identifiable {
     public var speed: Double
     public var inInfluence: Vec2
     public var outInfluence: Vec2
+    public var handleLock: HandleLockMode = .smooth
 
     public init(
         id: UUID = UUID(),
@@ -296,9 +297,48 @@ public struct SpeedPoint: Codable, Sendable, Equatable, Identifiable {
         self.inInfluence = inInfluence
         self.outInfluence = outInfluence
     }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(UUID.self, forKey: .id),
+                  outputTime: try c.decode(RationalTime.self, forKey: .outputTime),
+                  speed: try c.decode(Double.self, forKey: .speed),
+                  inInfluence: try c.decode(Vec2.self, forKey: .inInfluence),
+                  outInfluence: try c.decode(Vec2.self, forKey: .outInfluence))
+        handleLock = try c.decodeIfPresent(HandleLockMode.self, forKey: .handleLock) ?? .smooth
+    }
+}
+
+public enum CurveSpeedStyle: String, Codable, Sendable, CaseIterable {
+    case simpleCapCut, proAE
+}
+
+public struct SimpleSpeedPoint: Codable, Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var normalizedTime: Double
+    public var speed: Double
+
+    public init(id: UUID = UUID(), normalizedTime: Double, speed: Double) {
+        self.id = id
+        self.normalizedTime = normalizedTime.clamped(to: 0...1)
+        self.speed = speed.clamped(to: 0.1...10)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(),
+                  normalizedTime: try c.decodeIfPresent(Double.self, forKey: .normalizedTime) ?? 0,
+                  speed: try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1)
+    }
 }
 
 public struct TimeRemapTrack: Codable, Sendable, Equatable {
+    public var curveStyle: CurveSpeedStyle
+    public var simplePresetID: String?
+    public var simplePoints: [SimpleSpeedPoint]
+    // Source seconds, independent of output duration and the parked linear stretch.
+    public var sourceHead: Double?
+    public var sourceSpan: Double?
+    public var savedMode: TimeRemapMode?
     public var mode: TimeRemapMode
     public var speedPoints: [SpeedPoint]
     public var sourceTimeKeyframes: AnimatableProperty<Double>
@@ -306,11 +346,30 @@ public struct TimeRemapTrack: Codable, Sendable, Equatable {
     public init(
         mode: TimeRemapMode = .disabled,
         speedPoints: [SpeedPoint] = [],
-        sourceTimeKeyframes: AnimatableProperty<Double> = AnimatableProperty(staticValue: 0.0)
+        sourceTimeKeyframes: AnimatableProperty<Double> = AnimatableProperty(staticValue: 0.0),
+        curveStyle: CurveSpeedStyle? = nil,
+        simplePresetID: String? = nil,
+        simplePoints: [SimpleSpeedPoint] = []
     ) {
+        self.curveStyle = curveStyle ?? (speedPoints.isEmpty && mode != .keyframeMap ? .simpleCapCut : .proAE)
+        self.simplePresetID = simplePresetID
+        self.simplePoints = simplePoints
         self.mode = mode
         self.speedPoints = speedPoints.sorted { $0.outputTime < $1.outputTime }
         self.sourceTimeKeyframes = sourceTimeKeyframes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(mode: try c.decodeIfPresent(TimeRemapMode.self, forKey: .mode) ?? .disabled,
+                  speedPoints: try c.decodeIfPresent([SpeedPoint].self, forKey: .speedPoints) ?? [],
+                  sourceTimeKeyframes: try c.decodeIfPresent(AnimatableProperty<Double>.self, forKey: .sourceTimeKeyframes) ?? .init(staticValue: 0),
+                  curveStyle: try c.decodeIfPresent(CurveSpeedStyle.self, forKey: .curveStyle) ?? .proAE,
+                  simplePresetID: try c.decodeIfPresent(String.self, forKey: .simplePresetID),
+                  simplePoints: try c.decodeIfPresent([SimpleSpeedPoint].self, forKey: .simplePoints) ?? [])
+        sourceHead = try c.decodeIfPresent(Double.self, forKey: .sourceHead)
+        sourceSpan = try c.decodeIfPresent(Double.self, forKey: .sourceSpan)
+        savedMode = try c.decodeIfPresent(TimeRemapMode.self, forKey: .savedMode)
     }
 }
 

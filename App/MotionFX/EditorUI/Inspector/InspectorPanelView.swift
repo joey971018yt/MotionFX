@@ -6,7 +6,7 @@ import EffectRegistry
 #if canImport(SwiftUI)
 import SwiftUI
 
-/// 右側／抽屜屬性檢視面板：提供屬性 / 特效 / 曲線 / 超分四分頁。
+/// 右側／抽屜屬性檢視面板：提供屬性 / 特效 / 變速 / 超分四分頁。
 /// 所有分頁、卡片與控制項均拆為非泛型具體 `private struct ...: View`，避免單一 View 泛類型嵌套過深導致 Swift runtime `TypeDecoder` 堆疊溢位。
 @MainActor
 public struct InspectorPanelView: View {
@@ -28,8 +28,8 @@ public struct InspectorPanelView: View {
                         InspectorPropertiesTabView(store: store)
                     case .effects:
                         InspectorEffectsTabView(store: store)
-                    case .curves:
-                        InspectorCurvesTabView(store: store)
+                    case .speed:
+                        InspectorSpeedTabView(store: store)
                     case .upscaler:
                         InspectorUpscalerTabView(store: store)
                     }
@@ -175,7 +175,7 @@ private struct InspectorFlipReverseCard: View {
             .tint(layer.transform.flipVertical ? .cyan : .gray)
         }
 
-        if layer.type == .video || layer.type == .precomp {
+        if layer.type == .video {
             Toggle(isOn: Binding(
                 get: { layer.isReversed },
                 set: { newVal in
@@ -311,6 +311,7 @@ private struct InspectorAudioControlsCard: View {
     let isMuted = !layer.isEnabled
 
     return VStack(alignment: .leading, spacing: 12) {
+        InspectorAudioReverse(store: store, layer: layer)
         HStack(spacing: 8) {
             Label("音訊控制 (Audio)", systemImage: "waveform")
                 .font(.subheadline.weight(.semibold))
@@ -2470,93 +2471,123 @@ private struct InspectorVec3ChannelSlider: View {
     }
 }
 
-// MARK: - 3. 曲線分頁
+// MARK: - 3. 變速
 
 @MainActor
-private struct InspectorCurvesTabView: View {
+private struct InspectorAudioReverse: View {
+    let store: EditorStore
+    let layer: Layer
+
+    var body: some View {
+        Toggle("片段倒放", isOn: Binding(get: { layer.isReversed }, set: { _ in
+            store.toggleReverseLayer(layerID: layer.id)
+        })).tint(.purple)
+    }
+}
+
+@MainActor
+private struct InspectorSpeedTabView: View {
     let store: EditorStore
 
     var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-        Button {
-            store.activeSheet = .graphEditor
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                    .font(.title2)
-                    .foregroundStyle(.cyan)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Value / Speed Graph 編輯器")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text("雙手把貝茲微調、Smooth/Broken、48pt 放大鏡")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .foregroundStyle(.secondary)
+        if let layer = store.selectedLayer, layer.supportsSpeed {
+            InspectorLinearCard(store: store, layer: layer)
+                .disabled(layer.usesCurve)
+                .opacity(layer.usesCurve ? 0.42 : 1)
+            InspectorCurveSwitch(store: store, layer: layer)
+            if layer.usesCurve {
+                VelocityEditorView(store: store, compact: true)
             }
-            .padding(12)
-            .background(Color.cyan.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        } else {
+            Label("請選取影片、音訊或複合片段。只有這三種圖層支援變速。", systemImage: "speedometer")
+                .font(.callout).foregroundStyle(.secondary).padding()
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
         }
-        .buttonStyle(.plain)
+    }
+}
 
-        Button {
-            store.activeSheet = .velocityEditor
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "gauge.with.dots.needle.67percent")
-                    .font(.title2)
-                    .foregroundStyle(.mint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("曲線變速 (Speed Ramp / Time Remap)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text("節拍吸附、RIFE AI 光流補幀與預烘焙")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
-            .background(Color.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-        }
-        .buttonStyle(.plain)
+@MainActor
+private struct InspectorCurveSwitch: View {
+    let store: EditorStore
+    let layer: Layer
 
-        // 常用曲線剪貼簿預設
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("快速複製曲線預設")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            let quickPresets: [(String, CubicBezierCurve)] = [
-                ("Linear", .linear),
-                ("EasyEase", .easyEase),
-                ("FastOut", .fastOutSlowIn),
-                ("Expo", .expoOut),
-                ("Overshoot", .overshoot)
-            ]
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 84))], spacing: 8) {
-                ForEach(quickPresets, id: \.0) { name, curve in
-                    Button {
-                        store.copiedCurve = curve
-                    } label: {
-                        Text(name)
-                            .font(.caption.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(store.copiedCurve == curve ? Color.cyan.opacity(0.26) : Color.white.opacity(0.07), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
+            Toggle("曲線變速（進階）", isOn: Binding(get: { layer.usesCurve }, set: { enabled in
+                store.editSpeed(layer.id) { $0.setCurveEnabled(enabled) }
+            })).tint(.cyan)
+            if layer.usesCurve {
+                Text("已開啟曲線變速，線性變速已停用以防止衝突")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button {
+                    store.activeSheet = .velocityEditor
+                } label: {
+                    Label("展開大畫布曲線變速", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent)
             }
+        }
+    }
+}
+
+@MainActor
+private struct InspectorLinearCard: View {
+    let store: EditorStore
+    let layer: Layer
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("線性變速").font(.headline)
+                Spacer()
+                SpeedNumberField(value: layer.linearSpeed, unit: "×") { store.setLinearSpeed($0, for: layer) }
+            }
+            InspectorSpeedScale(store: store, layer: layer)
+            HStack {
+                Text(String(format: "%.2fs → %.2fs", layer.sourceWindow.span, layer.outputSpan))
+                    .monospacedDigit()
+                Spacer()
+                Button("重置 1x") { store.setLinearSpeed(1, for: layer) }
+            }.font(.caption)
         }
         .padding(12)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+        .onDisappear { store.endSpeedEdit() }
     }
+}
+
+@MainActor
+private struct InspectorSpeedScale: View {
+    let store: EditorStore
+    let layer: Layer
+    @State private var snapped: Double?
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Slider(value: Binding(get: { SpeedScale.position(layer.linearSpeed) }, set: { position in
+                store.beginSpeedEdit(layer)
+                let speed = SpeedScale.speed(position)
+                let stop = SpeedScale.stops.contains(speed) ? speed : nil
+                if stop != nil && stop != snapped { speedHaptic() }
+                snapped = stop
+                store.setLinearSpeed(speed, for: layer)
+            }), in: 0...1, onEditingChanged: { editing in
+                if editing { store.beginSpeedEdit(layer) }
+                else { store.endSpeedEdit(); snapped = nil }
+            }).tint(.cyan)
+            GeometryReader { geo in
+                ForEach(SpeedScale.stops, id: \.self) { stop in
+                    Button { store.setLinearSpeed(stop, for: layer) } label: {
+                        VStack(spacing: 4) {
+                            Circle().frame(width: 4, height: 4)
+                            Text(String(format: "%gx", stop)).font(.caption2.bold())
+                                .padding(5).background(.white.opacity(0.08), in: Capsule())
+                        }
+                    }.buttonStyle(.plain)
+                    .position(x: 16 + (geo.size.width - 32) * CGFloat(SpeedScale.position(stop)), y: 18)
+                }
+            }.frame(height: 38)
+        }
     }
 }
 

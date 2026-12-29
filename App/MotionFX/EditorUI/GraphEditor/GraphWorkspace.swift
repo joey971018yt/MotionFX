@@ -9,7 +9,7 @@ struct GraphWorkspace: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text("曲線編輯器").font(.headline)
+                Text(store.activeSheet == .velocityEditor ? "曲線變速" : "曲線編輯器").font(.headline)
                 Spacer()
                 Button { store.undo() } label: {
                     Image(systemName: "arrow.uturn.backward").frame(width: 32, height: 38)
@@ -37,7 +37,11 @@ struct GraphWorkspace: View {
                     GraphPreview(store: store)
                         .frame(width: wide ? geo.size.width * 0.44 : nil,
                                height: wide ? nil : min(380, geo.size.height * 0.32))
-                    GraphEditorView(store: store)
+                    if store.activeSheet == .velocityEditor {
+                        VelocityEditorView(store: store)
+                    } else {
+                        GraphEditorView(store: store)
+                    }
                 }
             }
         }
