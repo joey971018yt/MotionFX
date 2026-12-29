@@ -1409,7 +1409,7 @@ private func miniTimelineCard(layer: Layer) -> some View {
                 store.isTimelineSnapEnabled.toggle()
             } label: {
                 HStack(spacing: 3) {
-                    Image(systemName: "magnet")
+                    Image(systemName: "scope")
                         .font(.system(size: 9.5, weight: .semibold))
                     Text("磁吸")
                         .font(.system(size: 9.5, weight: .semibold))

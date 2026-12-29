@@ -66,7 +66,7 @@ public struct TimelineView: View {
     }
 
     private var timelineTotalHeight: CGFloat {
-        rulerHeight
+        rulerHeight + 1
             + CGFloat(store.activeComposition.layers.count) * (trackHeight + 1)
             + (store.hasAudioLayers ? waveformHeight : 0)
     }
@@ -102,134 +102,84 @@ public struct TimelineView: View {
 
     private var timelineToolbar: some View {
         HStack(spacing: 10) {
-            // 播放控制
-            HStack(spacing: 6) {
-                Button {
-                    let frameStep = 1.0 / max(1.0, store.activeComposition.fps)
-                    store.seek(to: .fromSeconds(max(0, store.playheadTime.seconds - frameStep)))
-                } label: {
-                    Image(systemName: "backward.frame.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .accessibilityLabel("上一幀")
-
-                Button {
-                    store.togglePlay()
-                } label: {
-                    Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .frame(width: 28, height: 26)
-                        .background(Color.accentColor.opacity(0.22), in: RoundedRectangle(cornerRadius: 7))
-                }
-                .accessibilityLabel(store.isPlaying ? "暫停" : "播放")
-
-                Button {
-                    let frameStep = 1.0 / max(1.0, store.activeComposition.fps)
-                    store.seek(to: .fromSeconds(min(compositionDuration, store.playheadTime.seconds + frameStep)))
-                } label: {
-                    Image(systemName: "forward.frame.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .accessibilityLabel("下一幀")
-            }
-            .buttonStyle(.plain)
-
-            // 時間碼
-            Text("\(formatTimecode(store.playheadTime.seconds)) / \(formatTimecode(compositionDuration))")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-
-            // 中間欄位：點擊選取素材後顯示快速動作選單（避免與長按拖曳衝突）
+            // 左側：點擊選取素材後顯示快速動作選單（避免與長按拖曳衝突）
             if let selected = store.selectedLayer {
                 TimelineSelectedLayerQuickActionsBar(
                     store: store,
                     layer: selected,
                     onLightHaptic: triggerLightHaptic
                 )
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Spacer(minLength: 8)
             }
 
-            // 編輯操作
-            HStack(spacing: 8) {
-                Button {
-                    store.splitSelectedLayer()
-                } label: {
-                    Label("分割", systemImage: "scissors")
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 13))
-                        .frame(width: 26, height: 26)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            // 時間軸磁吸開關（永遠顯示膠囊外框與文字，避免關閉狀態不可見）
+            Button {
+                store.isTimelineSnapEnabled.toggle()
+                triggerLightHaptic()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "scope")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("磁吸")
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .disabled(store.selectedLayer == nil)
-                .help("分割選取圖層 (Cmd+Shift+D)")
-
-                Button(role: .destructive) {
-                    store.deleteSelectedLayer()
-                } label: {
-                    Label("刪除片段", systemImage: "trash")
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 12))
-                        .foregroundStyle(store.selectedLayer == nil ? Color.secondary : Color.red)
-                        .frame(width: 26, height: 26)
-                        .background(Color.red.opacity(store.selectedLayer == nil ? 0.05 : 0.14), in: RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-                .disabled(store.selectedLayer == nil)
-                .help("刪除所選素材片段 (Cmd+Delete)")
-
-                Button {
-                    store.addBeatMarkerAtPlayhead()
-                } label: {
-                    Label("節拍標記", systemImage: "bookmark.fill")
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.red)
-                        .frame(width: 26, height: 26)
-                        .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-                .help("在播放頭新增節拍標記 (M)")
-
-                Toggle(isOn: $store.isTimelineSnapEnabled) {
-                    Image(systemName: store.isTimelineSnapEnabled ? "magnet.fill" : "magnet")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .toggleStyle(.button)
-                .tint(store.isTimelineSnapEnabled ? .cyan : .gray)
-                .controlSize(.small)
-                .accessibilityLabel("時間軸磁吸")
-                .help("時間軸磁吸")
+                .foregroundStyle(store.isTimelineSnapEnabled ? Color.cyan : Color.white.opacity(0.68))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    store.isTimelineSnapEnabled ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().stroke(
+                        store.isTimelineSnapEnabled ? Color.cyan.opacity(0.6) : Color.white.opacity(0.20),
+                        lineWidth: 0.75
+                    )
+                )
             }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel(store.isTimelineSnapEnabled ? "關閉時間軸磁吸" : "開啟時間軸磁吸")
+            .help("時間軸磁吸")
 
             Divider()
                 .frame(height: 16)
                 .overlay(Color.white.opacity(0.14))
 
-            // 縮放控制
-            HStack(spacing: 4) {
+            // 縮放控制（加寬滑桿與放大按鈕點擊區域）
+            HStack(spacing: 6) {
                 Button {
                     pixelsPerSecond = max(28, pixelsPerSecond * 0.8)
                 } label: {
                     Image(systemName: "minus.magnifyingglass")
-                        .font(.system(size: 12))
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 28, height: 26)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("縮小時間軸")
 
                 Slider(value: $pixelsPerSecond, in: 28...260)
-                    .frame(width: 72)
-                    .controlSize(.mini)
+                    .frame(minWidth: 116, idealWidth: 156, maxWidth: 180)
+                    .controlSize(.small)
+                    .tint(.cyan)
+                    .accessibilityLabel("時間軸縮放")
 
                 Button {
                     pixelsPerSecond = min(260, pixelsPerSecond * 1.25)
                 } label: {
                     Image(systemName: "plus.magnifyingglass")
-                        .font(.system(size: 12))
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 28, height: 26)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("放大時間軸")
             }
         }
         .padding(.horizontal, 12)
@@ -240,7 +190,7 @@ public struct TimelineView: View {
     // MARK: - 主軌道區
 
     private var timelineBody: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             // 左側固定圖層標頭欄
             VStack(spacing: 0) {
                 HStack {
@@ -275,126 +225,132 @@ public struct TimelineView: View {
 
             Divider().overlay(Color.white.opacity(0.12))
 
-            // 右側可水平捲動時間軸區域
-            ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                ZStack(alignment: .topLeading) {
-                    VStack(spacing: 0) {
-                        TimelineRulerView(
-                            duration: compositionDuration,
-                            pixelsPerSecond: pixelsPerSecond,
-                            beats: sortedBeats,
-                            height: rulerHeight
-                        )
-                        .frame(width: contentWidth, height: rulerHeight)
-                        .contentShape(Rectangle())
-                        .gesture(scrubGesture)
+            // 右側可水平捲動時間軸區域（GeometryReader + topLeading 固定對齊頂部尺規）
+            GeometryReader { scrollGeo in
+                let trackCanvasWidth = max(contentWidth, scrollGeo.size.width)
+                let trackCanvasHeight = max(timelineTotalHeight, scrollGeo.size.height)
 
-                        Divider().overlay(Color.white.opacity(0.10))
-
-                        ForEach(store.activeComposition.layers) { layer in
-                            let isDragging = (draggingLayerID == layer.id)
-                            let isTrimming = (trimmingLayerID == layer.id)
-                            let isDraggingKeyframeInRow = (draggingKeyframeLayerID == layer.id)
-                            let activeEdge = isTrimming ? trimmingEdge : nil
-                            let rowClusters = displayedKeyframeClusters(for: layer)
-                            let selectedMembers: Set<TimelineKeyframeOwner> = store.selectedTimelineKeyframeLayerID == layer.id
-                                ? store.selectedTimelineKeyframeMembers
-                                : []
-                            TimelineTrackRowView(
-                                layer: layer,
-                                isSelected: store.selectedLayerID == layer.id,
-                                isDragging: isDragging,
-                                isTrimming: isTrimming,
-                                isTrimmingTrailing: activeEdge == .trailing,
-                                isAnyKeyframeDragging: draggingKeyframeLayerID != nil,
-                                dragVerticalOffset: isDragging ? dragRowOffset : 0,
-                                draggingTimeLabel: isDragging
-                                    ? "\(formatTimelineTimecode(layer.inPoint.seconds)) – \(formatTimelineTimecode(layer.outPoint.seconds))"
-                                    : nil,
-                                trimmingTimeLabel: activeEdge.map { trimHUDLabel(for: layer, edge: $0) },
+                ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                    ZStack(alignment: .topLeading) {
+                        VStack(spacing: 0) {
+                            TimelineRulerView(
+                                duration: compositionDuration,
                                 pixelsPerSecond: pixelsPerSecond,
-                                contentWidth: contentWidth,
-                                rowHeight: trackHeight,
-                                bakeProgress: store.bakeProgressByLayer[layer.id],
-                                keyframeClusters: rowClusters,
-                                selectedKeyframeMembers: selectedMembers,
-                                draggingKeyframeClusterID: isDraggingKeyframeInRow ? draggingKeyframeClusterID : nil,
-                                onTap: {
-                                    store.selectedLayerID = layer.id
-                                    store.clearSelectedTimelineKeyframes()
-                                },
-                                onLongPressDragChanged: { translation in
-                                    handleClipDragChanged(layer: layer, translation: translation)
-                                },
-                                onLongPressDragEnded: { translation in
-                                    handleClipDragEnded(layer: layer, translation: translation)
-                                },
-                                onLeadingTrimChanged: { translationX in
-                                    handleTrimChanged(layer: layer, edge: .leading, translationX: translationX)
-                                },
-                                onLeadingTrimEnded: {
-                                    handleTrimEnded(layer: layer)
-                                },
-                                onTrailingTrimChanged: { translationX in
-                                    handleTrimChanged(layer: layer, edge: .trailing, translationX: translationX)
-                                },
-                                onTrailingTrimEnded: {
-                                    handleTrimEnded(layer: layer)
-                                },
-                                onKeyframeTap: { cluster in
-                                    store.selectTimelineKeyframeCluster(cluster)
-                                    triggerLightHaptic()
-                                },
-                                onKeyframeDragChanged: { cluster, translationX in
-                                    handleKeyframeDragChanged(layer: layer, cluster: cluster, translationX: translationX)
-                                },
-                                onKeyframeDragEnded: {
-                                    handleKeyframeDragEnded()
-                                }
-                            )
-                            .zIndex((isDragging || isTrimming || isDraggingKeyframeInRow) ? 15 : 0)
-                            Divider().overlay(Color.white.opacity(0.06))
-                        }
-
-                        if store.hasAudioLayers, let audioLayer = store.primaryAudioLayer {
-                            TimelineWaveformStrip(
-                                peaks: store.waveformPeaks,
                                 beats: sortedBeats,
-                                audioInPoint: audioLayer.inPoint.seconds,
-                                audioOutPoint: audioLayer.outPoint.seconds,
-                                pixelsPerSecond: pixelsPerSecond,
-                                contentWidth: contentWidth,
-                                height: waveformHeight
+                                height: rulerHeight
                             )
+                            .frame(width: contentWidth, height: rulerHeight)
+                            .contentShape(Rectangle())
+                            .gesture(scrubGesture)
+
+                            Divider().overlay(Color.white.opacity(0.10))
+
+                            ForEach(store.activeComposition.layers) { layer in
+                                let isDragging = (draggingLayerID == layer.id)
+                                let isTrimming = (trimmingLayerID == layer.id)
+                                let isDraggingKeyframeInRow = (draggingKeyframeLayerID == layer.id)
+                                let activeEdge = isTrimming ? trimmingEdge : nil
+                                let rowClusters = displayedKeyframeClusters(for: layer)
+                                let selectedMembers: Set<TimelineKeyframeOwner> = store.selectedTimelineKeyframeLayerID == layer.id
+                                    ? store.selectedTimelineKeyframeMembers
+                                    : []
+                                TimelineTrackRowView(
+                                    layer: layer,
+                                    isSelected: store.selectedLayerID == layer.id,
+                                    isDragging: isDragging,
+                                    isTrimming: isTrimming,
+                                    isTrimmingTrailing: activeEdge == .trailing,
+                                    isAnyKeyframeDragging: draggingKeyframeLayerID != nil,
+                                    dragVerticalOffset: isDragging ? dragRowOffset : 0,
+                                    draggingTimeLabel: isDragging
+                                        ? "\(formatTimelineTimecode(layer.inPoint.seconds)) – \(formatTimelineTimecode(layer.outPoint.seconds))"
+                                        : nil,
+                                    trimmingTimeLabel: activeEdge.map { trimHUDLabel(for: layer, edge: $0) },
+                                    pixelsPerSecond: pixelsPerSecond,
+                                    contentWidth: contentWidth,
+                                    rowHeight: trackHeight,
+                                    bakeProgress: store.bakeProgressByLayer[layer.id],
+                                    keyframeClusters: rowClusters,
+                                    selectedKeyframeMembers: selectedMembers,
+                                    draggingKeyframeClusterID: isDraggingKeyframeInRow ? draggingKeyframeClusterID : nil,
+                                    onTap: {
+                                        store.selectedLayerID = layer.id
+                                        store.clearSelectedTimelineKeyframes()
+                                    },
+                                    onLongPressDragChanged: { translation in
+                                        handleClipDragChanged(layer: layer, translation: translation)
+                                    },
+                                    onLongPressDragEnded: { translation in
+                                        handleClipDragEnded(layer: layer, translation: translation)
+                                    },
+                                    onLeadingTrimChanged: { translationX in
+                                        handleTrimChanged(layer: layer, edge: .leading, translationX: translationX)
+                                    },
+                                    onLeadingTrimEnded: {
+                                        handleTrimEnded(layer: layer)
+                                    },
+                                    onTrailingTrimChanged: { translationX in
+                                        handleTrimChanged(layer: layer, edge: .trailing, translationX: translationX)
+                                    },
+                                    onTrailingTrimEnded: {
+                                        handleTrimEnded(layer: layer)
+                                    },
+                                    onKeyframeTap: { cluster in
+                                        store.selectTimelineKeyframeCluster(cluster)
+                                        triggerLightHaptic()
+                                    },
+                                    onKeyframeDragChanged: { cluster, translationX in
+                                        handleKeyframeDragChanged(layer: layer, cluster: cluster, translationX: translationX)
+                                    },
+                                    onKeyframeDragEnded: {
+                                        handleKeyframeDragEnded()
+                                    }
+                                )
+                                .zIndex((isDragging || isTrimming || isDraggingKeyframeInRow) ? 15 : 0)
+                                Divider().overlay(Color.white.opacity(0.06))
+                            }
+
+                            if store.hasAudioLayers, let audioLayer = store.primaryAudioLayer {
+                                TimelineWaveformStrip(
+                                    peaks: store.waveformPeaks,
+                                    beats: sortedBeats,
+                                    audioInPoint: audioLayer.inPoint.seconds,
+                                    audioOutPoint: audioLayer.outPoint.seconds,
+                                    pixelsPerSecond: pixelsPerSecond,
+                                    contentWidth: contentWidth,
+                                    height: waveformHeight
+                                )
+                            }
                         }
-                    }
+                        .frame(width: contentWidth, alignment: .topLeading)
 
-                    // 節拍垂直吸附線
-                    ForEach(sortedBeats) { marker in
-                        Rectangle()
-                            .fill(parseHexColor(marker.colorHex).opacity(0.28))
-                            .frame(width: 1)
-                            .offset(x: CGFloat(marker.time.seconds) * pixelsPerSecond, y: rulerHeight)
-                            .allowsHitTesting(false)
-                    }
+                        // 節拍垂直吸附線（明確指定高度避免拉開或位移 ZStack）
+                        ForEach(sortedBeats) { marker in
+                            Rectangle()
+                                .fill(parseHexColor(marker.colorHex).opacity(0.28))
+                                .frame(width: 1, height: max(0, trackCanvasHeight - rulerHeight))
+                                .offset(x: CGFloat(marker.time.seconds) * pixelsPerSecond, y: rulerHeight)
+                                .allowsHitTesting(false)
+                        }
 
-                    // 全域時間軸磁吸垂直輔助線（播放頭／片段移動／修剪／關鍵幀共用）
-                    if let snapTime = activeTimelineSnapLineTime {
-                        Rectangle()
-                            .fill(Color.cyan)
-                            .frame(width: 1.5, height: max(80, timelineTotalHeight))
-                            .shadow(color: Color.cyan.opacity(0.85), radius: 3)
-                            .offset(x: CGFloat(max(0, snapTime)) * pixelsPerSecond - 0.75, y: 0)
-                            .zIndex(30)
-                            .allowsHitTesting(false)
-                    }
+                        // 全域時間軸磁吸垂直輔助線（播放頭／片段移動／修剪／關鍵幀共用）
+                        if let snapTime = activeTimelineSnapLineTime {
+                            Rectangle()
+                                .fill(Color.cyan)
+                                .frame(width: 1.5, height: max(80, trackCanvasHeight))
+                                .shadow(color: Color.cyan.opacity(0.85), radius: 3)
+                                .offset(x: CGFloat(max(0, snapTime)) * pixelsPerSecond - 0.75, y: 0)
+                                .zIndex(30)
+                                .allowsHitTesting(false)
+                        }
 
-                    // 播放頭指針
-                    playheadIndicator
-                        .zIndex(25)
+                        // 播放頭指針
+                        playheadIndicator(lineHeight: max(80, trackCanvasHeight))
+                            .zIndex(25)
+                    }
+                    .frame(width: trackCanvasWidth, height: trackCanvasHeight, alignment: .topLeading)
+                    .coordinateSpace(name: "timelineTracks")
                 }
-                .frame(width: contentWidth, alignment: .topLeading)
-                .coordinateSpace(name: "timelineTracks")
             }
         }
     }
@@ -792,12 +748,12 @@ public struct TimelineView: View {
         .background(Color.teal.opacity(0.06))
     }
 
-    private var playheadIndicator: some View {
+    private func playheadIndicator(lineHeight: CGFloat) -> some View {
         let x = CGFloat(max(0, store.playheadTime.seconds)) * pixelsPerSecond
         return ZStack(alignment: .top) {
             Rectangle()
                 .fill(Color.white)
-                .frame(width: 1.5, height: max(80, timelineTotalHeight))
+                .frame(width: 1.5, height: lineHeight)
                 .allowsHitTesting(false)
 
             ZStack(alignment: .top) {
@@ -867,10 +823,6 @@ public struct TimelineView: View {
         case .adjustment: return "slider.horizontal.below.square.and.square.filled"
         case .precomp: return "rectangle.stack"
         }
-    }
-
-    private func formatTimecode(_ seconds: Double) -> String {
-        formatTimelineTimecode(seconds)
     }
 }
 
