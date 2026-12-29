@@ -6,18 +6,19 @@
 
 - **GitHub Repository**：`joey971018yt/MotionFX`（本地路徑：`/home/antigravity/joey971018yt/MotionFX`）
 - **目前主分支**：`main`
-- **最新功能合併 Commit**：`b68142b`（`b68142bc8cb496114a55a1e8dcf56d7ff3a72726`，PR #3 squash merge）
-- **前兩次功能合併 Commit**：`092e628`（PR #2 squash merge，`v1.0.16`）、`8be19c1`（PR #1 squash merge，`v1.0.15`）
-- **最新 GitHub Release**：[MotionFX v1.0.18 (Xcode 27 · Unsigned IPA)](https://github.com/joey971018yt/MotionFX/releases/tag/latest)
-  - **Tag**：`latest`（Build `18`）
-  - **檔案**：`MotionFX-unsigned.ipa`（`4,244,759` bytes，約 `4.05 MB`）
-  - **SHA-256**：`8cfa7da39a93dd558aa21697b41079b1bdffa732461f38a66a23710f6446814b`
-  - **BariStore / AltStore / SideStore 自動更新來源**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（已同步更新至 `v1.0.18`）
+- **最新功能合併 Commit**：`572efdb`（`572efdbae0164020133bcd8cc415b6603555e408`，PR #4 squash merge）
+- **先前功能合併 Commit**：`b68142b`（PR #3，`v1.0.18`）、`092e628`（PR #2，`v1.0.16`）、`8be19c1`（PR #1，`v1.0.15`）
+- **最新 GitHub Release**：[MotionFX v1.0.22 (Xcode 27 · Unsigned IPA)](https://github.com/joey971018yt/MotionFX/releases/tag/latest)
+  - **Tag**：`latest`（Build `22`）
+  - **檔案**：`MotionFX-unsigned.ipa`（`4,435,636` bytes，約 `4.23 MB`）
+  - **SHA-256**：`1778625623b0cd5cc89a8874108890398f209b0a2aec6102d358f4a6034e020c`
+  - **BariStore / AltStore / SideStore 自動更新來源**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（已同步更新至 `v1.0.22`）
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
   - [PR #3](https://github.com/joey971018yt/MotionFX/pull/3)（已合併為 `b68142b`）· 驗證通過的 Xcode 27 CI：[Run 52451311944](https://github.com/joey971018yt/MotionFX/actions/runs/52451311944)（31/31 測試通過，0 Swift 錯誤／0 警告）· Release 發布：[Run 52454053144](https://github.com/joey971018yt/MotionFX/actions/runs/52454053144)（`10s` 成功）
-  - 備註：PR #3 首次 `52451311944` 排隊逾時（0 steps），重試 1 次即通過；因 `git diff a0b734b b68142b` 完全為空，已直接從 `52451311944` 透過 `workflow_dispatch` 發布 `v1.0.18`（並取消重複的 `main` push 建置 `52453998653`）。
+  - [PR #4](https://github.com/joey971018yt/MotionFX/pull/4)（已合併為 `572efdb`）· 驗證通過的 Xcode 27 CI：[Run 52464794981](https://github.com/joey971018yt/MotionFX/actions/runs/52464794981)（`4m30s`，33/33 測試通過，0 Swift／Metal 錯誤與警告）· Release 發布：[Run 52465588213](https://github.com/joey971018yt/MotionFX/actions/runs/52465588213)（`9s` 成功）
+  - 備註：PR #4 前兩次分別修正 `MotionBlurAndShake.metal:156` 的 `max()` 少參數筆誤與 `EditorStore.swift:2393` 的 `Int.clamped`（誤撞 SwiftUI `package` 級別方法）後通過；因 `git diff 29b75a3 572efdb` 完全為空，直接從 `52464794981` 透過 `workflow_dispatch` 發布 `v1.0.22`（並取消重複的 `main` push 建置 `52465556953`）。
 
 ---
 
@@ -66,6 +67,20 @@
    - `App/MotionFX/EditorUI/Canvas/MetalCanvasView.swift`：新增 `rotationAnchorOverlay`（實心圓點＋空心小圓＋四向超出預覽窗的虛線，裁切後無穿幫、**不隨畫面旋轉**，僅於正在旋轉或解鎖時顯示）與九點磁吸提示點、HUD `錨點已解鎖` 膠囊與優先手指拖曳手勢。
    - `App/MotionFX/EditorUI/Inspector/InspectorPanelView.swift`：新增「旋轉錨點」區塊（`解除鎖定` 開關、`重置` 按鈕、`錨點 X/Y` 拉桿、手動數字輸入 `TextField`＋`套用`／Enter／失焦提交）；旋轉滑桿拖曳期間連動 `store.isActivelyRotating`。
    - `Packages/EditorCore/Tests/EditorCoreTests/EditorCoreTests.swift`：更新既有旋轉方塊案例並新增 3 組測試（共 14 項 EditorCore 測試，全 repo 31/31 通過）。
+
+### PR #4 — `v1.0.22`（commit `572efdb`）
+1. **特效參數全面擴充（維持 29 個內建特效 ID，預設值向下相容）**：
+   - `Packages/EffectRegistry/Sources/EffectRegistry/BuiltinEffectCatalog.swift`：擴充 16 款特效參數（`turbulent_displace` 的 `aspectRatio`/`randomSeed`、`optics_compensation` 的 `scale`/`edgeMode`、`distort.transform` 的 `anchor`/`skew`/`edgeMode`、`motion_curve_blur` 的 `center`、`multi_octave_shake` 的 `phase`/`shutterAngle`/`wrapMode`、`chromatic_warp` 的 `angle`/`center`/`greenScale`/`wrapMode`、`blur.gaussian` 的 `blurDimensions`/`aspectRatio`、`blur.directional`/`zoom_radial` 的 `samples`/`edgeMode`、`color.basic` 的 `highlights`/`shadows`/`vibrance`/`tint`、`deep_bloom` 的 `originalMix`、`prism_glow` 的 `thresholdSmooth`/`aspectRatio`/`tint`/`originalMix`、`exposure_flicker` 的 `waveMode`/`bias`/`phase`、`vignette` 的 `roundness`/`center`、`film_grain` 的 `seed` 與 `monochrome` GPU 實裝、`generate.fill` 的 `blendMode`）。
+   - 同步更新 6 個 `.metal` Shader（`TurbulentDisplace`、`MotionCurveBlur`、`DeepBloom`、`MotionBlurAndShake`、`ColorAndBlur`、`ExtendedEffects`）與 `EffectKernelProtocol.swift`（新增 `wrapModeCode` 輔助函式）。
+2. **AE 級全屬性關鍵幀、自動插幀與特效堆疊管理**：
+   - `App/MotionFX/App/EditorStore.swift`：新增 `TransformCurveChannel`（9 通道，含旋轉錨點）、`EffectParameterComponent`、`GraphCurveTarget`、`activeGraphTarget`；所有 Transform（含錨點）與特效參數支援碼錶 `< ◆ >`、自動插幀、連續 Undo 合併，以及特效上移／下移／複製／重設全部／刪除。
+   - `App/MotionFX/EditorUI/Inspector/InspectorPanelView.swift`：於 Transform（含 `rotationAnchorSection`）加入 `transformKeyframeStrip`；特效堆疊支援多張同時展開、`◆ N` 徽章與選單；`parameterControlRow` 支援點擊直接輸入精確值、`vec2`/`vec3` 分量獨立曲線按鈕與 `bool`/`enumChoice` 定格（Hold）關鍵幀。
+3. **曲線編輯器全面升級**：
+   - `App/MotionFX/EditorUI/GraphEditor/GraphEditorView.swift`：串接 `store.activeGraphTarget`，新增動態選單（已建立關鍵幀／Transform 9 通道／各特效可動畫參數）、插值模式切換（貝茲／線性／定格，Value 與 Speed Graph 皆依模式繪製）、關鍵幀迷你時間列（`<`/`+ ◆`/`- ◆`/`>`/`清除`＋可點擊菱形跳轉選段）、全部 8 個 `CubicBezierCurve` 預設，並修正 `insertStarterKeyframes()` 為圖層本地時間。
+4. **時間軸關鍵幀對齊與徽章**：
+   - `App/MotionFX/EditorUI/Timeline/TimelineView.swift`：`keyframeTimes` 為 Transform（含 `anchorPoint`）與特效關鍵幀加上 `layer.startTime.seconds` 對齊至合成時間（保留 `timeRemap` 合成時間基準），並於片段條新增黃色 `◆ N` 徽章。
+5. **單元測試（全 repo 33/33 通過）**：
+   - 新增 `EditorCoreTests.testEffectPropertyValueBezierAndHoldKeyframeEvaluation`（15 項 EditorCore）與 `EffectRegistryTests.testExpandedEffectParametersDefaultsAndLegacyEvaluation`（5 項 EffectRegistry），另含 PresetArchive 6 項與 CurveMath 7 項。
 
 ---
 
