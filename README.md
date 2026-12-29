@@ -34,6 +34,7 @@
 
 - 目前工作區為 Linux 環境，適合進行架構設計、規格文件維護、純 Swift 核心套件邏輯與單元測試、以及 Metal Shader 程式碼撰寫與靜態審查。
 - 最終的 Xcode 編譯與自動打包以 **Xcode 27** 為單一建置與發布目標（維持最低部署門檻 **iOS 26.0 / iPadOS 26.0**），並於 GitHub Actions 自動發布未簽章 `.ipa` 至 Release `latest`；實機 Metal 4 / MetalFX / Core ML ANE 調校建議搭配 iPhone / iPad 實機進行。
+- **BariStore / SideStore / AltStore 自動更新來源（AltSource JSON）**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（每次 `main` 建置成功自動遞增 `1.0.<build>` 版本並同步更新 SHA-256）。
 
 ---
 

@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   publish-ipa:
-    name: Publish IPA asset to Release
+    name: Publish IPA & BariStore AltSource
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >-
@@ -59,7 +59,8 @@ jobs:
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
           echo "Source run_id=$RUN_ID tag=$TAG target=$TARGET"
 
-      - name: Download and verify IPA artifact
+      - name: Download and inspect IPA artifact
+        id: ipa
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.meta.outputs.run_id }}
@@ -69,16 +70,52 @@ jobs:
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -D downloaded
           find downloaded -type f -name '*.ipa' -exec cp {} release_assets/ \;
           ls -lh release_assets/
-          IPA_COUNT="$(find release_assets -maxdepth 1 -type f -name '*.ipa' | wc -l | tr -d ' ')"
-          if [ "$IPA_COUNT" -lt 1 ]; then
+
+          IPA_PATH="$(find release_assets -maxdepth 1 -type f -name '*.ipa' | sort | head -n 1)"
+          if [ -z "$IPA_PATH" ]; then
             echo "ERROR: No .ipa files found in artifacts from run $RUN_ID" >&2
             exit 1
           fi
-          for ipa in release_assets/*.ipa; do
-            echo "=== Verifying $ipa ==="
-            unzip -l "$ipa" | grep -E 'Payload/MotionFX\.app/MotionFX$'
-            unzip -l "$ipa" | grep -E 'Payload/MotionFX\.app/default\.metallib$'
-          done
+
+          # Normalize filename to MotionFX-unsigned.ipa for stable Release & AltSource URL
+          if [ "$(basename "$IPA_PATH")" != "MotionFX-unsigned.ipa" ]; then
+            mv "$IPA_PATH" release_assets/MotionFX-unsigned.ipa
+            IPA_PATH="release_assets/MotionFX-unsigned.ipa"
+          fi
+
+          unzip -l "$IPA_PATH" | grep -E 'Payload/MotionFX\.app/MotionFX$'
+          unzip -l "$IPA_PATH" | grep -E 'Payload/MotionFX\.app/default\.metallib$'
+
+          python3 - "$IPA_PATH" "$GITHUB_OUTPUT" <<'PY'
+          import hashlib, pathlib, plistlib, sys, zipfile
+
+          ipa_path = pathlib.Path(sys.argv[1])
+          out_path = pathlib.Path(sys.argv[2])
+
+          data = ipa_path.read_bytes()
+          size = len(data)
+          sha256 = hashlib.sha256(data).hexdigest()
+
+          with zipfile.ZipFile(ipa_path, "r") as zf:
+              plist_bytes = zf.read("Payload/MotionFX.app/Info.plist")
+              info = plistlib.loads(plist_bytes)
+
+          version = str(info.get("CFBundleShortVersionString") or "1.0.0")
+          build = str(info.get("CFBundleVersion") or "1")
+          bundle_id = str(info.get("CFBundleIdentifier") or "com.motionfx.editor")
+          min_os = str(info.get("MinimumOSVersion") or "26.0")
+
+          with out_path.open("a", encoding="utf-8") as fh:
+              fh.write(f"filename={ipa_path.name}\n")
+              fh.write(f"version={version}\n")
+              fh.write(f"build={build}\n")
+              fh.write(f"bundle_id={bundle_id}\n")
+              fh.write(f"min_os={min_os}\n")
+              fh.write(f"size={size}\n")
+              fh.write(f"sha256={sha256}\n")
+
+          print(f"Inspected IPA: {bundle_id} v{version} (build {build}), minOS {min_os}, {size} bytes, sha256={sha256}")
+          PY
 
       - name: Create or update GitHub Release with direct .ipa file
         env:
@@ -86,14 +123,19 @@ jobs:
           RUN_ID: ${{ steps.meta.outputs.run_id }}
           TAG: ${{ steps.meta.outputs.tag }}
           TARGET: ${{ steps.meta.outputs.target }}
+          APP_VERSION: ${{ steps.ipa.outputs.version }}
+          APP_BUILD: ${{ steps.ipa.outputs.build }}
+          IPA_SHA256: ${{ steps.ipa.outputs.sha256 }}
         run: |
           SHORT_SHA="$(echo "$TARGET" | cut -c1-7)"
           printf '%s\n' \
-            "Direct unsigned \`.ipa\` build from verified Xcode 27 CI Run ${RUN_ID} (commit \`${SHORT_SHA}\`)." \
+            "Direct unsigned \`.ipa\` build **v${APP_VERSION}** (build \`${APP_BUILD}\`) from verified Xcode 27 CI Run ${RUN_ID} (commit \`${SHORT_SHA}\`)." \
             "" \
             "- \`MotionFX-unsigned.ipa\`: built with Xcode 27 (compatible with iOS/iPadOS 26.0+ and 27)" \
+            "- SHA-256: \`${IPA_SHA256}\`" \
+            "- BariStore / AltStore / SideStore auto-update source: \`https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/altsource/apps.json\`" \
             "" \
-            "Unsigned \`.ipa\`: sign with your Apple ID via Xcode, AltStore, or SideStore to install on iOS/iPadOS 26.0+ or 27." \
+            "Unsigned \`.ipa\`: sign with your Apple ID via BariStore, Xcode, AltStore, or SideStore." \
             > release_notes.md
 
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -107,11 +149,174 @@ jobs:
               done <<< "$EXISTING_IPAS"
             fi
             gh release upload "$TAG" release_assets/*.ipa --clobber -R "$GITHUB_REPOSITORY"
-            gh release edit "$TAG" --title "MotionFX $TAG (Xcode 27 · Unsigned IPA)" --notes-file release_notes.md -R "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --title "MotionFX v${APP_VERSION} (Xcode 27 · Unsigned IPA)" --notes-file release_notes.md -R "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" release_assets/*.ipa \
               -R "$GITHUB_REPOSITORY" \
               --target "$TARGET" \
-              --title "MotionFX $TAG (Xcode 27 · Unsigned IPA)" \
+              --title "MotionFX v${APP_VERSION} (Xcode 27 · Unsigned IPA)" \
               --notes-file release_notes.md
+          fi
+
+      - name: Update BariStore / AltStore apps.json on altsource branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.meta.outputs.run_id }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TARGET: ${{ steps.meta.outputs.target }}
+          IPA_FILENAME: ${{ steps.ipa.outputs.filename }}
+          APP_VERSION: ${{ steps.ipa.outputs.version }}
+          APP_BUILD: ${{ steps.ipa.outputs.build }}
+          BUNDLE_ID: ${{ steps.ipa.outputs.bundle_id }}
+          MIN_OS: ${{ steps.ipa.outputs.min_os }}
+          IPA_SIZE: ${{ steps.ipa.outputs.size }}
+          IPA_SHA256: ${{ steps.ipa.outputs.sha256 }}
+        run: |
+          rm -rf altsource-repo
+          mkdir -p altsource-repo
+          cd altsource-repo
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git remote add origin "$REMOTE_URL"
+
+          if git ls-remote --exit-code --heads origin altsource >/dev/null 2>&1; then
+            git fetch --depth=1 origin altsource
+            git checkout -B altsource origin/altsource
+          else
+            git checkout --orphan altsource
+          fi
+
+          python3 - <<'PY'
+          import datetime, json, os, pathlib, struct, zlib
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          owner = repo.split("/")[0]
+          tag = os.environ["TAG"]
+          target = os.environ["TARGET"]
+          short_sha = target[:7]
+          run_id = os.environ["RUN_ID"]
+          filename = os.environ["IPA_FILENAME"]
+          version = os.environ["APP_VERSION"]
+          build = os.environ["APP_BUILD"]
+          bundle_id = os.environ["BUNDLE_ID"]
+          min_os = os.environ["MIN_OS"]
+          size = int(os.environ["IPA_SIZE"])
+          sha256 = os.environ["IPA_SHA256"]
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          # Generate a clean 256x256 PNG icon (dark navy gradient with cyan play-curve emblem)
+          def make_icon_png(path: pathlib.Path, w: int = 256, h: int = 256) -> None:
+              rows = bytearray()
+              cx, cy = w * 0.5, h * 0.5
+              for y in range(h):
+                  rows.append(0)
+                  fy = y / (h - 1)
+                  for x in range(w):
+                      fx = x / (w - 1)
+                      # Dark gradient background
+                      r = int(12 + fx * 18 + (1.0 - fy) * 14)
+                      g = int(16 + fx * 28 + (1.0 - fy) * 20)
+                      b = int(34 + fx * 42 + (1.0 - fy) * 32)
+
+                      dx = (x - cx) / (w * 0.5)
+                      dy = (y - cy) / (h * 0.5)
+                      dist = (dx * dx + dy * dy) ** 0.5
+
+                      # Cyan outer ring
+                      if 0.64 <= dist <= 0.74:
+                          r, g, b = 0, 212, 255
+                      # Inner play triangle
+                      elif -0.26 <= dx <= 0.36:
+                          t = (dx + 0.26) / 0.62
+                          half_h = 0.34 * (1.0 - t)
+                          if abs(dy) <= half_h:
+                              r, g, b = 235, 250, 255
+                      rows.extend((r, g, b, 255))
+
+              def chunk(tag_bytes: bytes, payload: bytes) -> bytes:
+                  crc = zlib.crc32(tag_bytes + payload) & 0xFFFFFFFF
+                  return struct.pack(">I", len(payload)) + tag_bytes + payload + struct.pack(">I", crc)
+
+              ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+              png = (
+                  b"\x89PNG\r\n\x1a\n"
+                  + chunk(b"IHDR", ihdr)
+                  + chunk(b"IDAT", zlib.compress(bytes(rows), 9))
+                  + chunk(b"IEND", b"")
+              )
+              path.write_bytes(png)
+
+          make_icon_png(pathlib.Path("icon.png"))
+
+          icon_url = f"https://raw.githubusercontent.com/{repo}/altsource/icon.png"
+          download_url = f"https://github.com/{repo}/releases/download/{tag}/{filename}"
+          release_url = f"https://github.com/{repo}/releases/tag/{tag}"
+
+          source = {
+              "name": "MotionFX Official Source",
+              "identifier": f"{bundle_id}.source",
+              "subtitle": "MotionFX iOS 26/27 動效剪輯自動更新來源（Xcode 27）",
+              "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode 27 CI 建置成功後自動更新，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
+              "iconURL": icon_url,
+              "website": f"https://github.com/{repo}",
+              "tintColor": "#00D4FF",
+              "featuredApps": [bundle_id],
+              "apps": [
+                  {
+                      "name": "MotionFX",
+                      "bundleIdentifier": bundle_id,
+                      "developerName": owner,
+                      "subtitle": "iOS 26/27 AE 級短影音曲線動效與超分剪輯軟體",
+                      "localizedDescription": "專為 iPhone 與 iPad 打造的 AE 級短影音剪輯與動態圖形軟體：支援任意畫布像素長寬與比例、Value/Speed 貝茲曲線、曲線變速、AMD FSR 1.0 與 Apple MetalFX 雙超分對比、可選 RIFE 光流補幀、29 種 FP16 Metal 特效與 .mfxpreset.zip 分享。",
+                      "iconURL": icon_url,
+                      "tintColor": "#00D4FF",
+                      "category": "utilities",
+                      "versions": [
+                          {
+                              "version": version,
+                              "buildVersion": build,
+                              "date": now_iso,
+                              "localizedDescription": f"Xcode 27 自動建置更新 v{version}（build {build}，commit {short_sha}，CI Run {run_id}）。",
+                              "downloadURL": download_url,
+                              "size": size,
+                              "sha256": sha256,
+                              "minOSVersion": min_os,
+                          }
+                      ],
+                      "appPermissions": {
+                          "entitlements": [],
+                          "privacy": {},
+                      },
+                  }
+              ],
+              "news": [
+                  {
+                      "title": f"MotionFX v{version} 已發布",
+                      "identifier": f"motionfx-{version}-{short_sha}",
+                      "caption": f"Xcode 27 自動建置（commit {short_sha}），支援 BariStore 一鍵更新。",
+                      "date": now_iso,
+                      "tintColor": "#00D4FF",
+                      "imageURL": icon_url,
+                      "url": release_url,
+                      "appID": bundle_id,
+                      "notify": True,
+                  }
+              ],
+          }
+
+          pathlib.Path("apps.json").write_text(
+              json.dumps(source, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          print(f"Generated apps.json for {bundle_id} v{version} ({size} bytes)")
+          PY
+
+          git add apps.json icon.png
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(altsource): publish MotionFX v${APP_VERSION} (run ${RUN_ID})"
+            git push origin HEAD:refs/heads/altsource
+          else
+            echo "No changes to apps.json"
           fi

@@ -291,34 +291,60 @@ public struct InspectorPanelView: View {
                 .buttonStyle(.plain)
 
                 if showEffectPicker || !effectSearchQuery.isEmpty {
-                    VStack(spacing: 4) {
-                        ForEach(filteredDescriptors) { desc in
-                            Button {
-                                store.addEffect(effectID: desc.id)
-                                effectSearchQuery = ""
-                                showEffectPicker = false
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(desc.displayName)
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.white)
-                                        Text(desc.id)
-                                            .font(.system(size: 9, design: .monospaced))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "plus.circle")
-                                        .foregroundStyle(Color.accentColor)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+                    VStack(alignment: .leading, spacing: 6) {
+                        if filteredDescriptors.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass")
+                                    .foregroundStyle(Color.secondary)
+                                Text("找不到符合「\(effectSearchQuery)」的特效")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondary)
                             }
-                            .buttonStyle(.plain)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 12)
+                        } else {
+                            LazyVStack(spacing: 6) {
+                                ForEach(filteredDescriptors) { desc in
+                                    Button {
+                                        store.addEffect(effectID: desc.id)
+                                        effectSearchQuery = ""
+                                        showEffectPicker = false
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(desc.displayName)
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(Color.white)
+                                                    .lineLimit(1)
+                                                Text(desc.id)
+                                                    .font(.system(size: 10, design: .monospaced))
+                                                    .foregroundStyle(Color.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                                            Image(systemName: "plus.circle.fill")
+                                                .font(.body)
+                                                .foregroundStyle(Color.accentColor)
+                                                .fixedSize()
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 8)
+                                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
                         }
                     }
-                    .frame(maxHeight: 210)
+                    .padding(8)
+                    .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    )
                 }
             }
 

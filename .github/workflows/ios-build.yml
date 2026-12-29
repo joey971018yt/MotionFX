@@ -2,7 +2,7 @@ name: iOS Build & Test (Xcode 27)
 
 on:
   push:
-    branches: ["**"]
+    branches: ["main"]
   pull_request:
   workflow_dispatch:
 
@@ -102,13 +102,19 @@ jobs:
         run: xcodegen generate
 
       - name: Build MotionFX (Release, iOS generic device, unsigned)
+        env:
+          APP_VERSION: 1.0.${{ github.run_number }}
+          APP_BUILD: ${{ github.run_number }}
         run: |
           set -o pipefail
+          echo "Building MotionFX version $APP_VERSION (build $APP_BUILD)"
           xcodebuild build \
             -project MotionFX.xcodeproj \
             -scheme MotionFX \
             -configuration Release \
             -destination 'generic/platform=iOS' \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="$APP_BUILD" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -120,6 +126,7 @@ jobs:
           rm -rf Payload "MotionFX-unsigned.ipa"
           mkdir -p Payload
           cp -R build/Release-iphoneos/MotionFX.app Payload/
+          plutil -p Payload/MotionFX.app/Info.plist | grep -E 'CFBundle(ShortVersionString|Version|Identifier)' || true
           zip -qr "MotionFX-unsigned.ipa" Payload
           ls -lh "MotionFX-unsigned.ipa"
 
