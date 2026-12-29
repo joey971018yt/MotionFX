@@ -4,43 +4,6 @@ import EditorCore
 
 #if canImport(SwiftUI)
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
-
-@MainActor
-func speedHaptic() {
-    #if canImport(UIKit)
-    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    #endif
-}
-
-@MainActor
-struct SpeedNumberField: View {
-    let value: Double
-    let unit: String
-    let commit: (Double) -> Void
-    @State private var draft = ""
-
-    var body: some View {
-        HStack(spacing: 5) {
-            TextField(String(format: "%.3g", value), text: $draft)
-                .textFieldStyle(.roundedBorder)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 84)
-                .onSubmit(apply)
-            Text(unit)
-            if !draft.isEmpty {
-                Button("套用", action: apply)
-            }
-        }.font(.callout.monospacedDigit())
-    }
-
-    private func apply() {
-        if let v = Double(draft.replacingOccurrences(of: ",", with: ".")), v.isFinite { commit(v) }
-        draft = ""
-    }
-}
 
 @MainActor
 public struct VelocityEditorView: View {
@@ -100,6 +63,12 @@ private struct SpeedGraphData {
 
     func seconds(_ u: Double) -> Double { layer.inPoint.seconds + u * layer.outputSpan }
     func progress(_ time: RationalTime) -> Double { ((time - layer.inPoint).seconds / layer.outputSpan).clamped(to: 0...1) }
+    func previewTime(_ u: Double, span: Double? = nil) -> RationalTime {
+        let duration = span ?? layer.outputSpan
+        let tick = 1 / Double(RationalTime.defaultTimescale)
+        return layer.inPoint + .fromSeconds(min(duration * u, max(0, duration - tick)))
+    }
+
     func value(_ u: Double) -> Double {
         if let ramp { return ramp.instantSpeed(atOutputTime: track.isSimple ? u : seconds(u)) }
         return track.sourceTimeKeyframes.evaluate(at: .fromSeconds(seconds(u)))
@@ -144,7 +113,7 @@ private struct SpeedGraphData {
             }
         }
         let span = store.selectedLayer?.outputSpan ?? layer.outputSpan
-        store.seek(to: .fromSeconds(layer.inPoint.seconds + u * span))
+        store.seek(to: previewTime(u, span: span))
     }
 }
 
@@ -260,7 +229,7 @@ private struct SpeedPlot: View {
                     .gesture(DragGesture(minimumDistance: 0).onChanged { event in
                         store.pause()
                         let x = Double(event.location.x / max(1, size.width)).clamped(to: 0...1)
-                        store.seek(to: .fromSeconds(graph.seconds(x)))
+                        store.seek(to: graph.previewTime(x))
                     })
                 ForEach(graph.nodes) { node in
                     if (0...1).contains(node.u) {
@@ -294,7 +263,7 @@ private struct SpeedPlot: View {
                 store.pause()
                 if dragged == nil {
                     dragged = node.id
-                    store.seek(to: .fromSeconds(graph.seconds(node.u)))
+                    store.seek(to: graph.previewTime(node.u))
                 }
                 guard abs(event.translation.width) + abs(event.translation.height) > 2 else { return }
                 store.beginSpeedEdit(graph.layer)
@@ -518,10 +487,10 @@ private struct SpeedHandlePair: View {
     var body: some View {
         HStack {
             Text(label + " X")
-            Slider(value: Binding(get: { value.x }, set: { commit(Vec2(x: $0, y: value.y)) }),
+            Slider(value: Binding(get: { value.x }, set: { store.beginSpeedEdit(layer); commit(Vec2(x: $0, y: value.y)) }),
                    in: 0...1, onEditingChanged: editing)
             Text("Y")
-            Slider(value: Binding(get: { value.y }, set: { commit(Vec2(x: value.x, y: $0)) }),
+            Slider(value: Binding(get: { value.y }, set: { store.beginSpeedEdit(layer); commit(Vec2(x: value.x, y: $0)) }),
                    in: 0...1, onEditingChanged: editing)
         }.font(.caption)
     }
@@ -533,13 +502,22 @@ private struct SpeedHandlePair: View {
 
 @MainActor
 private struct VelocityReadout: View {
+    private func readout(_ fallback: Double) -> FrameSampleRequest {
+        var duration = fallback
+        var fps = store.activeComposition.fps
+        if case let .video(id, length) = layer.payload {
+            fps = store.project.assets.first { $0.id == id }?.fps ?? fps
+            if length.seconds > 0 { duration = max(0, length.seconds - 1 / max(1, fps)) }
+        }
+        return ClipTimeMap(layer, duration: duration).sample(at: store.playheadTime.seconds, fps: fps)
+    }
+
     let store: EditorStore
     let layer: Layer
 
     var body: some View {
         let window = layer.sourceWindow
-        let map = ClipTimeMap(layer, duration: window.head + window.span)
-        let sample = map.sample(at: store.playheadTime.seconds, fps: store.activeComposition.fps)
+        let sample = readout(window.head + window.span)
         VStack(alignment: .leading, spacing: 5) {
             Text(String(format: "瞬時倍率 %.3f×   來源 %.3fs", sample.instantSpeed, sample.sourceTime))
             Text("影格 \(sample.sourceFrameIndex0) → \(sample.sourceFrameIndex1)    t " + String(format: "%.3f", sample.fractionT))
@@ -597,6 +575,7 @@ private struct VelocityBakeControls: View {
                         get: { cfg.sceneCutThreshold },
                         set: { newValue in
                             var next = cfg
+                            store.beginSpeedEdit(layer)
                             next.sceneCutThreshold = newValue
                             store.editSpeed(layer.id) { $0.frameInterpolation = next }
                         }

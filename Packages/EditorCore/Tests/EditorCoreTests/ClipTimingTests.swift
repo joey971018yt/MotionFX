@@ -169,6 +169,42 @@ final class ClipTimingTests: XCTestCase {
         XCTAssertEqual(doc.project.compositions.last, child)
     }
 
+    func testFractionalTrimDoesNotDecodeNextFrame() {
+        var layer = clip()
+        layer.inPoint = .fromSeconds(4.002)
+        layer.outPoint = .fromSeconds(9.999)
+        layer.isReversed = true
+        let map = ClipTimeMap(layer, duration: 20)
+        for fps in [24.0, 29.97, 60] {
+            for t in [map.start, map.end] {
+                let decoded = map.sample(at: t, fps: fps).nearestSourceTime(fps: fps)
+                XCTAssertTrue((map.head...map.tail).contains(decoded))
+            }
+        }
+    }
+
+    func testNestedAudioDepthAndCycleGuards() {
+        var comps = (0..<6).map { Composition(name: String($0), duration: .fromSeconds(10), layers: [clip(true)]) }
+        for i in comps.indices {
+            let next = comps[(i + 1) % comps.count].id
+            comps[i].layers.append(Layer(name: "child", type: .precomp, inPoint: .zero, outPoint: .fromSeconds(10),
+                                         payload: .precomp(compositionID: next)))
+        }
+        XCTAssertEqual(AudioLayerPath.collect(comps[0], in: comps).count, 5)
+        let first = comps[0].id
+        comps[1].layers[1].payload = .precomp(compositionID: first)
+        XCTAssertEqual(AudioLayerPath.collect(comps[0], in: comps).count, 2)
+    }
+
+    func testCompoundEndHoldRemainsVisible() {
+        var layer = clip()
+        layer.applyTrack(.init(mode: .keyframeMap))
+        layer.timeRemap?.sourceTimeKeyframes.keyframes[0].value = 8
+        let map = ClipTimeMap(layer, duration: 8)
+        XCTAssertLessThan(map.childTime(at: .fromSeconds(5)).seconds, 8)
+        XCTAssertGreaterThan(map.childSeconds(at: 5), 7.999)
+    }
+
     func testLegacyTrack() throws {
         let data = Data(#"{"mode":"speedRamp","speedPoints":[],"sourceTimeKeyframes":{"staticValue":0,"keyframes":[]}}"#.utf8)
         let old = try JSONDecoder().decode(TimeRemapTrack.self, from: data)

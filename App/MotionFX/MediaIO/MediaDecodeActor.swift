@@ -255,33 +255,23 @@ public actor MediaDecodeActor {
         try ensureActive(assetID: assetID, token: token)
 
         if let bakeCache {
-            let explicitKey = layer.frameInterpolation.prebakeCacheKey
-            let derivedKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
-            let candidateKeys: [String]
-            if let explicitKey, !explicitKey.isEmpty, explicitKey != derivedKey {
-                candidateKeys = [explicitKey, derivedKey]
-            } else {
-                candidateKeys = [derivedKey]
-            }
-
+            // A stored key from an older project may predate trim and stretch hashing.
+            let key = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
             let bakedLocalSeconds = max(0.0, (compositionTime - layer.inPoint).seconds)
             let bakedTime = RationalTime.fromSeconds(bakedLocalSeconds, timescale: RationalTime.defaultTimescale)
 
-            for key in candidateKeys {
-                if let cachedURL = await bakeCache.cachedURL(for: key) {
-                    try ensureActive(assetID: assetID, token: token)
-                    let virtualID = Self.virtualBakedAssetID(assetID: assetID, cacheKey: key)
-                    rawToBakedAssetIDs[assetID, default: []].insert(virtualID)
-                    do {
-                        return try await decodeTexture(assetID: virtualID, url: cachedURL, at: bakedTime)
-                    } catch MediaDecodeError.cancelled {
-                        throw MediaDecodeError.cancelled
-                    } catch is CancellationError {
-                        throw MediaDecodeError.cancelled
-                    } catch {
-                        // 快取檔損壞或無法讀取時安全回退至原始素材解碼。
-                        continue
-                    }
+            if let cachedURL = await bakeCache.cachedURL(for: key) {
+                try ensureActive(assetID: assetID, token: token)
+                let virtualID = Self.virtualBakedAssetID(assetID: assetID, cacheKey: key)
+                rawToBakedAssetIDs[assetID, default: []].insert(virtualID)
+                do {
+                    return try await decodeTexture(assetID: virtualID, url: cachedURL, at: bakedTime)
+                } catch MediaDecodeError.cancelled {
+                    throw MediaDecodeError.cancelled
+                } catch is CancellationError {
+                    throw MediaDecodeError.cancelled
+                } catch {
+                    // 快取檔損壞或無法讀取時安全回退至原始素材解碼。
                 }
             }
         }
@@ -296,7 +286,7 @@ public actor MediaDecodeActor {
             sourceFPS: sourceFPS,
             sourceDuration: resolvedDuration
         )
-        let sourceTime = RationalTime.fromSeconds(sample.sourceTime, timescale: RationalTime.defaultTimescale)
+        let sourceTime = RationalTime.fromSeconds(sample.nearestSourceTime(fps: sourceFPS))
         return try await decodeTexture(assetID: assetID, url: url, at: sourceTime)
     }
 

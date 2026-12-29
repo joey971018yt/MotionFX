@@ -449,6 +449,9 @@ public final class EditorStore {
         self.rifeModels = Self.makeRIFEModelItems()
         self.builtinPresets = storage.loadBundledPresets()
         self.isSuppressingAutoSave = false
+        restoreNavigation()
+        selectedLayerID = activeComposition.layers.first?.id
+        selectedEffectID = selectedLayer?.effects.first?.id
 
         Task { @MainActor [weak self] in
             await self?.bootstrap()
@@ -1807,7 +1810,7 @@ public final class EditorStore {
     }
 
     public func beginLayerTrim(layerID: UUID) {
-        _ = layerID
+        invalidatePrebakeUIState(for: layerID)
         isLayerTrimming = true
         document.beginContinuousEdit(label: "調整素材長度")
     }

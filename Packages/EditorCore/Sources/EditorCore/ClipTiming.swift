@@ -246,3 +246,12 @@ public extension ClipTimeMap {
         .fromSeconds(childSeconds(at: time.seconds))
     }
 }
+
+public extension FrameSampleRequest {
+    // AVAssetReader returns the first sample at or after its target. Request
+    // an actual frame inside the trim, even when the end is between frames.
+    func nearestSourceTime(fps: Double) -> Double {
+        guard fps.isFinite, fps > 0 else { return sourceTime }
+        return Double(fractionT >= 0.5 ? sourceFrameIndex1 : sourceFrameIndex0) / fps
+    }
+}

@@ -790,18 +790,8 @@ public actor ExportBakeActor {
         assetFPS: Double?,
         compositionFPS: Double
     ) async throws -> (SendableTextureBox, CVMetalTexture?) {
-        // 優先查詢預烘焙快取（先檢查顯式金鑰，再檢查確定性內容雜湊）。
-        let explicitKey = layer.frameInterpolation.prebakeCacheKey
         let derivedKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
-        var hasCachedBake = false
-        if let explicitKey, !explicitKey.isEmpty,
-           await bakeCache.cachedURL(for: explicitKey) != nil {
-            hasCachedBake = true
-        } else if await bakeCache.cachedURL(for: derivedKey) != nil {
-            hasCachedBake = true
-        }
-
-        if hasCachedBake {
+        if await bakeCache.cachedURL(for: derivedKey) != nil {
             let bakedTex = try await mediaDecoder.decodeTexture(
                 for: layer,
                 assetID: assetID,
@@ -837,13 +827,7 @@ public actor ExportBakeActor {
             && sample.fractionT < (1.0 - 1e-4)
 
         if !needsInterpolation {
-            let chosenSeconds: Double
-            if sample.sourceFrameIndex0 != sample.sourceFrameIndex1 && sample.fractionT >= 0.5 {
-                chosenSeconds = Double(sample.sourceFrameIndex1) / sourceFPS
-            } else {
-                chosenSeconds = sample.sourceTime
-            }
-            let targetTime = RationalTime.fromSeconds(chosenSeconds, timescale: RationalTime.defaultTimescale)
+            let targetTime = RationalTime.fromSeconds(sample.nearestSourceTime(fps: sourceFPS))
             let tex = try await mediaDecoder.decodeTexture(assetID: assetID, url: url, at: targetTime)
             return (tex, nil)
         }
