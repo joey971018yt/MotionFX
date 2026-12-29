@@ -475,7 +475,7 @@ public struct GraphEditorView: View {
         if let matched = chips.first(where: { abs($0.time.seconds - localSec) < 0.015 }) {
             segmentIndex = min(matched.index, chips.count - 2)
             loadCurveFromSelection()
-        } else if let containing = segmentIndex(containing: store.playheadTime.seconds, layer: layer, chips: chips) {
+        } else if let containing = graphSegmentIndex(containing: store.playheadTime.seconds, layer: layer, chips: chips) {
             segmentIndex = containing
             loadCurveFromSelection()
         }
@@ -1515,7 +1515,7 @@ private func miniTimelineTrack(
                         if wasTap && chips.count >= 2 {
                             let nx = Double((value.location.x - trackMinX) / trackWidth).clamped(to: 0.0...1.0)
                             let tappedCompSec = clipStart + nx * clipDuration
-                            if let tappedSeg = segmentIndex(containing: tappedCompSec, layer: layer, chips: chips) {
+                            if let tappedSeg = graphSegmentIndex(containing: tappedCompSec, layer: layer, chips: chips) {
                                 segmentIndex = tappedSeg
                                 onReloadCurve()
                             }
@@ -1726,7 +1726,9 @@ private func scrubMiniTimeline(
     }
 }
 
-private func segmentIndex(containing compTime: Double, layer: Layer, chips: [GraphKeyframeChip]) -> Int? {
+}
+
+fileprivate func graphSegmentIndex(containing compTime: Double, layer: Layer, chips: [GraphKeyframeChip]) -> Int? {
     guard chips.count >= 2 else { return nil }
     for idx in 0..<(chips.count - 1) {
         let t0 = layer.startTime.seconds + chips[idx].time.seconds
@@ -1736,7 +1738,6 @@ private func segmentIndex(containing compTime: Double, layer: Layer, chips: [Gra
         }
     }
     return nil
-}
 }
 
 @MainActor
@@ -2012,7 +2013,7 @@ private struct GraphEditorCanvasSection: View {
     }
 
 private var graphCanvasContainer: some View {
-    let seg = currentGraphSegmentDetail
+    let seg = currentSegmentDetail
     let dt = seg?.dt ?? 1.0
     let dv = seg?.dv ?? 100.0
     let unit = currentLayer.map { store.scalarValueMetadata(for: $0, target: effectiveTarget).unit } ?? ""
@@ -2607,7 +2608,7 @@ private func presetPill(preset: GraphPresetItem) -> some View {
     return Button {
         workingCurve = preset.curve
         segmentInterpolation = .bezier
-        onCommitCurve(preset.curve, interpolation: .bezier, label: "套用曲線預設 \(preset.title)")
+        onCommitCurve(preset.curve, .bezier, "套用曲線預設 \(preset.title)")
     } label: {
         Text(preset.title)
             .font(.caption.weight(.semibold))
