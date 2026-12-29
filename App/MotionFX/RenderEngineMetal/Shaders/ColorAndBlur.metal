@@ -3,6 +3,7 @@
 using namespace metal;
 
 struct ColorAdjustParams {
+    float2 vignetteCenter;
     float exposureEV;
     float offset;
     float gamma;
@@ -10,13 +11,19 @@ struct ColorAdjustParams {
     float contrast;
     float saturation;
     float temperature;
+    float tint;
+    float highlights;
+    float shadows;
+    float vibrance;
     float vignetteAmount;
     float vignetteMidpoint;
     float vignetteFeather;
+    float vignetteRoundness;
     float invertBlend;
     float grainAmount;
     float grainSize;
     float timeSeed;
+    int grainMonochrome;
 };
 
 struct MicroContrastParams {
@@ -26,21 +33,24 @@ struct MicroContrastParams {
 };
 
 struct DirectionalZoomBlurParams {
+    float2 centerUV;
     int mode;        // 0 = directional, 1 = zoom, 2 = spin
     float angleRad;
     float lengthPx;
-    float2 centerUV;
     float amount;
     int samples;
+    int edgeMode;
 };
 
 struct OpticsCompensationParams {
-    float fovRad;
-    int reverseLens;
     float2 viewCenter;
+    float fovRad;
+    float scaleFactor;
+    int reverseLens;
+    int edgeMode;
 };
 
-/// 整合調色、暗角、反轉與膠片顆粒著色器
+/// 整合調色（含高光／陰影／自然飽和度／色調）、圓度暗角、反轉與單色／彩色膠片顆粒著色器
 kernel void color_adjust_kernel(
     texture2d<half, access::read> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],
@@ -64,13 +74,32 @@ kernel void color_adjust_kernel(
     // Brightness / Contrast
     rgb = (rgb - 0.18f) * params.contrast + 0.18f + params.brightness;
 
-    // Temperature（冷暖白平衡簡易線性偏移）
-    rgb.r *= (1.0f + params.temperature * 0.18f);
-    rgb.b *= (1.0f - params.temperature * 0.18f);
+    // Highlights / Shadows
+    float preLuma = luminance(max(rgb, 0.0f));
+    if (abs(params.shadows) > 0.001f) {
+        float shadowMask = 1.0f - smoothstep(0.0f, 0.55f, preLuma);
+        rgb = max(rgb + params.shadows * shadowMask * 0.25f, 0.0f);
+    }
+    if (abs(params.highlights) > 0.001f) {
+        float highlightMask = smoothstep(0.45f, 1.2f, preLuma);
+        rgb = max(rgb * (1.0f + params.highlights * highlightMask * 0.55f), 0.0f);
+    }
 
-    // Saturation
+    // Temperature（冷暖白平衡）& Tint（綠↔洋紅偏移）
+    rgb.r *= (1.0f + params.temperature * 0.18f + params.tint * 0.10f);
+    rgb.g *= (1.0f - params.tint * 0.14f);
+    rgb.b *= (1.0f - params.temperature * 0.18f + params.tint * 0.10f);
+
+    // Saturation & Vibrance（自然飽和度優先增強低飽和色）
     float luma = luminance(rgb);
     rgb = mix(float3(luma), rgb, params.saturation);
+    if (abs(params.vibrance) > 0.001f) {
+        float maxC = max(rgb.r, max(rgb.g, rgb.b));
+        float minC = min(rgb.r, min(rgb.g, rgb.b));
+        float satEst = clamp((maxC - minC) / max(maxC, 1e-4f), 0.0f, 1.0f);
+        float vibWeight = 1.0f - satEst;
+        rgb = mix(float3(luminance(rgb)), rgb, max(0.0f, 1.0f + params.vibrance * vibWeight));
+    }
 
     // Invert
     if (params.invertBlend > 0.001f) {
@@ -78,19 +107,30 @@ kernel void color_adjust_kernel(
         rgb = mix(rgb, inv, clamp(params.invertBlend, 0.0f, 1.0f));
     }
 
-    // Vignette
+    // Vignette（支援中心點與圓度控制）
     if (abs(params.vignetteAmount) > 0.001f) {
         float2 uv = (float2(gid) + 0.5f) / float2(width, height);
-        float dist = length((uv - 0.5f) * 2.0f);
+        float2 vDelta = (uv - params.vignetteCenter) * 2.0f;
+        float aspect = float(width) / max(float(height), 1.0f);
+        float roundMix = clamp(params.vignetteRoundness, 0.0f, 1.0f);
+        vDelta.x *= mix(1.0f, aspect, roundMix);
+        float dist = length(vDelta);
         float vig = smoothstep(params.vignetteMidpoint, params.vignetteMidpoint + max(params.vignetteFeather, 0.01f), dist);
         rgb *= (1.0f - vig * params.vignetteAmount);
     }
 
-    // Film Grain
+    // Film Grain（支援單色／彩色顆粒）
     if (params.grainAmount > 0.001f) {
         float2 gCoord = floor(float2(gid) / max(params.grainSize, 0.5f));
-        float n = hash31(float3(gCoord, params.timeSeed)) * 2.0f - 1.0f;
-        rgb += n * params.grainAmount;
+        if (params.grainMonochrome != 0) {
+            float n = hash31(float3(gCoord, params.timeSeed)) * 2.0f - 1.0f;
+            rgb += n * params.grainAmount;
+        } else {
+            float nr = hash31(float3(gCoord, params.timeSeed)) * 2.0f - 1.0f;
+            float ng = hash31(float3(gCoord + float2(17.1f, 3.7f), params.timeSeed + 5.3f)) * 2.0f - 1.0f;
+            float nb = hash31(float3(gCoord + float2(-9.4f, 23.2f), params.timeSeed + 11.7f)) * 2.0f - 1.0f;
+            rgb += float3(nr, ng, nb) * params.grainAmount;
+        }
     }
 
     rgb = max(rgb, 0.0f) * a;
@@ -159,13 +199,13 @@ kernel void blur_directional_zoom_kernel(
         float2 dir = float2(cos(params.angleRad), sin(params.angleRad)) * (params.lengthPx / max(res, float2(1.0f)));
         for (int i = 0; i < sampleCount; ++i) {
             float t = float(i) / float(sampleCount - 1) - 0.5f;
-            acc += float4(sampleWithWrap(inputTex, linearSampler, uv + dir * t, 0));
+            acc += float4(sampleWithWrap(inputTex, linearSampler, uv + dir * t, params.edgeMode));
         }
     } else if (params.mode == 1) {
         float2 delta = (uv - params.centerUV) * clamp(params.amount * 0.01f, 0.0f, 0.9f);
         for (int i = 0; i < sampleCount; ++i) {
             float t = float(i) / float(sampleCount - 1);
-            acc += float4(sampleWithWrap(inputTex, linearSampler, uv - delta * t, 0));
+            acc += float4(sampleWithWrap(inputTex, linearSampler, uv - delta * t, params.edgeMode));
         }
     } else {
         float2 centered = uv - params.centerUV;
@@ -175,14 +215,14 @@ kernel void blur_directional_zoom_kernel(
             float ang = maxAngle * t;
             float c = cos(ang), s = sin(ang);
             float2 rotated = float2(c * centered.x - s * centered.y, s * centered.x + c * centered.y) + params.centerUV;
-            acc += float4(sampleWithWrap(inputTex, linearSampler, rotated, 0));
+            acc += float4(sampleWithWrap(inputTex, linearSampler, rotated, params.edgeMode));
         }
     }
 
     outputTex.write(half4(acc / float(sampleCount)), gid);
 }
 
-/// 光學補償（Optics Compensation，短影音魚眼拉鏡轉場）
+/// 光學補償（Optics Compensation，支援縮放補償與邊緣模式）
 kernel void optics_compensation_kernel(
     texture2d<half, access::sample> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],
@@ -197,11 +237,11 @@ kernel void optics_compensation_kernel(
 
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5f) / float2(width, height);
-    float2 centered = uv - params.viewCenter;
+    float2 centered = (uv - params.viewCenter) / max(params.scaleFactor, 0.2f);
     float r = length(centered);
     float k = tan(clamp(params.fovRad, 0.0f, 2.8f) * 0.5f) * 0.35f;
 
     float factor = (params.reverseLens != 0) ? (1.0f - k * r * r) : (1.0f + k * r * r);
     float2 warpedUV = params.viewCenter + centered * max(factor, 0.1f);
-    outputTex.write(sampleWithWrap(inputTex, linearSampler, warpedUV, 1), gid);
+    outputTex.write(sampleWithWrap(inputTex, linearSampler, warpedUV, params.edgeMode), gid);
 }

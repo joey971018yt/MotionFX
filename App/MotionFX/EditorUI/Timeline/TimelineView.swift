@@ -973,22 +973,25 @@ private struct TimelineTrackRowView: View {
     let onTrailingTrimEnded: () -> Void
 
     private var keyframeTimes: [Double] {
+        let offset = layer.startTime.seconds
         var times: [Double] = []
-        times.append(contentsOf: layer.transform.position.keyframes.map { $0.time.seconds })
-        times.append(contentsOf: layer.transform.positionX.keyframes.map { $0.time.seconds })
-        times.append(contentsOf: layer.transform.positionY.keyframes.map { $0.time.seconds })
-        times.append(contentsOf: layer.transform.scale.keyframes.map { $0.time.seconds })
-        times.append(contentsOf: layer.transform.scaleX.keyframes.map { $0.time.seconds })
-        times.append(contentsOf: layer.transform.scaleY.keyframes.map { $0.time.seconds })
-        times.append(contentsOf: layer.transform.rotation.keyframes.map { $0.time.seconds })
-        times.append(contentsOf: layer.transform.opacity.keyframes.map { $0.time.seconds })
+        times.append(contentsOf: layer.transform.position.keyframes.map { $0.time.seconds + offset })
+        times.append(contentsOf: layer.transform.positionX.keyframes.map { $0.time.seconds + offset })
+        times.append(contentsOf: layer.transform.positionY.keyframes.map { $0.time.seconds + offset })
+        times.append(contentsOf: layer.transform.scale.keyframes.map { $0.time.seconds + offset })
+        times.append(contentsOf: layer.transform.scaleX.keyframes.map { $0.time.seconds + offset })
+        times.append(contentsOf: layer.transform.scaleY.keyframes.map { $0.time.seconds + offset })
+        times.append(contentsOf: layer.transform.rotation.keyframes.map { $0.time.seconds + offset })
+        times.append(contentsOf: layer.transform.anchorPoint.keyframes.map { $0.time.seconds + offset })
+        times.append(contentsOf: layer.transform.opacity.keyframes.map { $0.time.seconds + offset })
+        // timeRemap 已以合成時間求值，不加 startTime 偏移
         if let remap = layer.timeRemap {
             times.append(contentsOf: remap.sourceTimeKeyframes.keyframes.map { $0.time.seconds })
             times.append(contentsOf: remap.speedPoints.map { $0.outputTime.seconds })
         }
         for fx in layer.effects {
             for prop in fx.parameters.values {
-                times.append(contentsOf: prop.keyframes.map { $0.time.seconds })
+                times.append(contentsOf: prop.keyframes.map { $0.time.seconds + offset })
             }
         }
         // 合併鄰近時間點避免菱形過度重疊
@@ -1101,6 +1104,15 @@ private struct TimelineTrackRowView: View {
                             .padding(.vertical, 1)
                             .background(Color.cyan.opacity(0.28), in: Capsule())
                             .foregroundStyle(.cyan)
+                    }
+
+                    if !keyframeTimes.isEmpty {
+                        Text("◆ \(keyframeTimes.count)")
+                            .font(.system(size: 8, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.yellow.opacity(0.26), in: Capsule())
+                            .foregroundStyle(Color.yellow)
                     }
                     Spacer(minLength: 4)
                 }

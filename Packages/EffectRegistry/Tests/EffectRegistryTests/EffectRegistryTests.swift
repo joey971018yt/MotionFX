@@ -71,4 +71,58 @@ final class EffectRegistryTests: XCTestCase {
             [.typeMismatch(effectID: "blur.gaussian", parameterKey: "radius", expected: .float)]
         )
     }
+
+    func testExpandedEffectParametersDefaultsAndLegacyEvaluation() {
+        let registry = EffectRegistry.shared
+        XCTAssertEqual(BuiltinEffectCatalog.all.count, 29)
+
+        let expectedParams: [String: [String]] = [
+            "distort.turbulent_displace": ["aspectRatio", "randomSeed"],
+            "fx.chromatic_warp": ["angle", "center", "greenScale", "wrapMode"],
+            "color.basic": ["highlights", "shadows", "vibrance", "tint"],
+            "fx.deep_bloom": ["originalMix"],
+            "fx.prism_glow": ["thresholdSmooth", "aspectRatio", "tint", "originalMix"],
+            "fx.exposure_flicker": ["waveMode", "bias", "phase"],
+            "stylize.vignette": ["roundness", "center"],
+            "stylize.film_grain": ["monochrome", "seed"],
+            "generate.fill": ["blendMode"]
+        ]
+
+        for (effectID, keys) in expectedParams {
+            guard let desc = registry.descriptor(for: effectID) else {
+                XCTFail("Missing descriptor for \(effectID)")
+                continue
+            }
+            for key in keys {
+                guard let param = desc.parameters.first(where: { $0.key == key }) else {
+                    XCTFail("Missing expanded parameter \(effectID).\(key)")
+                    continue
+                }
+                XCTAssertTrue(
+                    param.matchesValueType(param.defaultValue),
+                    "Type mismatch on default value for \(effectID).\(key)"
+                )
+            }
+        }
+
+        // Legacy instance omitting newly added parameters validates cleanly and falls back to defaults
+        let legacyTurbulent = EffectInstance(
+            effectID: "distort.turbulent_displace",
+            parameters: ["amount": AnimatableProperty(staticValue: .double(42.0))]
+        )
+        XCTAssertTrue(registry.validate(instance: legacyTurbulent).isEmpty)
+        let evalTurb = registry.evaluate(instance: legacyTurbulent, at: .zero)
+        XCTAssertEqual(evalTurb.double("amount"), 42.0, accuracy: 1e-6)
+        XCTAssertEqual(evalTurb.double("aspectRatio"), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(evalTurb.double("randomSeed"), 0.0, accuracy: 1e-6)
+
+        let legacyFill = EffectInstance(
+            effectID: "generate.fill",
+            parameters: ["opacity": AnimatableProperty(staticValue: .double(60.0))]
+        )
+        XCTAssertTrue(registry.validate(instance: legacyFill).isEmpty)
+        let evalFill = registry.evaluate(instance: legacyFill, at: .zero)
+        XCTAssertEqual(evalFill.double("opacity"), 60.0, accuracy: 1e-6)
+        XCTAssertEqual(evalFill.string("blendMode"), "normal")
+    }
 }

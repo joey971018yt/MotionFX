@@ -237,24 +237,30 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             var posEnd: SIMD2<Float>
             var scaleStart: SIMD2<Float>
             var scaleEnd: SIMD2<Float>
+            var anchorOffset: SIMD2<Float>
             var rotRadStart: Float
             var rotRadEnd: Float
             var opacityStart: Float
             var opacityEnd: Float
             var shutterScale: Float
+            var skewTan: Float
             var samples: Int32
+            var edgeMode: Int32
         }
         var p = Params(
             posStart: .zero,
             posEnd: .zero,
             scaleStart: SIMD2(1, 1),
             scaleEnd: SIMD2(1, 1),
+            anchorOffset: .zero,
             rotRadStart: 0,
             rotRadEnd: 0,
             opacityStart: 1,
             opacityEnd: 1,
             shutterScale: 0,
-            samples: 1
+            skewTan: 0,
+            samples: 1,
+            edgeMode: 3
         )
         try dispatchCompute(
             name: "effect_transform_kernel",
@@ -274,6 +280,8 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         output: any MTLTexture
     ) throws {
         struct Params {
+            var offsetPx: SIMD2<Float>
+            var resolution: SIMD2<Float>
             var mode: Int32
             var edgeMode: Int32
             var cycleEvolution: Int32
@@ -281,13 +289,15 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             var sizePx: Float
             var complexity: Float
             var evolutionRad: Float
-            var offsetPx: SIMD2<Float>
-            var resolution: SIMD2<Float>
+            var aspectRatio: Float
+            var randomSeed: Float
         }
         let modeStr = params.string("mode", default: "turbulent")
         let edgeStr = params.string("edgeMode", default: "reflect")
         let offset = params.values["offset"]?.vec2Value ?? .zero
         var p = Params(
+            offsetPx: SIMD2(Float(offset.x), Float(offset.y)),
+            resolution: SIMD2(Float(output.width), Float(output.height)),
             mode: modeStr == "bulge" ? 1 : (modeStr == "twist" ? 2 : 0),
             edgeMode: edgeStr == "clamp" ? 0 : (edgeStr == "transparent" ? 3 : 1),
             cycleEvolution: params.bool("cycleEvolution") ? 1 : 0,
@@ -295,8 +305,8 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             sizePx: Float(params.double("size", default: 100)),
             complexity: Float(params.double("complexity", default: 2)),
             evolutionRad: Float(params.double("evolution", default: 0) * .pi / 180.0),
-            offsetPx: SIMD2(Float(offset.x), Float(offset.y)),
-            resolution: SIMD2(Float(output.width), Float(output.height))
+            aspectRatio: Float(params.double("aspectRatio", default: 1.0)),
+            randomSeed: Float(params.double("randomSeed", default: 0.0))
         )
         try dispatchCompute(
             name: "turbulent_displace_kernel",
@@ -350,15 +360,20 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         output: any MTLTexture
     ) throws {
         struct Params {
-            var fovRad: Float
-            var reverseLens: Int32
             var viewCenter: SIMD2<Float>
+            var fovRad: Float
+            var scaleFactor: Float
+            var reverseLens: Int32
+            var edgeMode: Int32
         }
         let center = params.values["viewCenter"]?.vec2Value ?? .init(x: 0.5, y: 0.5)
+        let edgeStr = params.string("edgeMode", default: "reflect")
         var p = Params(
+            viewCenter: SIMD2(Float(center.x), Float(center.y)),
             fovRad: Float(params.double("fov", default: 0) * .pi / 180.0),
+            scaleFactor: Float(max(params.double("scale", default: 100.0) / 100.0, 0.2)),
             reverseLens: params.bool("reverseLens", default: true) ? 1 : 0,
-            viewCenter: SIMD2(Float(center.x), Float(center.y))
+            edgeMode: Self.wrapModeCode(edgeStr)
         )
         try dispatchCompute(
             name: "optics_compensation_kernel",
@@ -381,15 +396,21 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             var posEnd: SIMD2<Float>
             var scaleStart: SIMD2<Float>
             var scaleEnd: SIMD2<Float>
+            var anchorOffset: SIMD2<Float>
             var rotRadStart: Float
             var rotRadEnd: Float
             var opacityStart: Float
             var opacityEnd: Float
             var shutterScale: Float
+            var skewTan: Float
             var samples: Int32
+            var edgeMode: Int32
         }
         let posEndV = params.values["position"]?.vec2Value ?? .zero
         let scaleEndV = params.values["scale"]?.vec2Value ?? Vec2(x: 100, y: 100)
+        let anchorV = params.values["anchor"]?.vec2Value ?? .zero
+        let skewDeg = params.double("skew", default: 0.0)
+        let skewTan = Float(tan(max(min(skewDeg, 70.0), -70.0) * .pi / 180.0))
         let rotEnd = Float(params.double("rotation", default: 0) * .pi / 180.0)
         let opEnd = Float(min(max(params.double("opacity", default: 100) / 100.0, 0.0), 1.0))
 
@@ -406,18 +427,22 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             || abs(scaleEndV.y - scaleStartV.y) > 0.05
             || abs(rotEnd - rotStart) > 0.001
         let samples: Int32 = (hasMotion && shutterScale > 0.01) ? (context.isExporting ? 16 : 8) : 1
+        let edgeStr = params.string("edgeMode", default: "transparent")
 
         var p = Params(
             posStart: SIMD2(Float(posStartV.x), Float(posStartV.y)),
             posEnd: SIMD2(Float(posEndV.x), Float(posEndV.y)),
             scaleStart: SIMD2(Float(scaleStartV.x / 100.0), Float(scaleStartV.y / 100.0)),
             scaleEnd: SIMD2(Float(scaleEndV.x / 100.0), Float(scaleEndV.y / 100.0)),
+            anchorOffset: SIMD2(Float(anchorV.x), Float(anchorV.y)),
             rotRadStart: rotStart,
             rotRadEnd: rotEnd,
             opacityStart: opStart,
             opacityEnd: opEnd,
             shutterScale: shutterScale,
-            samples: samples
+            skewTan: skewTan,
+            samples: samples,
+            edgeMode: Self.wrapModeCode(edgeStr)
         )
         try dispatchCompute(
             name: "effect_transform_kernel",
@@ -438,6 +463,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         struct Params {
             var shiftStart: SIMD2<Float>
             var shiftEnd: SIMD2<Float>
+            var centerUV: SIMD2<Float>
             var rotateRadStart: Float
             var rotateRadEnd: Float
             var zDistStart: Float
@@ -447,6 +473,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             var wrapMode: Int32
             var aspect: Float
         }
+        let centerV = params.values["center"]?.vec2Value ?? Vec2(x: 0.5, y: 0.5)
         let shiftEnd = params.values["shift"]?.vec2Value ?? .zero
         let rotEndDeg = params.double("rotate", default: 0)
         let rotEnd = Float(rotEndDeg * .pi / 180.0)
@@ -467,7 +494,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         }
 
         let wrapStr = params.string("wrapMode", default: "reflect")
-        let wrap: Int32 = wrapStr == "clamp" ? 0 : (wrapStr == "tile" ? 2 : (wrapStr == "black" ? 3 : 1))
+        let wrap = Self.wrapModeCode(wrapStr)
         let requestedSamples = Int32(params.double("samples", default: context.isExporting ? 16 : 8))
         let deltaMag = abs(shiftEnd.x - shiftStart.x) + abs(shiftEnd.y - shiftStart.y)
             + Double(abs(rotEnd - rotStart)) + Double(abs(zDistEnd - zDistStart))
@@ -476,6 +503,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         var p = Params(
             shiftStart: SIMD2(Float(shiftStart.x), Float(shiftStart.y)),
             shiftEnd: SIMD2(Float(shiftEnd.x), Float(shiftEnd.y)),
+            centerUV: SIMD2(Float(centerV.x), Float(centerV.y)),
             rotateRadStart: rotStart,
             rotateRadEnd: rotEnd,
             zDistStart: zDistStart,
@@ -514,7 +542,11 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             var samples: Int32
             var shutterDuration: Float
             var aspect: Float
+            var phase: Float
+            var wrapMode: Int32
         }
+        let shutterAngle = params.double("shutterAngle", default: 180.0)
+        let shutterFraction = min(max(shutterAngle / 360.0, 0.0), 1.0)
         var p = Params(
             timeSeconds: Float(context.evaluationTimeSeconds),
             amplitude: Float(params.double("amplitude", default: 0.5)),
@@ -527,8 +559,10 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             seed: Float(params.double("seed", default: 42.0)),
             motionBlur: params.bool("motionBlur", default: true) ? 1 : 0,
             samples: context.isExporting ? 16 : 6,
-            shutterDuration: Float(0.5 / max(context.fps, 1.0)),
-            aspect: Float(output.width) / max(Float(output.height), 1.0)
+            shutterDuration: Float(shutterFraction / max(context.fps, 1.0)),
+            aspect: Float(output.width) / max(Float(output.height), 1.0),
+            phase: Float(params.double("phase", default: 0.0)),
+            wrapMode: Self.wrapModeCode(params.string("wrapMode", default: "reflect"))
         )
         try dispatchCompute(
             name: "multi_octave_shake_kernel",
@@ -546,16 +580,25 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         output: any MTLTexture
     ) throws {
         struct Params {
+            var centerUV: SIMD2<Float>
             var amount: Float
+            var angleRad: Float
             var redScale: Float
+            var greenScale: Float
             var blueScale: Float
             var steps: Int32
+            var wrapMode: Int32
         }
+        let centerV = params.values["center"]?.vec2Value ?? Vec2(x: 0.5, y: 0.5)
         var p = Params(
+            centerUV: SIMD2(Float(centerV.x), Float(centerV.y)),
             amount: Float(params.double("amount", default: 0.02)),
+            angleRad: Float(params.double("angle", default: 0.0) * .pi / 180.0),
             redScale: Float(params.double("redScale", default: 1.02)),
+            greenScale: Float(params.double("greenScale", default: 1.0)),
             blueScale: Float(params.double("blueScale", default: 0.98)),
-            steps: Int32(params.double("steps", default: context.isExporting ? 8 : 5))
+            steps: Int32(params.double("steps", default: context.isExporting ? 8 : 5)),
+            wrapMode: Self.wrapModeCode(params.string("wrapMode", default: "reflect"))
         )
         try dispatchCompute(
             name: "chromatic_warp_kernel",
@@ -578,23 +621,25 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             var radiusPx: Float
             var repeatEdge: Int32
         }
-        var p = Params(
-            radiusPx: Float(max(0.0, params.double("radius", default: 12.0))),
-            repeatEdge: params.bool("repeatEdge", default: true) ? 1 : 0
-        )
+        let baseRadius = Float(max(0.0, params.double("radius", default: 12.0)))
+        let aspect = Float(max(0.1, params.double("aspectRatio", default: 1.0)))
+        let dims = params.string("blurDimensions", default: "both")
+        let repeatFlag: Int32 = params.bool("repeatEdge", default: true) ? 1 : 0
+        var pH = Params(radiusPx: dims == "vertical" ? 0.0 : baseRadius * aspect, repeatEdge: repeatFlag)
+        var pV = Params(radiusPx: dims == "horizontal" ? 0.0 : baseRadius / aspect, repeatEdge: repeatFlag)
         let intermediate = context.borrowTexture(width: output.width, height: output.height)
         try dispatchCompute(
             name: "gaussian_blur_h_kernel",
             context: context,
             textures: [input, intermediate],
-            bytes: &p,
+            bytes: &pH,
             length: MemoryLayout<Params>.stride
         )
         try dispatchCompute(
             name: "gaussian_blur_v_kernel",
             context: context,
             textures: [intermediate, output],
-            bytes: &p,
+            bytes: &pV,
             length: MemoryLayout<Params>.stride
         )
     }
@@ -630,25 +675,29 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         output: any MTLTexture
     ) throws {
         struct Params {
+            var centerUV: SIMD2<Float>
             var mode: Int32
             var angleRad: Float
             var lengthPx: Float
-            var centerUV: SIMD2<Float>
             var amount: Float
             var samples: Int32
+            var edgeMode: Int32
         }
         let center = params.values["center"]?.vec2Value ?? .init(x: 0.5, y: 0.5)
         let mode: Int32 = {
             if effectID == "blur.directional" { return 0 }
             return params.string("mode", default: "zoom") == "spin" ? 2 : 1
         }()
+        let requestedSamples = Int32(params.double("samples", default: context.isExporting ? 20.0 : 12.0))
+        let effectiveSamples = context.isExporting ? requestedSamples : min(requestedSamples, 16)
         var p = Params(
+            centerUV: SIMD2(Float(center.x), Float(center.y)),
             mode: mode,
             angleRad: Float(params.double("direction", default: 0) * .pi / 180.0),
             lengthPx: Float(params.double("length", default: 20)),
-            centerUV: SIMD2(Float(center.x), Float(center.y)),
             amount: Float(params.double("amount", default: 25)),
-            samples: context.isExporting ? 20 : 10
+            samples: max(4, min(32, effectiveSamples)),
+            edgeMode: Self.wrapModeCode(params.string("edgeMode", default: "clamp"))
         )
         try dispatchCompute(
             name: "blur_directional_zoom_kernel",
@@ -694,6 +743,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         output: any MTLTexture
     ) throws {
         struct Params {
+            var vignetteCenter: SIMD2<Float>
             var exposureEV: Float
             var offset: Float
             var gamma: Float
@@ -701,15 +751,24 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             var contrast: Float
             var saturation: Float
             var temperature: Float
+            var tint: Float
+            var highlights: Float
+            var shadows: Float
+            var vibrance: Float
             var vignetteAmount: Float
             var vignetteMidpoint: Float
             var vignetteFeather: Float
+            var vignetteRoundness: Float
             var invertBlend: Float
             var grainAmount: Float
             var grainSize: Float
             var timeSeed: Float
+            var grainMonochrome: Int32
         }
+        let vigCenter = params.values["center"]?.vec2Value ?? Vec2(x: 0.5, y: 0.5)
+        let grainSeed = Float(params.double("seed", default: 1.0))
         var p = Params(
+            vignetteCenter: SIMD2(Float(vigCenter.x), Float(vigCenter.y)),
             exposureEV: effectID == "color.exposure" ? Float(params.double("exposure", default: 0)) : 0,
             offset: effectID == "color.exposure" ? Float(params.double("offset", default: 0)) : 0,
             gamma: effectID == "color.exposure" ? Float(params.double("gamma", default: 1)) : 1,
@@ -717,13 +776,19 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             contrast: effectID == "color.basic" ? Float(params.double("contrast", default: 1)) : 1,
             saturation: effectID == "color.basic" ? Float(params.double("saturation", default: 1)) : 1,
             temperature: effectID == "color.basic" ? Float(params.double("temperature", default: 0)) : 0,
+            tint: effectID == "color.basic" ? Float(params.double("tint", default: 0)) : 0,
+            highlights: effectID == "color.basic" ? Float(params.double("highlights", default: 0)) : 0,
+            shadows: effectID == "color.basic" ? Float(params.double("shadows", default: 0)) : 0,
+            vibrance: effectID == "color.basic" ? Float(params.double("vibrance", default: 0)) : 0,
             vignetteAmount: effectID == "stylize.vignette" ? Float(params.double("amount", default: 0.35)) : 0,
             vignetteMidpoint: Float(params.double("midpoint", default: 0.55)),
             vignetteFeather: Float(params.double("feather", default: 0.4)),
+            vignetteRoundness: Float(params.double("roundness", default: 0.5)),
             invertBlend: effectID == "stylize.invert" ? Float(params.double("blend", default: 100) / 100.0) : 0,
             grainAmount: effectID == "stylize.film_grain" ? Float(params.double("amount", default: 0.08)) : 0,
             grainSize: Float(params.double("size", default: 1.0)),
-            timeSeed: Float(context.evaluationTimeSeconds * 30.0)
+            timeSeed: Float(context.evaluationTimeSeconds * 30.0) + grainSeed * 13.7,
+            grainMonochrome: params.bool("monochrome", default: true) ? 1 : 0
         )
         try dispatchCompute(
             name: "color_adjust_kernel",
@@ -830,7 +895,11 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
     ) throws {
         struct PrefilterParams { var threshold: Float; var thresholdSmooth: Float }
         struct FilterParams { var radius: Float; var aspectRatio: Float; var levelWeight: Float }
-        struct CompositeParams { var exposure: Float; var chromaticSpread: Float; var tint: SIMD3<Float> }
+        struct CompositeParams {
+            var tintAndMix: SIMD4<Float>
+            var exposure: Float
+            var chromaticSpread: Float
+        }
 
         let levels = context.isExporting ? 6 : 5
         var mipTextures: [any MTLTexture] = []
@@ -882,14 +951,16 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         }
 
         let tintColor = params.values["tint"]?.colorValue ?? .white
+        let originalMix = Float(min(max(params.double("originalMix", default: 100.0) / 100.0, 0.0), 1.0))
         var comp = CompositeParams(
-            exposure: Float(isPrism ? params.double("brightness", default: 1.2) : params.double("exposure", default: 1.0)),
-            chromaticSpread: Float(isPrism ? params.double("rgbShift", default: 0.01) * 50.0 : params.double("chromaticSpread", default: 0.0)),
-            tint: SIMD3(
+            tintAndMix: SIMD4(
                 Self.srgbToLinear(Float(tintColor.r)),
                 Self.srgbToLinear(Float(tintColor.g)),
-                Self.srgbToLinear(Float(tintColor.b))
-            )
+                Self.srgbToLinear(Float(tintColor.b)),
+                originalMix
+            ),
+            exposure: Float(isPrism ? params.double("brightness", default: 1.2) : params.double("exposure", default: 1.0)),
+            chromaticSpread: Float(isPrism ? params.double("rgbShift", default: 0.01) * 50.0 : params.double("chromaticSpread", default: 0.0))
         )
         try dispatchCompute(
             name: "deep_bloom_composite_kernel",
@@ -911,12 +982,20 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             var amplitude: Float
             var frequency: Float
             var seed: Float
+            var bias: Float
+            var phaseRad: Float
+            var waveMode: Int32
         }
+        let waveStr = params.string("waveMode", default: "noise")
+        let waveCode: Int32 = waveStr == "sine" ? 1 : (waveStr == "square" ? 2 : 0)
         var p = Params(
             timeSeconds: Float(context.evaluationTimeSeconds),
             amplitude: Float(params.double("amplitude", default: 0.35)),
             frequency: Float(params.double("frequency", default: 12.0)),
-            seed: Float(params.double("seed", default: 7.0))
+            seed: Float(params.double("seed", default: 7.0)),
+            bias: Float(params.double("bias", default: 0.0)),
+            phaseRad: Float(params.double("phase", default: 0.0) * .pi / 180.0),
+            waveMode: waveCode
         )
         try dispatchCompute(
             name: "exposure_flicker_kernel",
@@ -936,8 +1015,18 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         struct Params {
             var color: SIMD4<Float>
             var opacity: Float
+            var blendMode: Int32
         }
         let c = params.values["color"]?.colorValue ?? .white
+        let blendStr = params.string("blendMode", default: "normal")
+        let blendCode: Int32
+        switch blendStr {
+        case "multiply": blendCode = 1
+        case "screen": blendCode = 2
+        case "add": blendCode = 3
+        case "overlay": blendCode = 4
+        default: blendCode = 0
+        }
         var p = Params(
             color: SIMD4(
                 Self.srgbToLinear(Float(c.r)),
@@ -945,7 +1034,8 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
                 Self.srgbToLinear(Float(c.b)),
                 Float(min(max(c.a, 0.0), 1.0))
             ),
-            opacity: Float(min(max(params.double("opacity", default: 100.0) / 100.0, 0.0), 1.0))
+            opacity: Float(min(max(params.double("opacity", default: 100.0) / 100.0, 0.0), 1.0)),
+            blendMode: blendCode
         )
         try dispatchCompute(
             name: "generate_fill_kernel",
@@ -1171,6 +1261,16 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         guard let value = params.values[key] else { return "" }
         if case .resourceRef(let s) = value { return s }
         return ""
+    }
+
+    private static func wrapModeCode(_ mode: String) -> Int32 {
+        switch mode {
+        case "clamp": return 0
+        case "reflect": return 1
+        case "tile": return 2
+        case "black", "transparent": return 3
+        default: return 1
+        }
     }
 
     private static func srgbToLinear(_ c: Float) -> Float {

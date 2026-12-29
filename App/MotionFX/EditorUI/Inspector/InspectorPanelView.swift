@@ -25,6 +25,10 @@ public struct InspectorPanelView: View {
     @State private var anchorXText: String = ""
     @State private var anchorYText: String = ""
     @FocusState private var focusedAnchorField: AnchorInputField?
+    @State private var expandedEffectIDs: Set<UUID> = []
+    @State private var editingNumericParamKey: String?
+    @State private var editingNumericParamText: String = ""
+    @FocusState private var isNumericParamFieldFocused: Bool
 
     public init(store: EditorStore) {
         self.store = store
@@ -60,8 +64,24 @@ public struct InspectorPanelView: View {
             activeTimingDragMaxDuration = nil
             isDraggingInPointSlider = false
             focusedAnchorField = nil
-            if let layer = store.selectedLayer, layer.type != .audio {
-                syncAnchorInputFields(from: store.rotationAnchorInCanvas(for: layer))
+            editingNumericParamKey = nil
+            isNumericParamFieldFocused = false
+            if let layer = store.selectedLayer {
+                if layer.type != .audio {
+                    syncAnchorInputFields(from: store.rotationAnchorInCanvas(for: layer))
+                }
+                if let fxID = store.selectedEffectID ?? layer.effects.first?.id {
+                    expandedEffectIDs = [fxID]
+                } else {
+                    expandedEffectIDs = []
+                }
+            } else {
+                expandedEffectIDs = []
+            }
+        }
+        .onChange(of: store.selectedEffectID) { _, newID in
+            if let newID {
+                expandedEffectIDs.insert(newID)
             }
         }
         .onChange(of: store.isAnchorPointUnlocked) { _, unlocked in
@@ -623,6 +643,7 @@ public struct InspectorPanelView: View {
                     .tint(layer.transform.separateDimensions ? .cyan : .gray)
                 }
 
+                transformKeyframeStrip(layer: layer, channel: .positionX)
                 numericSliderRow(
                     label: "位置 X",
                     value: Binding(
@@ -668,6 +689,7 @@ public struct InspectorPanelView: View {
                     }
                 )
 
+                transformKeyframeStrip(layer: layer, channel: .positionY)
                 numericSliderRow(
                     label: "位置 Y",
                     value: Binding(
@@ -756,6 +778,7 @@ public struct InspectorPanelView: View {
                 }
 
                 if showSeparateScaleSliders {
+                    transformKeyframeStrip(layer: layer, channel: .scaleX)
                     numericSliderRow(
                         label: "縮放 X",
                         value: Binding(
@@ -801,6 +824,7 @@ public struct InspectorPanelView: View {
                         }
                     )
 
+                    transformKeyframeStrip(layer: layer, channel: .scaleY)
                     numericSliderRow(
                         label: "縮放 Y",
                         value: Binding(
@@ -846,6 +870,7 @@ public struct InspectorPanelView: View {
                         }
                     )
                 } else {
+                    transformKeyframeStrip(layer: layer, channel: .scale)
                     numericSliderRow(
                         label: "縮放",
                         value: Binding(
@@ -885,6 +910,7 @@ public struct InspectorPanelView: View {
 
             // 旋轉與不透明度區塊
             VStack(alignment: .leading, spacing: 8) {
+                transformKeyframeStrip(layer: layer, channel: .rotation)
                 numericSliderRow(
                     label: "旋轉",
                     value: Binding(
@@ -922,15 +948,26 @@ public struct InspectorPanelView: View {
                     rotationAnchorSection(layer: layer)
                 }
 
+                transformKeyframeStrip(layer: layer, channel: .opacity)
                 numericSliderRow(
                     label: "不透明度",
                     value: Binding(
-                        get: { layer.transform.opacity.staticValue },
-                        set: { v in mutateLayer(layer.id, label: "調整不透明度") { $0.transform.opacity.staticValue = v } }
+                        get: { activeValue(of: layer.transform.opacity, localTime: localTime) },
+                        set: { v in store.updateOpacity(layerID: layer.id, value: v) }
                     ),
                     range: 0...100,
                     unit: "%",
-                    defaultValue: 100.0
+                    defaultValue: 100.0,
+                    onReset: {
+                        store.updateOpacity(layerID: layer.id, value: 100.0)
+                    },
+                    onEditingChanged: { editing in
+                        if editing {
+                            store.beginTransformSliderEdit(label: "調整不透明度")
+                        } else {
+                            store.endTransformSliderEdit()
+                        }
+                    }
                 )
             }
 
@@ -1010,6 +1047,8 @@ public struct InspectorPanelView: View {
                 .tint(isUnlocked ? .yellow : .gray)
                 .accessibilityLabel(isUnlocked ? "鎖定旋轉錨點" : "解除旋轉錨點鎖定")
             }
+
+            transformKeyframeStrip(layer: layer, channel: .anchorX)
 
             VStack(alignment: .leading, spacing: 6) {
                 numericSliderRow(
@@ -1164,17 +1203,86 @@ public struct InspectorPanelView: View {
     }
 
     private func activeValue(of property: AnimatableProperty<Double>, localTime: RationalTime) -> Double {
-        if let kf = property.keyframes.first(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
-            return kf.value
-        }
-        return property.staticValue
+        property.evaluate(at: localTime)
     }
 
     private func activeValue(of property: AnimatableProperty<Vec2>, localTime: RationalTime) -> Vec2 {
-        if let kf = property.keyframes.first(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
-            return kf.value
+        property.evaluate(at: localTime)
+    }
+
+    private func transformKeyframeStrip(layer: Layer, channel: TransformCurveChannel) -> some View {
+        let localTime = max(.zero, store.playheadTime - layer.startTime)
+        let kfTimes = EditorStore.transformKeyframeTimes(in: layer.transform, channel: channel)
+        let hasKeyframes = !kfTimes.isEmpty
+        let isOnKeyframe = kfTimes.contains { abs($0 - localTime.seconds) < 0.005 }
+        let hasPrev = kfTimes.contains { $0 < localTime.seconds - 0.005 }
+        let hasNext = kfTimes.contains { $0 > localTime.seconds + 0.005 }
+
+        return HStack(spacing: 6) {
+            Button {
+                store.toggleTransformAnimation(layerID: layer.id, channel: channel)
+            } label: {
+                Image(systemName: "timer")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(hasKeyframes ? Color.cyan : Color.white.opacity(0.35))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(channel.rawValue) 關鍵幀碼錶")
+
+            if hasKeyframes {
+                Button {
+                    store.stepToTransformKeyframe(layerID: layer.id, channel: channel, next: false)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(hasPrev ? Color.white.opacity(0.85) : Color.white.opacity(0.20))
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasPrev)
+
+                Button {
+                    store.toggleTransformKeyframe(layerID: layer.id, channel: channel)
+                } label: {
+                    Image(systemName: isOnKeyframe ? "diamond.fill" : "diamond")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(isOnKeyframe ? Color.yellow : Color.cyan)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.stepToTransformKeyframe(layerID: layer.id, channel: channel, next: true)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(hasNext ? Color.white.opacity(0.85) : Color.white.opacity(0.20))
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasNext)
+
+                Text("\(kfTimes.count)")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(Color.yellow.opacity(0.85))
+            }
+
+            Spacer()
+
+            Button {
+                store.openGraphEditor(for: .transform(channel))
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                        .font(.system(size: 9, weight: .semibold))
+                    if kfTimes.count >= 2 {
+                        Text("曲線")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(kfTimes.count >= 2 ? Color.cyan : Color.white.opacity(0.35))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("編輯 \(channel.rawValue) 曲線")
         }
-        return property.staticValue
+        .padding(.top, 2)
     }
 
     // MARK: - 2. 特效分頁（別名搜尋選擇器 + 動態參數控制列）
@@ -1327,10 +1435,16 @@ public struct InspectorPanelView: View {
 
     private func effectStackCard(layer: Layer, effect: EffectInstance) -> some View {
         let descriptor = EffectRegistry.shared.descriptor(for: effect.effectID)
-        let isExpanded = store.selectedEffectID == effect.id || layer.effects.count == 1
+        let isExpanded = expandedEffectIDs.contains(effect.id)
+            || store.selectedEffectID == effect.id
+            || layer.effects.count == 1
+        let animatedParamCount = effect.parameters.values.filter { !$0.keyframes.isEmpty }.count
+        let stackIndex = layer.effects.firstIndex(where: { $0.id == effect.id }) ?? 0
+        let canMoveUp = stackIndex > 0
+        let canMoveDown = stackIndex < layer.effects.count - 1
 
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Toggle("", isOn: Binding(
                     get: { effect.isEnabled },
                     set: { _ in store.toggleEffectEnabled(layerID: layer.id, effectID: effect.id) }
@@ -1340,30 +1454,87 @@ public struct InspectorPanelView: View {
                 .controlSize(.mini)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(descriptor?.displayName ?? effect.displayName ?? effect.effectID)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(effect.isEnabled ? Color.white : Color.secondary)
+                    HStack(spacing: 5) {
+                        Text(descriptor?.displayName ?? effect.displayName ?? effect.effectID)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(effect.isEnabled ? Color.white : Color.secondary)
+                            .lineLimit(1)
+                        if animatedParamCount > 0 {
+                            Text("◆ \(animatedParamCount)")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(Color.yellow)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.yellow.opacity(0.16), in: Capsule())
+                        }
+                    }
                     if descriptor == nil {
                         Text("未知特效（已保留原參數）")
                             .font(.system(size: 9))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.orange)
                     }
                 }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    toggleEffectExpanded(effect.id, layerEffectsCount: layer.effects.count)
+                }
 
-                Spacer()
+                Spacer(minLength: 2)
 
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                store.selectedEffectID = (store.selectedEffectID == effect.id) ? nil : effect.id
+                Menu {
+                    Button {
+                        store.moveEffect(layerID: layer.id, effectID: effect.id, offset: -1)
+                    } label: {
+                        Label("上移順序", systemImage: "arrow.up")
+                    }
+                    .disabled(!canMoveUp)
+
+                    Button {
+                        store.moveEffect(layerID: layer.id, effectID: effect.id, offset: 1)
+                    } label: {
+                        Label("下移順序", systemImage: "arrow.down")
+                    }
+                    .disabled(!canMoveDown)
+
+                    Button {
+                        store.duplicateEffect(layerID: layer.id, effectID: effect.id)
+                    } label: {
+                        Label("複製特效", systemImage: "plus.square.on.square")
+                    }
+
+                    Button {
+                        store.resetEffect(layerID: layer.id, effectID: effect.id)
+                    } label: {
+                        Label("重置全部參數", systemImage: "arrow.counterclockwise")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        expandedEffectIDs.remove(effect.id)
+                        store.removeEffect(layerID: layer.id, effectID: effect.id)
+                    } label: {
+                        Label("刪除特效", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.caption)
+                        .foregroundStyle(Color.white.opacity(0.65))
+                }
+
+                Button {
+                    toggleEffectExpanded(effect.id, layerEffectsCount: layer.effects.count)
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                .buttonStyle(.plain)
             }
 
             if isExpanded, let desc = descriptor {
                 Divider().overlay(Color.white.opacity(0.08))
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     ForEach(desc.parameters, id: \.key) { param in
                         parameterControlRow(layer: layer, effect: effect, descriptor: param)
                     }
@@ -1378,59 +1549,329 @@ public struct InspectorPanelView: View {
         )
     }
 
+    private func toggleEffectExpanded(_ effectID: UUID, layerEffectsCount: Int) {
+        if expandedEffectIDs.contains(effectID) {
+            expandedEffectIDs.remove(effectID)
+            if store.selectedEffectID == effectID {
+                store.selectedEffectID = nil
+            }
+        } else {
+            expandedEffectIDs.insert(effectID)
+            store.selectedEffectID = effectID
+        }
+        _ = layerEffectsCount
+    }
+
+    @ViewBuilder
+    private func parameterKeyframeHeader(
+        layer: Layer,
+        effect: EffectInstance,
+        descriptor: ParameterDescriptor,
+        property: AnimatableProperty<PropertyValue>?,
+        curveComponent: EffectParameterComponent = .scalar,
+        readoutText: String? = nil,
+        isModified: Bool = false,
+        onTapReadout: (() -> Void)? = nil
+    ) -> some View {
+        let localTime = max(.zero, store.playheadTime - layer.startTime)
+        let keyframes = property?.keyframes ?? []
+        let hasKeyframes = !keyframes.isEmpty
+        let isOnKeyframe = keyframes.contains { abs($0.time.seconds - localTime.seconds) < 0.005 }
+        let hasPrev = keyframes.contains { $0.time.seconds < localTime.seconds - 0.005 }
+        let hasNext = keyframes.contains { $0.time.seconds > localTime.seconds + 0.005 }
+
+        HStack(spacing: 5) {
+            if descriptor.isAnimatable {
+                Button {
+                    store.toggleEffectParameterAnimation(
+                        layerID: layer.id,
+                        effectID: effect.id,
+                        key: descriptor.key,
+                        defaultValue: descriptor.defaultValue
+                    )
+                } label: {
+                    Image(systemName: "timer")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(hasKeyframes ? Color.cyan : Color.white.opacity(0.35))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(descriptor.displayName) 關鍵幀碼錶")
+            }
+
+            Text(descriptor.displayName)
+                .font(.caption)
+                .foregroundStyle(hasKeyframes ? Color.white.opacity(0.92) : Color.secondary)
+                .lineLimit(1)
+
+            if descriptor.isAnimatable && hasKeyframes {
+                Button {
+                    store.stepToEffectParameterKeyframe(
+                        layerID: layer.id,
+                        effectID: effect.id,
+                        key: descriptor.key,
+                        next: false
+                    )
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(hasPrev ? Color.white.opacity(0.85) : Color.white.opacity(0.20))
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasPrev)
+
+                Button {
+                    store.toggleEffectParameterKeyframe(
+                        layerID: layer.id,
+                        effectID: effect.id,
+                        key: descriptor.key,
+                        defaultValue: descriptor.defaultValue
+                    )
+                } label: {
+                    Image(systemName: isOnKeyframe ? "diamond.fill" : "diamond")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(isOnKeyframe ? Color.yellow : Color.cyan)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.stepToEffectParameterKeyframe(
+                        layerID: layer.id,
+                        effectID: effect.id,
+                        key: descriptor.key,
+                        next: true
+                    )
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(hasNext ? Color.white.opacity(0.85) : Color.white.opacity(0.20))
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasNext)
+            }
+
+            Spacer(minLength: 4)
+
+            if let readoutText {
+                if let onTapReadout {
+                    Button(action: onTapReadout) {
+                        Text(readoutText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.white.opacity(0.9))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(readoutText)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.85))
+                }
+            }
+
+            if descriptor.isAnimatable && descriptor.type != .bool && descriptor.type != .enumChoice && descriptor.type != .resource {
+                Button {
+                    store.openGraphEditor(
+                        for: .effectParameter(
+                            effectInstanceID: effect.id,
+                            parameterKey: descriptor.key,
+                            component: curveComponent
+                        )
+                    )
+                } label: {
+                    Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(keyframes.count >= 2 ? Color.cyan : Color.white.opacity(0.35))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("編輯 \(descriptor.displayName) 曲線")
+            }
+
+            Button {
+                store.resetEffectParameter(
+                    layerID: layer.id,
+                    effectID: effect.id,
+                    key: descriptor.key,
+                    defaultValue: descriptor.defaultValue
+                )
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(isModified ? Color.cyan : Color.white.opacity(0.20))
+            }
+            .buttonStyle(.plain)
+            .disabled(!isModified)
+            .accessibilityLabel("重置 \(descriptor.displayName)")
+        }
+    }
+
     @ViewBuilder
     private func parameterControlRow(
         layer: Layer,
         effect: EffectInstance,
         descriptor: ParameterDescriptor
     ) -> some View {
-        let currentValue = effect.parameters[descriptor.key]?.staticValue ?? descriptor.defaultValue
+        let localTime = max(.zero, store.playheadTime - layer.startTime)
+        let property = effect.parameters[descriptor.key]
+        let currentValue = property?.evaluate(at: localTime) ?? descriptor.defaultValue
 
         switch descriptor.type {
         case .float, .angle:
             let minV = descriptor.minValue ?? -100.0
             let maxV = descriptor.maxValue ?? 100.0
             let val = currentValue.doubleValue ?? descriptor.defaultValue.doubleValue ?? 0.0
-            numericSliderRow(
-                label: descriptor.displayName,
-                value: Binding(
-                    get: { val.clamped(to: minV...maxV) },
+            let defVal = descriptor.defaultValue.doubleValue ?? 0.0
+            let unit = descriptor.unitLabel ?? ""
+            let paramFieldID = "\(effect.id.uuidString)::\(descriptor.key)"
+            let isEditingText = editingNumericParamKey == paramFieldID
+            let readout = String(format: unit.isEmpty ? "%.2f" : "%.1f%@", val, unit)
+
+            VStack(alignment: .leading, spacing: 3) {
+                parameterKeyframeHeader(
+                    layer: layer,
+                    effect: effect,
+                    descriptor: descriptor,
+                    property: property,
+                    curveComponent: .scalar,
+                    readoutText: readout,
+                    isModified: abs(val - defVal) > 1e-3,
+                    onTapReadout: {
+                        if isEditingText {
+                            editingNumericParamKey = nil
+                            isNumericParamFieldFocused = false
+                        } else {
+                            editingNumericParamText = String(format: "%.3f", val)
+                            editingNumericParamKey = paramFieldID
+                            isNumericParamFieldFocused = true
+                        }
+                    }
+                )
+
+                if isEditingText {
+                    HStack(spacing: 6) {
+                        #if canImport(UIKit)
+                        TextField("數值", text: $editingNumericParamText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                            .keyboardType(.numbersAndPunctuation)
+                            .focused($isNumericParamFieldFocused)
+                            .onSubmit {
+                                commitInlineEffectParamValue(layerID: layer.id, effectID: effect.id, key: descriptor.key)
+                            }
+                        #else
+                        TextField("數值", text: $editingNumericParamText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                            .focused($isNumericParamFieldFocused)
+                            .onSubmit {
+                                commitInlineEffectParamValue(layerID: layer.id, effectID: effect.id, key: descriptor.key)
+                            }
+                        #endif
+                        Button("套用") {
+                            commitInlineEffectParamValue(layerID: layer.id, effectID: effect.id, key: descriptor.key)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(.cyan)
+                    }
+                }
+
+                Slider(
+                    value: Binding(
+                        get: { val.clamped(to: minV...maxV) },
+                        set: { newV in
+                            store.updateEffectParameter(
+                                layerID: layer.id,
+                                effectID: effect.id,
+                                key: descriptor.key,
+                                value: .double(newV)
+                            )
+                        }
+                    ),
+                    in: minV...maxV,
+                    onEditingChanged: { editing in
+                        if editing {
+                            store.beginEffectParameterEdit(label: "調整\(descriptor.displayName)")
+                        } else {
+                            store.endEffectParameterEdit()
+                        }
+                    }
+                )
+                .controlSize(.mini)
+            }
+
+        case .bool:
+            let boolVal = currentValue.boolValue ?? descriptor.defaultValue.boolValue ?? false
+            let defBool = descriptor.defaultValue.boolValue ?? false
+            HStack(spacing: 6) {
+                if descriptor.isAnimatable {
+                    Button {
+                        store.toggleEffectParameterKeyframe(
+                            layerID: layer.id,
+                            effectID: effect.id,
+                            key: descriptor.key,
+                            defaultValue: descriptor.defaultValue
+                        )
+                    } label: {
+                        Image(systemName: (property?.keyframes.contains { abs($0.time.seconds - localTime.seconds) < 0.005 } == true) ? "diamond.fill" : "diamond")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle((property?.keyframes.isEmpty == false) ? Color.yellow : Color.white.opacity(0.32))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Toggle(descriptor.displayName, isOn: Binding(
+                    get: { boolVal },
                     set: { newV in
                         store.updateEffectParameter(
                             layerID: layer.id,
                             effectID: effect.id,
                             key: descriptor.key,
-                            value: .double(newV)
+                            value: .bool(newV)
                         )
                     }
-                ),
-                range: minV...maxV,
-                unit: descriptor.unitLabel ?? "",
-                defaultValue: descriptor.defaultValue.doubleValue
-            )
+                ))
+                .font(.caption)
 
-        case .bool:
-            let boolVal = currentValue.boolValue ?? descriptor.defaultValue.boolValue ?? false
-            Toggle(descriptor.displayName, isOn: Binding(
-                get: { boolVal },
-                set: { newV in
-                    store.updateEffectParameter(
-                        layerID: layer.id,
-                        effectID: effect.id,
-                        key: descriptor.key,
-                        value: .bool(newV)
-                    )
+                if boolVal != defBool {
+                    Button {
+                        store.resetEffectParameter(
+                            layerID: layer.id,
+                            effectID: effect.id,
+                            key: descriptor.key,
+                            defaultValue: descriptor.defaultValue
+                        )
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.cyan)
+                    }
+                    .buttonStyle(.plain)
                 }
-            ))
-            .font(.caption)
+            }
 
         case .enumChoice:
             let options = descriptor.enumOptions ?? []
             let currentOption = currentValue.enumValue ?? descriptor.defaultValue.enumValue ?? options.first ?? ""
-            HStack {
+            let defOption = descriptor.defaultValue.enumValue ?? options.first ?? ""
+            HStack(spacing: 6) {
+                if descriptor.isAnimatable {
+                    Button {
+                        store.toggleEffectParameterKeyframe(
+                            layerID: layer.id,
+                            effectID: effect.id,
+                            key: descriptor.key,
+                            defaultValue: descriptor.defaultValue
+                        )
+                    } label: {
+                        Image(systemName: (property?.keyframes.contains { abs($0.time.seconds - localTime.seconds) < 0.005 } == true) ? "diamond.fill" : "diamond")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle((property?.keyframes.isEmpty == false) ? Color.yellow : Color.white.opacity(0.32))
+                    }
+                    .buttonStyle(.plain)
+                }
                 Text(descriptor.displayName)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 Spacer()
                 Picker(descriptor.displayName, selection: Binding(
                     get: { currentOption },
@@ -1448,37 +1889,118 @@ public struct InspectorPanelView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                if currentOption != defOption {
+                    Button {
+                        store.resetEffectParameter(
+                            layerID: layer.id,
+                            effectID: effect.id,
+                            key: descriptor.key,
+                            defaultValue: descriptor.defaultValue
+                        )
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.cyan)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
         case .vec2:
             let vec = currentValue.vec2Value ?? descriptor.defaultValue.vec2Value ?? .zero
+            let defVec = descriptor.defaultValue.vec2Value ?? .zero
+            let range = vec2SliderRange(effectID: effect.effectID, key: descriptor.key)
+            let isModified = abs(vec.x - defVec.x) > 1e-3 || abs(vec.y - defVec.y) > 1e-3
             VStack(alignment: .leading, spacing: 4) {
-                Text(descriptor.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    compactAxisField(axis: "X", value: Binding(
-                        get: { vec.x },
-                        set: { nextX in
-                            store.updateEffectParameter(
-                                layerID: layer.id,
-                                effectID: effect.id,
-                                key: descriptor.key,
-                                value: .vec2(Vec2(x: nextX, y: vec.y))
-                            )
+                parameterKeyframeHeader(
+                    layer: layer,
+                    effect: effect,
+                    descriptor: descriptor,
+                    property: property,
+                    curveComponent: .x,
+                    isModified: isModified
+                )
+                HStack(spacing: 6) {
+                    Text("X")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.cyan.opacity(0.85))
+                        .frame(width: 12)
+                    Slider(
+                        value: Binding(
+                            get: { vec.x.clamped(to: range) },
+                            set: { nextX in
+                                store.updateEffectParameter(
+                                    layerID: layer.id,
+                                    effectID: effect.id,
+                                    key: descriptor.key,
+                                    value: .vec2(Vec2(x: nextX, y: vec.y))
+                                )
+                            }
+                        ),
+                        in: range,
+                        onEditingChanged: { editing in
+                            if editing {
+                                store.beginEffectParameterEdit(label: "調整\(descriptor.displayName) X")
+                            } else {
+                                store.endEffectParameterEdit()
+                            }
                         }
-                    ))
-                    compactAxisField(axis: "Y", value: Binding(
-                        get: { vec.y },
-                        set: { nextY in
-                            store.updateEffectParameter(
-                                layerID: layer.id,
-                                effectID: effect.id,
-                                key: descriptor.key,
-                                value: .vec2(Vec2(x: vec.x, y: nextY))
-                            )
+                    )
+                    .controlSize(.mini)
+                    Text(String(format: "%.2f", vec.x))
+                        .font(.system(size: 10, design: .monospaced))
+                        .frame(width: 44, alignment: .trailing)
+                    Button {
+                        store.openGraphEditor(
+                            for: .effectParameter(effectInstanceID: effect.id, parameterKey: descriptor.key, component: .x)
+                        )
+                    } label: {
+                        Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                            .font(.system(size: 9))
+                            .foregroundStyle((property?.keyframes.count ?? 0) >= 2 ? Color.cyan : Color.white.opacity(0.32))
+                    }
+                    .buttonStyle(.plain)
+                }
+                HStack(spacing: 6) {
+                    Text("Y")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.orange.opacity(0.85))
+                        .frame(width: 12)
+                    Slider(
+                        value: Binding(
+                            get: { vec.y.clamped(to: range) },
+                            set: { nextY in
+                                store.updateEffectParameter(
+                                    layerID: layer.id,
+                                    effectID: effect.id,
+                                    key: descriptor.key,
+                                    value: .vec2(Vec2(x: vec.x, y: nextY))
+                                )
+                            }
+                        ),
+                        in: range,
+                        onEditingChanged: { editing in
+                            if editing {
+                                store.beginEffectParameterEdit(label: "調整\(descriptor.displayName) Y")
+                            } else {
+                                store.endEffectParameterEdit()
+                            }
                         }
-                    ))
+                    )
+                    .controlSize(.mini)
+                    Text(String(format: "%.2f", vec.y))
+                        .font(.system(size: 10, design: .monospaced))
+                        .frame(width: 44, alignment: .trailing)
+                    Button {
+                        store.openGraphEditor(
+                            for: .effectParameter(effectInstanceID: effect.id, parameterKey: descriptor.key, component: .y)
+                        )
+                    } label: {
+                        Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                            .font(.system(size: 9))
+                            .foregroundStyle((property?.keyframes.count ?? 0) >= 2 ? Color.orange : Color.white.opacity(0.32))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -1488,64 +2010,90 @@ public struct InspectorPanelView: View {
                 if case .vec3(let v) = descriptor.defaultValue { return v }
                 return .zero
             }()
+            let defVec3: Vec3 = {
+                if case .vec3(let v) = descriptor.defaultValue { return v }
+                return .zero
+            }()
+            let isModified = abs(vec3.x - defVec3.x) > 1e-3 || abs(vec3.y - defVec3.y) > 1e-3 || abs(vec3.z - defVec3.z) > 1e-3
             VStack(alignment: .leading, spacing: 4) {
-                Text(descriptor.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    compactAxisField(axis: "R", value: Binding(
-                        get: { vec3.x },
-                        set: { nextX in
-                            store.updateEffectParameter(
-                                layerID: layer.id,
-                                effectID: effect.id,
-                                key: descriptor.key,
-                                value: .vec3(Vec3(x: nextX, y: vec3.y, z: vec3.z))
-                            )
-                        }
-                    ))
-                    compactAxisField(axis: "G", value: Binding(
-                        get: { vec3.y },
-                        set: { nextY in
-                            store.updateEffectParameter(
-                                layerID: layer.id,
-                                effectID: effect.id,
-                                key: descriptor.key,
-                                value: .vec3(Vec3(x: vec3.x, y: nextY, z: vec3.z))
-                            )
-                        }
-                    ))
-                    compactAxisField(axis: "B", value: Binding(
-                        get: { vec3.z },
-                        set: { nextZ in
-                            store.updateEffectParameter(
-                                layerID: layer.id,
-                                effectID: effect.id,
-                                key: descriptor.key,
-                                value: .vec3(Vec3(x: vec3.x, y: vec3.y, z: nextZ))
-                            )
-                        }
-                    ))
+                parameterKeyframeHeader(
+                    layer: layer,
+                    effect: effect,
+                    descriptor: descriptor,
+                    property: property,
+                    curveComponent: .x,
+                    isModified: isModified
+                )
+                vec3ChannelSlider(
+                    axis: "R",
+                    tint: .red,
+                    value: vec3.x,
+                    layerID: layer.id,
+                    effectID: effect.id,
+                    key: descriptor.key,
+                    displayName: descriptor.displayName,
+                    component: .x,
+                    hasCurve: (property?.keyframes.count ?? 0) >= 2
+                ) { nextX in
+                    Vec3(x: nextX, y: vec3.y, z: vec3.z)
+                }
+                vec3ChannelSlider(
+                    axis: "G",
+                    tint: .green,
+                    value: vec3.y,
+                    layerID: layer.id,
+                    effectID: effect.id,
+                    key: descriptor.key,
+                    displayName: descriptor.displayName,
+                    component: .y,
+                    hasCurve: (property?.keyframes.count ?? 0) >= 2
+                ) { nextY in
+                    Vec3(x: vec3.x, y: nextY, z: vec3.z)
+                }
+                vec3ChannelSlider(
+                    axis: "B",
+                    tint: .blue,
+                    value: vec3.z,
+                    layerID: layer.id,
+                    effectID: effect.id,
+                    key: descriptor.key,
+                    displayName: descriptor.displayName,
+                    component: .z,
+                    hasCurve: (property?.keyframes.count ?? 0) >= 2
+                ) { nextZ in
+                    Vec3(x: vec3.x, y: vec3.y, z: nextZ)
                 }
             }
 
         case .color:
             let rgba = currentValue.colorValue ?? descriptor.defaultValue.colorValue ?? .white
-            ColorPicker(descriptor.displayName, selection: Binding(
-                get: { Color(red: rgba.r, green: rgba.g, blue: rgba.b, opacity: rgba.a) },
-                set: { newColor in
-                    if let comps = newColor.cgColor?.components, comps.count >= 3 {
-                        let a = comps.count >= 4 ? Double(comps[3]) : 1.0
-                        store.updateEffectParameter(
-                            layerID: layer.id,
-                            effectID: effect.id,
-                            key: descriptor.key,
-                            value: .color(RGBA(r: Double(comps[0]), g: Double(comps[1]), b: Double(comps[2]), a: a))
-                        )
+            let defRGBA = descriptor.defaultValue.colorValue ?? .white
+            let isModified = abs(rgba.r - defRGBA.r) > 1e-3 || abs(rgba.g - defRGBA.g) > 1e-3 || abs(rgba.b - defRGBA.b) > 1e-3 || abs(rgba.a - defRGBA.a) > 1e-3
+            VStack(alignment: .leading, spacing: 4) {
+                parameterKeyframeHeader(
+                    layer: layer,
+                    effect: effect,
+                    descriptor: descriptor,
+                    property: property,
+                    curveComponent: .scalar,
+                    isModified: isModified
+                )
+                ColorPicker(descriptor.displayName, selection: Binding(
+                    get: { Color(red: rgba.r, green: rgba.g, blue: rgba.b, opacity: rgba.a) },
+                    set: { newColor in
+                        if let comps = newColor.cgColor?.components, comps.count >= 3 {
+                            let a = comps.count >= 4 ? Double(comps[3]) : 1.0
+                            store.updateEffectParameter(
+                                layerID: layer.id,
+                                effectID: effect.id,
+                                key: descriptor.key,
+                                value: .color(RGBA(r: Double(comps[0]), g: Double(comps[1]), b: Double(comps[2]), a: a))
+                            )
+                        }
                     }
-                }
-            ))
-            .font(.caption)
+                ))
+                .labelsHidden()
+            }
 
         case .resource:
             let ref: String = {
@@ -1555,7 +2103,7 @@ public struct InspectorPanelView: View {
             HStack {
                 Text(descriptor.displayName)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 Spacer()
                 Text(ref.isEmpty ? "未選擇檔案" : ref)
                     .font(.caption2.monospaced())
@@ -1563,6 +2111,93 @@ public struct InspectorPanelView: View {
                     .lineLimit(1)
             }
         }
+    }
+
+    private func vec3ChannelSlider(
+        axis: String,
+        tint: Color,
+        value: Double,
+        layerID: UUID,
+        effectID: UUID,
+        key: String,
+        displayName: String,
+        component: EffectParameterComponent,
+        hasCurve: Bool,
+        updatedVec: @escaping (Double) -> Vec3
+    ) -> some View {
+        HStack(spacing: 6) {
+            Text(axis)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 12)
+            Slider(
+                value: Binding(
+                    get: { value.clamped(to: -1.0...1.0) },
+                    set: { nextV in
+                        store.updateEffectParameter(
+                            layerID: layerID,
+                            effectID: effectID,
+                            key: key,
+                            value: .vec3(updatedVec(nextV))
+                        )
+                    }
+                ),
+                in: -1.0...1.0,
+                onEditingChanged: { editing in
+                    if editing {
+                        store.beginEffectParameterEdit(label: "調整\(displayName) \(axis)")
+                    } else {
+                        store.endEffectParameterEdit()
+                    }
+                }
+            )
+            .tint(tint)
+            .controlSize(.mini)
+            Text(String(format: "%.2f", value))
+                .font(.system(size: 10, design: .monospaced))
+                .frame(width: 40, alignment: .trailing)
+            Button {
+                store.openGraphEditor(
+                    for: .effectParameter(effectInstanceID: effectID, parameterKey: key, component: component)
+                )
+            } label: {
+                Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                    .font(.system(size: 9))
+                    .foregroundStyle(hasCurve ? tint : Color.white.opacity(0.32))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func vec2SliderRange(effectID: String, key: String) -> ClosedRange<Double> {
+        switch (effectID, key) {
+        case (_, "center"), (_, "viewCenter"), (_, "tileCenter"):
+            return 0.0...1.0
+        case ("distort.transform", "scale"):
+            return 0.0...500.0
+        case ("distort.transform", "position"), ("distort.transform", "anchor"):
+            return -1500.0...1500.0
+        case ("distort.turbulent_displace", "offset"):
+            return -1000.0...1000.0
+        case ("fx.motion_curve_blur", "shift"):
+            return -2.0...2.0
+        default:
+            return -500.0...500.0
+        }
+    }
+
+    private func commitInlineEffectParamValue(layerID: UUID, effectID: UUID, key: String) {
+        let trimmed = editingNumericParamText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Double(trimmed), parsed.isFinite {
+            store.updateEffectParameter(
+                layerID: layerID,
+                effectID: effectID,
+                key: key,
+                value: .double(parsed)
+            )
+        }
+        editingNumericParamKey = nil
+        isNumericParamFieldFocused = false
     }
 
     // MARK: - 3. 曲線分頁
