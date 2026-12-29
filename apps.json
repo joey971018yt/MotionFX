@@ -1,8 +1,8 @@
 {
   "name": "MotionFX Official Source",
   "identifier": "com.motionfx.editor.source",
-  "subtitle": "MotionFX iOS 26/27 動效剪輯自動更新來源（Xcode 27.2）",
-  "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode 27.2 (Apple Silicon) CI 建置成功後自動更新，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
+  "subtitle": "MotionFX iOS 26/27 動效剪輯自動更新來源（Xcode 26）",
+  "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode 26 (Apple Silicon) CI 建置成功後自動更新，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
   "iconURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
   "website": "https://github.com/joey971018yt/MotionFX",
   "tintColor": "#00D4FF",
@@ -15,19 +15,19 @@
       "bundleIdentifier": "com.motionfx.editor",
       "developerName": "joey971018yt",
       "subtitle": "iOS 26/27 AE 級短影音曲線動效與超分剪輯軟體",
-      "localizedDescription": "專為 iPhone 與 iPad 打造的 AE 級短影音剪輯與動態圖形軟體：支援任意畫布像素長寬與比例、Value/Speed 貝茲曲線、曲線變速、AMD FSR 1.0 與 Apple MetalFX 雙超分對比、可選 RIFE 光流補幀、45 項內建效果（含光流變速）與 .mfxpreset.zip 分享。",
+      "localizedDescription": "專為 iPhone 與 iPad 打造的 AE 級短影音剪輯與動態圖形軟體：支援任意畫布像素長寬與比例、Value/Speed 貝茲曲線、曲線變速、AMD FSR 1.0 與 Apple MetalFX 雙超分對比、可選 RIFE 光流補幀、45 款特效與 .mfxpreset.zip 分享。",
       "iconURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
       "tintColor": "#00D4FF",
       "category": "utilities",
       "versions": [
         {
-          "version": "1.0.38",
-          "buildVersion": "38",
-          "date": "2026-12-29T22:53:45Z",
-          "localizedDescription": "曲線編輯器新增即時預覽、逐格播放和固定時間軸。長按菱形可移動關鍵幀，支援磁吸與單次復原。Xcode 27.2 (Apple Silicon) 建置 v1.0.38（build 38，commit ac4c54d，CI Run 52585627802）。",
+          "version": "1.0.41",
+          "buildVersion": "41",
+          "date": "2026-12-29T23:25:56Z",
+          "localizedDescription": "新增線性與雙模式曲線變速、裁切區間倒放和複合片段。Xcode 26 (Apple Silicon) 自動建置更新 v1.0.41（build 41，commit f221849，CI Run 52634067561）。",
           "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/latest/MotionFX-unsigned.ipa",
-          "size": 4802877,
-          "sha256": "f28cd61888ee6bde5f6636929bee30230f813bc1967cab476cb6c98573aca6a8",
+          "size": 5053398,
+          "sha256": "ddda19ea34620fe30ae57119372e07088bf454514a43c66db5bea62914d9a603",
           "minOSVersion": "26.0"
         }
       ],
@@ -39,10 +39,10 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.38 已發布",
-      "identifier": "motionfx-1.0.38-ac4c54d",
-      "caption": "曲線編輯器支援即時預覽與長按拖曳關鍵幀。",
-      "date": "2026-12-29T22:53:45Z",
+      "title": "MotionFX v1.0.41 已發布",
+      "identifier": "motionfx-1.0.41-f221849",
+      "caption": "Xcode 26 (Apple Silicon) 自動建置（commit f221849），支援 BariStore 一鍵更新。",
+      "date": "2026-12-29T23:25:56Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
       "url": "https://github.com/joey971018yt/MotionFX/releases/tag/latest",
