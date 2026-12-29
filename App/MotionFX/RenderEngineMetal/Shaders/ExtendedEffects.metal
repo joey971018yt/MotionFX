@@ -25,11 +25,15 @@ struct ExposureFlickerParams {
     float amplitude;
     float frequency;
     float seed;
+    float bias;
+    float phaseRad;
+    int waveMode; // 0 = noise, 1 = sine, 2 = square
 };
 
 struct GenerateFillParams {
     float4 color;  // Linear RGB + Alpha
     float opacity; // 0.0 ~ 1.0
+    int blendMode; // 0 = normal, 1 = multiply, 2 = screen, 3 = add, 4 = overlay
 };
 
 struct ChromaKeyParams {
@@ -51,12 +55,15 @@ struct EffectTransformParams {
     float2 posEnd;
     float2 scaleStart;
     float2 scaleEnd;
+    float2 anchorOffset;
     float rotRadStart;
     float rotRadEnd;
     float opacityStart;
     float opacityEnd;
     float shutterScale; // shutterAngle / 360.0
+    float skewTan;
     int samples;
+    int edgeMode;
 };
 
 struct MaskApplyParams {
@@ -256,7 +263,7 @@ kernel void color_wheels_kernel(
     outputTex.write(half4(half3(rgb * a), src.a), gid);
 }
 
-/// 曝光閃爍（確定性 FBM 雜訊，保證匯出逐幀可重現）
+/// 曝光閃爍（支援 FBM 噪點／正弦／方波波形、亮度偏移與相位控制）
 kernel void exposure_flicker_kernel(
     texture2d<half, access::read> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],
@@ -269,19 +276,26 @@ kernel void exposure_flicker_kernel(
 
     half4 src = inputTex.read(gid);
     float a = float(src.a);
-    if (a <= 1e-5f || abs(params.amplitude) <= 1e-5f) {
+    if (a <= 1e-5f || (abs(params.amplitude) <= 1e-5f && abs(params.bias) <= 1e-5f)) {
         outputTex.write(src, gid);
         return;
     }
 
     float t = params.timeSeconds * max(params.frequency, 0.1f);
-    float flickerNoise = fbm3D(float3(t, params.seed * 0.173f, params.seed * 0.419f), 2.0f);
-    float gain = exp2(flickerNoise * params.amplitude);
+    float flickerVal = 0.0f;
+    if (params.waveMode == 1) {
+        flickerVal = sin(t * 2.0f * M_PI_F + params.phaseRad);
+    } else if (params.waveMode == 2) {
+        flickerVal = sin(t * 2.0f * M_PI_F + params.phaseRad) >= 0.0f ? 1.0f : -1.0f;
+    } else {
+        flickerVal = fbm3D(float3(t + params.phaseRad / (2.0f * M_PI_F), params.seed * 0.173f, params.seed * 0.419f), 2.0f);
+    }
+    float gain = exp2(flickerVal * params.amplitude + params.bias);
     float3 rgb = max((float3(src.rgb) / a) * gain, 0.0f);
     outputTex.write(half4(half3(rgb * a), src.a), gid);
 }
 
-/// 純色填充（保留圖層原始 Alpha 輪廓）
+/// 純色填充（保留圖層原始 Alpha 輪廓並支援 Normal / Multiply / Screen / Add / Overlay 混合模式）
 kernel void generate_fill_kernel(
     texture2d<half, access::read> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],
@@ -300,9 +314,23 @@ kernel void generate_fill_kernel(
     }
 
     float fillWeight = clamp(params.color.a * params.opacity, 0.0f, 1.0f);
-    float3 srcRGB = float3(src.rgb) / srcA;
+    float3 srcRGB = max(float3(src.rgb) / srcA, 0.0f);
     float3 fillRGB = max(params.color.rgb, 0.0f);
-    float3 outRGB = mix(srcRGB, fillRGB, fillWeight);
+    float3 blended = fillRGB;
+    if (params.blendMode == 1) {
+        blended = srcRGB * fillRGB;
+    } else if (params.blendMode == 2) {
+        blended = 1.0f - (1.0f - clamp(srcRGB, 0.0f, 1.0f)) * (1.0f - clamp(fillRGB, 0.0f, 1.0f));
+    } else if (params.blendMode == 3) {
+        blended = srcRGB + fillRGB;
+    } else if (params.blendMode == 4) {
+        float3 sClamped = clamp(srcRGB, 0.0f, 1.0f);
+        float3 fClamped = clamp(fillRGB, 0.0f, 1.0f);
+        float3 low = 2.0f * sClamped * fClamped;
+        float3 high = 1.0f - 2.0f * (1.0f - sClamped) * (1.0f - fClamped);
+        blended = select(high, low, sClamped < 0.5f);
+    }
+    float3 outRGB = mix(srcRGB, blended, fillWeight);
     outputTex.write(half4(half3(outRGB * srcA), src.a), gid);
 }
 
@@ -436,14 +464,15 @@ kernel void effect_transform_kernel(
         float sx = (abs(scl.x) < 1e-4f) ? (scl.x >= 0.0f ? 1e-4f : -1e-4f) : scl.x;
         float sy = (abs(scl.y) < 1e-4f) ? (scl.y >= 0.0f ? 1e-4f : -1e-4f) : scl.y;
 
-        float2 p = outPos - pos;
+        float2 p = outPos - pos - params.anchorOffset;
         float c = cos(-rot);
         float s = sin(-rot);
         float2 rotated = float2(c * p.x - s * p.y, s * p.x + c * p.y);
-        float2 local = rotated / float2(sx, sy);
+        float2 unskewed = float2(rotated.x - rotated.y * params.skewTan, rotated.y);
+        float2 local = unskewed / float2(sx, sy) + params.anchorOffset;
         float2 sampleUV = (local + halfRes) / max(res, float2(1.0f));
 
-        half4 texel = sampleWithWrap(inputTex, linearSampler, sampleUV, 3);
+        half4 texel = sampleWithWrap(inputTex, linearSampler, sampleUV, params.edgeMode);
         acc += float4(texel) * op;
     }
 

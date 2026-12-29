@@ -6,6 +6,7 @@ struct MotionCurveBlurParams {
     // 當前幀與前一幀反向取樣狀態
     float2 shiftStart;
     float2 shiftEnd;
+    float2 centerUV;
     float rotateRadStart;
     float rotateRadEnd;
     float zDistStart;
@@ -16,7 +17,7 @@ struct MotionCurveBlurParams {
     float aspect; // width / height
 };
 
-/// 動態曲線模糊變形（等效 S_BlurMoCurves）：單 Pass 整合 Z-Dist / Shift / Rotate 與快門多採樣模糊
+/// 動態曲線模糊變形（等效 S_BlurMoCurves）：單 Pass 整合 Z-Dist / Shift / Rotate / Center 與快門多採樣模糊
 kernel void motion_curve_blur_kernel(
     texture2d<half, access::sample> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],
@@ -31,7 +32,7 @@ kernel void motion_curve_blur_kernel(
 
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5f) / float2(width, height);
-    float2 centered = uv - 0.5f;
+    float2 centered = uv - params.centerUV;
     float safeAspect = max(params.aspect, 1e-4f);
 
     int sampleCount = clamp(params.samples, 1, 32);
@@ -55,7 +56,7 @@ kernel void motion_curve_blur_kernel(
         p *= z;
         p.x /= safeAspect;
 
-        float2 sampleUV = p + 0.5f;
+        float2 sampleUV = p + params.centerUV;
         acc += float4(sampleWithWrap(inputTex, linearSampler, sampleUV, params.wrapMode));
     }
 

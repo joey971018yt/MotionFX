@@ -14,9 +14,9 @@ struct DeepBloomFilterParams {
 };
 
 struct DeepBloomCompositeParams {
+    float4 tintAndMix; // xyz = linear tint, w = originalMix (0..1)
     float exposure;
     float chromaticSpread;
-    float3 tint;
 };
 
 /// Pass 1: Soft-knee 高光萃取
@@ -97,7 +97,7 @@ kernel void deep_bloom_upsample_kernel(
     outputTex.write(half4(half3(base + upsampled * params.levelWeight), 1.0h), gid);
 }
 
-/// Pass 4: 與原圖合成（含 RGB 色散擴散與微量 Dither 防暗部色帶）
+/// Pass 4: 與原圖合成（含 RGB 色散擴散、原圖混合與微量 Dither 防暗部色帶）
 kernel void deep_bloom_composite_kernel(
     texture2d<half, access::read> originalTex [[texture(0)]],
     texture2d<half, access::sample> bloomTex [[texture(1)]],
@@ -116,11 +116,11 @@ kernel void deep_bloom_composite_kernel(
     float r = float(bloomTex.sample(samp, uv + dir).r);
     float g = float(bloomTex.sample(samp, uv).g);
     float b = float(bloomTex.sample(samp, uv - dir).b);
-    float3 bloom = float3(r, g, b) * params.tint * params.exposure;
+    float3 bloom = float3(r, g, b) * params.tintAndMix.xyz * params.exposure;
 
     // 輕量抖動抑制 8-bit 輸出色帶
     float dither = (hash31(float3(float2(gid), 1.0f)) - 0.5f) * (1.0f / 512.0f);
     half4 orig = originalTex.read(gid);
-    float3 combined = max(float3(orig.rgb) + bloom + dither, 0.0f);
+    float3 combined = max(float3(orig.rgb) * clamp(params.tintAndMix.w, 0.0f, 1.0f) + bloom + dither, 0.0f);
     outputTex.write(half4(half3(combined), orig.a), gid);
 }

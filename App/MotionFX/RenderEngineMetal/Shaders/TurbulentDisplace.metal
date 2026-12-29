@@ -3,6 +3,8 @@
 using namespace metal;
 
 struct TurbulentDisplaceParams {
+    float2 offsetPx;
+    float2 resolution;
     int mode;            // 0 = turbulent, 1 = bulge, 2 = twist
     int edgeMode;        // 0 = clamp, 1 = reflect, 3 = transparent
     int cycleEvolution;  // 0 = off, 1 = circular loop
@@ -10,11 +12,11 @@ struct TurbulentDisplaceParams {
     float sizePx;
     float complexity;
     float evolutionRad;
-    float2 offsetPx;
-    float2 resolution;
+    float aspectRatio;
+    float randomSeed;
 };
 
-/// 湍流置換 Compute Shader（支援 Turbulent / Bulge / Twist 與循環演化）
+/// 湍流置換 Compute Shader（支援 Turbulent / Bulge / Twist、縱橫拉扯比、隨機種子與循環演化）
 kernel void turbulent_displace_kernel(
     texture2d<half, access::sample> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],
@@ -30,7 +32,9 @@ kernel void turbulent_displace_kernel(
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5f) / float2(width, height);
     float safeSize = max(params.sizePx, 2.0f);
-    float2 p = (float2(gid) + params.offsetPx) / safeSize;
+    float safeAspect = max(params.aspectRatio, 0.2f);
+    float2 seedShift = float2(params.randomSeed * 13.37f, params.randomSeed * -7.91f);
+    float2 p = (float2(gid) + params.offsetPx) / safeSize + seedShift;
 
     float evoX = params.evolutionRad;
     float evoY = 0.0f;
@@ -56,6 +60,9 @@ kernel void turbulent_displace_kernel(
         float2 rotated = float2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
         displacement = (rotated - centered) * params.resolution;
     }
+
+    displacement.x *= safeAspect;
+    displacement.y /= safeAspect;
 
     float2 displacedUV = uv + displacement / max(params.resolution, float2(1.0f));
     half4 color = sampleWithWrap(inputTex, linearSampler, displacedUV, params.edgeMode);

@@ -928,4 +928,98 @@ final class EditorCoreTests: XCTestCase {
         XCTAssertEqual(axisYClamped.point.x, 500.0, accuracy: 1e-6)
         XCTAssertEqual(axisYClamped.point.y, 1080.0, accuracy: 1e-6)
     }
+
+    func testEffectPropertyValueBezierAndHoldKeyframeEvaluation() {
+        let t0 = RationalTime.fromSeconds(0.0)
+        let tMid = RationalTime.fromSeconds(0.5)
+        let tEnd = RationalTime.fromSeconds(1.0)
+
+        // .double with .linear
+        let linearDouble = AnimatableProperty<PropertyValue>(
+            staticValue: .double(0),
+            keyframes: [
+                Keyframe(time: t0, value: .double(10), interpolation: .linear),
+                Keyframe(time: tEnd, value: .double(50), interpolation: .linear)
+            ]
+        )
+        XCTAssertEqual(linearDouble.evaluate(at: tMid).doubleValue ?? -1, 30.0, accuracy: 1e-4)
+
+        // .double with .bezier (.overshoot exceeds target mid-way)
+        let overshootOut = CubicBezierCurve.overshoot.p1
+        let overshootIn = Vec2(x: 1.0 - CubicBezierCurve.overshoot.p2.x, y: CubicBezierCurve.overshoot.p2.y)
+        let overshootDouble = AnimatableProperty<PropertyValue>(
+            staticValue: .double(0),
+            keyframes: [
+                Keyframe(time: t0, value: .double(0), interpolation: .bezier, outInfluence: overshootOut),
+                Keyframe(time: tEnd, value: .double(100), interpolation: .bezier, inInfluence: overshootIn)
+            ]
+        )
+        XCTAssertGreaterThan(overshootDouble.evaluate(at: tMid).doubleValue ?? 0, 100.0)
+
+        // .double with .hold stays at start value until end keyframe
+        let holdDouble = AnimatableProperty<PropertyValue>(
+            staticValue: .double(0),
+            keyframes: [
+                Keyframe(time: t0, value: .double(25), interpolation: .hold),
+                Keyframe(time: tEnd, value: .double(75), interpolation: .linear)
+            ]
+        )
+        XCTAssertEqual(holdDouble.evaluate(at: RationalTime.fromSeconds(0.99)).doubleValue ?? -1, 25.0, accuracy: 1e-6)
+        XCTAssertEqual(holdDouble.evaluate(at: tEnd).doubleValue ?? -1, 75.0, accuracy: 1e-6)
+
+        // .vec2 with .bezier (.fastOutSlowIn progresses faster than linear at t=0.5)
+        let fastOut = CubicBezierCurve.fastOutSlowIn.p1
+        let fastIn = Vec2(x: 1.0 - CubicBezierCurve.fastOutSlowIn.p2.x, y: CubicBezierCurve.fastOutSlowIn.p2.y)
+        let bezierVec2 = AnimatableProperty<PropertyValue>(
+            staticValue: .vec2(Vec2(x: 0, y: 0)),
+            keyframes: [
+                Keyframe(time: t0, value: .vec2(Vec2(x: 0, y: 0)), interpolation: .bezier, outInfluence: fastOut),
+                Keyframe(time: tEnd, value: .vec2(Vec2(x: 100, y: 200)), interpolation: .bezier, inInfluence: fastIn)
+            ]
+        )
+        let midVec2 = bezierVec2.evaluate(at: tMid).vec2Value
+        XCTAssertNotNil(midVec2)
+        XCTAssertGreaterThan(midVec2?.x ?? 0, 75.0)
+        XCTAssertGreaterThan(midVec2?.y ?? 0, 150.0)
+
+        // .vec3 with .linear
+        let linearVec3 = AnimatableProperty<PropertyValue>(
+            staticValue: .vec3(Vec3(x: 0, y: 0, z: 0)),
+            keyframes: [
+                Keyframe(time: t0, value: .vec3(Vec3(x: -1, y: 0, z: 2)), interpolation: .linear),
+                Keyframe(time: tEnd, value: .vec3(Vec3(x: 1, y: 1, z: 4)), interpolation: .linear)
+            ]
+        )
+        if case .vec3(let midVec3) = linearVec3.evaluate(at: tMid) {
+            XCTAssertEqual(midVec3.x, 0.0, accuracy: 1e-4)
+            XCTAssertEqual(midVec3.y, 0.5, accuracy: 1e-4)
+            XCTAssertEqual(midVec3.z, 3.0, accuracy: 1e-4)
+        } else {
+            XCTFail("Expected .vec3 result from evaluate(at:)")
+        }
+
+        // .color(RGBA) with .linear and .hold
+        let linearColor = AnimatableProperty<PropertyValue>(
+            staticValue: .color(.black),
+            keyframes: [
+                Keyframe(time: t0, value: .color(RGBA(r: 0, g: 0, b: 1, a: 1)), interpolation: .linear),
+                Keyframe(time: tEnd, value: .color(RGBA(r: 1, g: 0.5, b: 0, a: 0)), interpolation: .linear)
+            ]
+        )
+        let midColor = linearColor.evaluate(at: tMid).colorValue
+        XCTAssertEqual(midColor?.r ?? -1, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(midColor?.g ?? -1, 0.25, accuracy: 1e-4)
+        XCTAssertEqual(midColor?.b ?? -1, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(midColor?.a ?? -1, 0.5, accuracy: 1e-4)
+
+        let holdColor = AnimatableProperty<PropertyValue>(
+            staticValue: .color(.black),
+            keyframes: [
+                Keyframe(time: t0, value: .color(RGBA(r: 1, g: 0, b: 0, a: 1)), interpolation: .hold),
+                Keyframe(time: tEnd, value: .color(RGBA(r: 0, g: 1, b: 0, a: 1)), interpolation: .linear)
+            ]
+        )
+        XCTAssertEqual(holdColor.evaluate(at: tMid).colorValue, RGBA(r: 1, g: 0, b: 0, a: 1))
+        XCTAssertEqual(holdColor.evaluate(at: tEnd).colorValue, RGBA(r: 0, g: 1, b: 0, a: 1))
+    }
 }

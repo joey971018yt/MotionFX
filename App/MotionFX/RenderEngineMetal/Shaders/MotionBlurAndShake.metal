@@ -20,13 +20,19 @@ struct MultiOctaveShakeParams {
     int samples;
     float shutterDuration;
     float aspect;
+    float phase;
+    int wrapMode;
 };
 
 struct ChromaticWarpParams {
+    float2 centerUV;
     float amount;
+    float angleRad;
     float redScale;
+    float greenScale;
     float blueScale;
     int steps;
+    int wrapMode;
 };
 
 struct PixelMotionBlurParams {
@@ -57,7 +63,7 @@ static inline float shakeNoise(float t, float octaves, float seed) {
     return fbm3D(float3(t, seed * 0.137f, seed * 0.293f), octaves);
 }
 
-/// 進階多頻震動（等效 S_Shake / 短影音卡點 X-Shake，內建 Reflect 邊緣與多採樣動態模糊）
+/// 進階多頻震動（等效 S_Shake / 短影音卡點 X-Shake，支援相位、自訂快門、包覆模式與動態模糊）
 kernel void multi_octave_shake_kernel(
     texture2d<half, access::sample> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],
@@ -79,7 +85,7 @@ kernel void multi_octave_shake_kernel(
     float4 acc = float4(0.0f);
     for (int i = 0; i < sampleCount; ++i) {
         float offsetFrac = (sampleCount == 1) ? 0.0f : (float(i) / float(sampleCount - 1) - 0.5f);
-        float t = (params.timeSeconds + offsetFrac * params.shutterDuration) * params.frequency;
+        float t = (params.timeSeconds + offsetFrac * params.shutterDuration) * params.frequency + params.phase;
 
         float dx = shakeNoise(t, params.octaves, params.seed) * params.amplitude * params.xAmp * 0.08f;
         float dy = shakeNoise(t + 19.7f, params.octaves, params.seed + 3.0f) * params.amplitude * params.yAmp * 0.08f;
@@ -94,13 +100,13 @@ kernel void multi_octave_shake_kernel(
         p *= zoom;
         p.x /= safeAspect;
 
-        acc += float4(sampleWithWrap(inputTex, linearSampler, p + 0.5f, 1));
+        acc += float4(sampleWithWrap(inputTex, linearSampler, p + 0.5f, params.wrapMode));
     }
 
     outputTex.write(half4(acc / float(sampleCount)), gid);
 }
 
-/// 色散畸變（等效 S_DistortChroma / RGB Split，多階平滑漸層採樣）
+/// 色散畸變（等效 S_DistortChroma / RGB Split，支援角度、中心、獨立 R/G/B 縮放與包覆模式）
 kernel void chromatic_warp_kernel(
     texture2d<half, access::sample> inputTex [[texture(0)]],
     texture2d<half, access::write> outputTex [[texture(1)]],
@@ -115,7 +121,8 @@ kernel void chromatic_warp_kernel(
 
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5f) / float2(width, height);
-    float2 centered = uv - 0.5f;
+    float2 centered = uv - params.centerUV;
+    float2 dir = float2(cos(params.angleRad), sin(params.angleRad));
     int steps = clamp(params.steps, 1, 16);
 
     float3 acc = float3(0.0f);
@@ -124,10 +131,12 @@ kernel void chromatic_warp_kernel(
 
     for (int i = 0; i < steps; ++i) {
         float t = (steps == 1) ? 0.5f : (float(i) / float(steps - 1));
-        float scale = mix(params.redScale, params.blueScale, t);
+        float scale = (t < 0.5f)
+            ? mix(params.redScale, params.greenScale, t * 2.0f)
+            : mix(params.greenScale, params.blueScale, (t - 0.5f) * 2.0f);
         float shift = mix(-params.amount, params.amount, t);
-        float2 sampleUV = centered / max(scale, 0.2f) + 0.5f + float2(shift, 0.0f);
-        half4 sampleColor = sampleWithWrap(inputTex, linearSampler, sampleUV, 1);
+        float2 sampleUV = centered / max(scale, 0.2f) + params.centerUV + dir * shift;
+        half4 sampleColor = sampleWithWrap(inputTex, linearSampler, sampleUV, params.wrapMode);
 
         // 光譜權重：R -> G -> B 平滑分配
         float3 specWeight = float3(

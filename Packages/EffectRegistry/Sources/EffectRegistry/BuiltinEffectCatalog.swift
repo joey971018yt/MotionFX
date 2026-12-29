@@ -28,6 +28,8 @@ public enum BuiltinEffectCatalog {
                 ParameterDescriptor(key: "evolution", displayName: "演化", type: .angle, defaultValue: .double(0.0), minValue: -36000, maxValue: 36000, unitLabel: "°"),
                 ParameterDescriptor(key: "cycleEvolution", displayName: "循環演化", type: .bool, defaultValue: .bool(false), isAnimatable: false),
                 ParameterDescriptor(key: "offset", displayName: "偏移", type: .vec2, defaultValue: .vec2(.zero)),
+                ParameterDescriptor(key: "aspectRatio", displayName: "縱橫拉扯比", type: .float, defaultValue: .double(1.0), minValue: 0.2, maxValue: 5.0),
+                ParameterDescriptor(key: "randomSeed", displayName: "隨機種子", type: .float, defaultValue: .double(0.0), minValue: 0, maxValue: 9999, isAnimatable: false),
                 ParameterDescriptor(
                     key: "edgeMode",
                     displayName: "邊緣模式",
@@ -64,8 +66,17 @@ public enum BuiltinEffectCatalog {
             milestone: "M3",
             parameters: [
                 ParameterDescriptor(key: "fov", displayName: "視角 FOV", type: .float, defaultValue: .double(0.0), minValue: 0, maxValue: 180, unitLabel: "°"),
+                ParameterDescriptor(key: "scale", displayName: "畫面縮放補償", type: .float, defaultValue: .double(100.0), minValue: 50, maxValue: 200, unitLabel: "%"),
                 ParameterDescriptor(key: "reverseLens", displayName: "反轉鏡頭畸變", type: .bool, defaultValue: .bool(true), isAnimatable: false),
-                ParameterDescriptor(key: "viewCenter", displayName: "視角中心", type: .vec2, defaultValue: .vec2(Vec2(x: 0.5, y: 0.5)))
+                ParameterDescriptor(key: "viewCenter", displayName: "視角中心", type: .vec2, defaultValue: .vec2(Vec2(x: 0.5, y: 0.5))),
+                ParameterDescriptor(
+                    key: "edgeMode",
+                    displayName: "邊緣模式",
+                    type: .enumChoice,
+                    defaultValue: .enumIndex("reflect"),
+                    enumOptions: ["reflect", "clamp", "tile", "transparent"],
+                    isAnimatable: false
+                )
             ]
         ),
         EffectDescriptor(
@@ -76,11 +87,21 @@ public enum BuiltinEffectCatalog {
             minTier: .tierC,
             milestone: "M3",
             parameters: [
+                ParameterDescriptor(key: "anchor", displayName: "錨點偏移", type: .vec2, defaultValue: .vec2(.zero)),
                 ParameterDescriptor(key: "position", displayName: "位置", type: .vec2, defaultValue: .vec2(.zero)),
                 ParameterDescriptor(key: "scale", displayName: "縮放", type: .vec2, defaultValue: .vec2(Vec2(x: 100, y: 100)), unitLabel: "%"),
+                ParameterDescriptor(key: "skew", displayName: "傾斜", type: .angle, defaultValue: .double(0.0), minValue: -70, maxValue: 70, unitLabel: "°"),
                 ParameterDescriptor(key: "rotation", displayName: "旋轉", type: .angle, defaultValue: .double(0.0), minValue: -3600, maxValue: 3600, unitLabel: "°"),
                 ParameterDescriptor(key: "opacity", displayName: "不透明度", type: .float, defaultValue: .double(100.0), minValue: 0, maxValue: 100, unitLabel: "%"),
-                ParameterDescriptor(key: "shutterAngle", displayName: "快門角度", type: .float, defaultValue: .double(180.0), minValue: 0, maxValue: 720, unitLabel: "°")
+                ParameterDescriptor(key: "shutterAngle", displayName: "快門角度", type: .float, defaultValue: .double(180.0), minValue: 0, maxValue: 720, unitLabel: "°"),
+                ParameterDescriptor(
+                    key: "edgeMode",
+                    displayName: "邊緣模式",
+                    type: .enumChoice,
+                    defaultValue: .enumIndex("transparent"),
+                    enumOptions: ["transparent", "reflect", "clamp", "tile"],
+                    isAnimatable: false
+                )
             ]
         ),
         EffectDescriptor(
@@ -91,6 +112,7 @@ public enum BuiltinEffectCatalog {
             minTier: .tierC,
             milestone: "M3",
             parameters: [
+                ParameterDescriptor(key: "center", displayName: "變形中心", type: .vec2, defaultValue: .vec2(Vec2(x: 0.5, y: 0.5))),
                 ParameterDescriptor(key: "shift", displayName: "平移", type: .vec2, defaultValue: .vec2(.zero)),
                 ParameterDescriptor(key: "rotate", displayName: "旋轉", type: .angle, defaultValue: .double(0.0), minValue: -3600, maxValue: 3600, unitLabel: "°"),
                 ParameterDescriptor(key: "zDist", displayName: "Z 距離縮放", type: .float, defaultValue: .double(1.0), minValue: 0.05, maxValue: 10.0),
@@ -116,13 +138,23 @@ public enum BuiltinEffectCatalog {
             parameters: [
                 ParameterDescriptor(key: "amplitude", displayName: "振幅", type: .float, defaultValue: .double(0.5), minValue: 0.0, maxValue: 5.0),
                 ParameterDescriptor(key: "frequency", displayName: "頻率", type: .float, defaultValue: .double(8.0), minValue: 0.1, maxValue: 40.0, unitLabel: "Hz"),
+                ParameterDescriptor(key: "phase", displayName: "相位偏移", type: .float, defaultValue: .double(0.0), minValue: -100.0, maxValue: 100.0),
                 ParameterDescriptor(key: "xAmp", displayName: "X 強度", type: .float, defaultValue: .double(1.0), minValue: 0.0, maxValue: 5.0),
                 ParameterDescriptor(key: "yAmp", displayName: "Y 強度", type: .float, defaultValue: .double(1.0), minValue: 0.0, maxValue: 5.0),
                 ParameterDescriptor(key: "tiltAmp", displayName: "旋轉強度", type: .float, defaultValue: .double(0.4), minValue: 0.0, maxValue: 5.0),
                 ParameterDescriptor(key: "zAmp", displayName: "縮放強度", type: .float, defaultValue: .double(0.2), minValue: 0.0, maxValue: 5.0),
                 ParameterDescriptor(key: "octaves", displayName: "八度噪點", type: .float, defaultValue: .double(2.0), minValue: 1, maxValue: 5, isAnimatable: false),
                 ParameterDescriptor(key: "seed", displayName: "隨機種子", type: .float, defaultValue: .double(42.0), minValue: 0, maxValue: 9999, isAnimatable: false),
-                ParameterDescriptor(key: "motionBlur", displayName: "動態模糊", type: .bool, defaultValue: .bool(true), isAnimatable: false)
+                ParameterDescriptor(key: "motionBlur", displayName: "動態模糊", type: .bool, defaultValue: .bool(true), isAnimatable: false),
+                ParameterDescriptor(key: "shutterAngle", displayName: "快門角度", type: .float, defaultValue: .double(180.0), minValue: 0, maxValue: 360, unitLabel: "°"),
+                ParameterDescriptor(
+                    key: "wrapMode",
+                    displayName: "邊緣包覆",
+                    type: .enumChoice,
+                    defaultValue: .enumIndex("reflect"),
+                    enumOptions: ["reflect", "tile", "clamp", "black"],
+                    isAnimatable: false
+                )
             ]
         ),
         EffectDescriptor(
@@ -134,9 +166,20 @@ public enum BuiltinEffectCatalog {
             milestone: "M3",
             parameters: [
                 ParameterDescriptor(key: "amount", displayName: "偏移量", type: .float, defaultValue: .double(0.02), minValue: -0.5, maxValue: 0.5),
+                ParameterDescriptor(key: "angle", displayName: "色散角度", type: .angle, defaultValue: .double(0.0), minValue: -360, maxValue: 360, unitLabel: "°"),
+                ParameterDescriptor(key: "center", displayName: "色散中心", type: .vec2, defaultValue: .vec2(Vec2(x: 0.5, y: 0.5))),
                 ParameterDescriptor(key: "redScale", displayName: "R 通道縮放", type: .float, defaultValue: .double(1.02), minValue: 0.5, maxValue: 2.0),
+                ParameterDescriptor(key: "greenScale", displayName: "G 通道縮放", type: .float, defaultValue: .double(1.0), minValue: 0.5, maxValue: 2.0),
                 ParameterDescriptor(key: "blueScale", displayName: "B 通道縮放", type: .float, defaultValue: .double(0.98), minValue: 0.5, maxValue: 2.0),
-                ParameterDescriptor(key: "steps", displayName: "平滑階數", type: .float, defaultValue: .double(8.0), minValue: 1, maxValue: 16, isAnimatable: false)
+                ParameterDescriptor(key: "steps", displayName: "平滑階數", type: .float, defaultValue: .double(8.0), minValue: 1, maxValue: 16, isAnimatable: false),
+                ParameterDescriptor(
+                    key: "wrapMode",
+                    displayName: "邊緣包覆",
+                    type: .enumChoice,
+                    defaultValue: .enumIndex("reflect"),
+                    enumOptions: ["reflect", "clamp", "tile", "black"],
+                    isAnimatable: false
+                )
             ]
         ),
 
@@ -150,6 +193,15 @@ public enum BuiltinEffectCatalog {
             milestone: "M3",
             parameters: [
                 ParameterDescriptor(key: "radius", displayName: "模糊半徑", type: .float, defaultValue: .double(12.0), minValue: 0, maxValue: 200, unitLabel: "px"),
+                ParameterDescriptor(
+                    key: "blurDimensions",
+                    displayName: "模糊方向",
+                    type: .enumChoice,
+                    defaultValue: .enumIndex("both"),
+                    enumOptions: ["both", "horizontal", "vertical"],
+                    isAnimatable: false
+                ),
+                ParameterDescriptor(key: "aspectRatio", displayName: "水平/垂直比", type: .float, defaultValue: .double(1.0), minValue: 0.1, maxValue: 4.0),
                 ParameterDescriptor(key: "repeatEdge", displayName: "重複邊緣像素", type: .bool, defaultValue: .bool(true), isAnimatable: false)
             ]
         ),
@@ -162,7 +214,16 @@ public enum BuiltinEffectCatalog {
             milestone: "M3",
             parameters: [
                 ParameterDescriptor(key: "direction", displayName: "方向", type: .angle, defaultValue: .double(0.0), minValue: -3600, maxValue: 3600, unitLabel: "°"),
-                ParameterDescriptor(key: "length", displayName: "模糊長度", type: .float, defaultValue: .double(20.0), minValue: 0, maxValue: 500, unitLabel: "px")
+                ParameterDescriptor(key: "length", displayName: "模糊長度", type: .float, defaultValue: .double(20.0), minValue: 0, maxValue: 500, unitLabel: "px"),
+                ParameterDescriptor(key: "samples", displayName: "採樣品質", type: .float, defaultValue: .double(14.0), minValue: 4, maxValue: 32, isAnimatable: false),
+                ParameterDescriptor(
+                    key: "edgeMode",
+                    displayName: "邊緣模式",
+                    type: .enumChoice,
+                    defaultValue: .enumIndex("clamp"),
+                    enumOptions: ["clamp", "reflect", "transparent"],
+                    isAnimatable: false
+                )
             ]
         ),
         EffectDescriptor(
@@ -175,7 +236,16 @@ public enum BuiltinEffectCatalog {
             parameters: [
                 ParameterDescriptor(key: "center", displayName: "中心點", type: .vec2, defaultValue: .vec2(Vec2(x: 0.5, y: 0.5))),
                 ParameterDescriptor(key: "amount", displayName: "強度", type: .float, defaultValue: .double(25.0), minValue: 0, maxValue: 100),
-                ParameterDescriptor(key: "mode", displayName: "模式", type: .enumChoice, defaultValue: .enumIndex("zoom"), enumOptions: ["zoom", "spin"], isAnimatable: false)
+                ParameterDescriptor(key: "samples", displayName: "採樣品質", type: .float, defaultValue: .double(14.0), minValue: 4, maxValue: 32, isAnimatable: false),
+                ParameterDescriptor(key: "mode", displayName: "模式", type: .enumChoice, defaultValue: .enumIndex("zoom"), enumOptions: ["zoom", "spin"], isAnimatable: false),
+                ParameterDescriptor(
+                    key: "edgeMode",
+                    displayName: "邊緣模式",
+                    type: .enumChoice,
+                    defaultValue: .enumIndex("clamp"),
+                    enumOptions: ["clamp", "reflect", "transparent"],
+                    isAnimatable: false
+                )
             ]
         ),
         EffectDescriptor(
@@ -242,8 +312,12 @@ public enum BuiltinEffectCatalog {
             parameters: [
                 ParameterDescriptor(key: "brightness", displayName: "亮度", type: .float, defaultValue: .double(0.0), minValue: -1, maxValue: 1),
                 ParameterDescriptor(key: "contrast", displayName: "對比度", type: .float, defaultValue: .double(1.0), minValue: 0, maxValue: 3),
+                ParameterDescriptor(key: "highlights", displayName: "高光", type: .float, defaultValue: .double(0.0), minValue: -1, maxValue: 1),
+                ParameterDescriptor(key: "shadows", displayName: "陰影", type: .float, defaultValue: .double(0.0), minValue: -1, maxValue: 1),
                 ParameterDescriptor(key: "saturation", displayName: "飽和度", type: .float, defaultValue: .double(1.0), minValue: 0, maxValue: 3),
-                ParameterDescriptor(key: "temperature", displayName: "色溫", type: .float, defaultValue: .double(0.0), minValue: -1, maxValue: 1)
+                ParameterDescriptor(key: "vibrance", displayName: "自然飽和度", type: .float, defaultValue: .double(0.0), minValue: -1, maxValue: 1),
+                ParameterDescriptor(key: "temperature", displayName: "色溫", type: .float, defaultValue: .double(0.0), minValue: -1, maxValue: 1),
+                ParameterDescriptor(key: "tint", displayName: "色調 (綠↔洋紅)", type: .float, defaultValue: .double(0.0), minValue: -1, maxValue: 1)
             ]
         ),
         EffectDescriptor(
@@ -299,7 +373,8 @@ public enum BuiltinEffectCatalog {
                 ParameterDescriptor(key: "thresholdSmooth", displayName: "閾值柔化", type: .float, defaultValue: .double(0.25), minValue: 0.01, maxValue: 1.0),
                 ParameterDescriptor(key: "aspectRatio", displayName: "寬高拉絲比", type: .float, defaultValue: .double(1.0), minValue: 0.25, maxValue: 4.0),
                 ParameterDescriptor(key: "chromaticSpread", displayName: "色散擴散", type: .float, defaultValue: .double(0.0), minValue: 0.0, maxValue: 1.0),
-                ParameterDescriptor(key: "tint", displayName: "染色", type: .color, defaultValue: .color(.white))
+                ParameterDescriptor(key: "tint", displayName: "染色", type: .color, defaultValue: .color(.white)),
+                ParameterDescriptor(key: "originalMix", displayName: "原圖混合", type: .float, defaultValue: .double(100.0), minValue: 0.0, maxValue: 100.0, unitLabel: "%")
             ]
         ),
         EffectDescriptor(
@@ -312,8 +387,12 @@ public enum BuiltinEffectCatalog {
             parameters: [
                 ParameterDescriptor(key: "brightness", displayName: "亮度", type: .float, defaultValue: .double(1.2), minValue: 0, maxValue: 5),
                 ParameterDescriptor(key: "threshold", displayName: "閾值", type: .float, defaultValue: .double(0.6), minValue: 0, maxValue: 2),
+                ParameterDescriptor(key: "thresholdSmooth", displayName: "閾值柔化", type: .float, defaultValue: .double(0.25), minValue: 0.01, maxValue: 1.0),
                 ParameterDescriptor(key: "width", displayName: "擴散寬度", type: .float, defaultValue: .double(0.4), minValue: 0.05, maxValue: 2),
-                ParameterDescriptor(key: "rgbShift", displayName: "RGB 色散", type: .float, defaultValue: .double(0.01), minValue: 0, maxValue: 0.1)
+                ParameterDescriptor(key: "aspectRatio", displayName: "寬高拉絲比", type: .float, defaultValue: .double(1.0), minValue: 0.25, maxValue: 4.0),
+                ParameterDescriptor(key: "rgbShift", displayName: "RGB 色散", type: .float, defaultValue: .double(0.01), minValue: 0, maxValue: 0.1),
+                ParameterDescriptor(key: "tint", displayName: "輝光染色", type: .color, defaultValue: .color(.white)),
+                ParameterDescriptor(key: "originalMix", displayName: "原圖混合", type: .float, defaultValue: .double(100.0), minValue: 0.0, maxValue: 100.0, unitLabel: "%")
             ]
         ),
         EffectDescriptor(
@@ -324,8 +403,18 @@ public enum BuiltinEffectCatalog {
             minTier: .tierC,
             milestone: "M3",
             parameters: [
+                ParameterDescriptor(
+                    key: "waveMode",
+                    displayName: "閃爍波形",
+                    type: .enumChoice,
+                    defaultValue: .enumIndex("noise"),
+                    enumOptions: ["noise", "sine", "square"],
+                    isAnimatable: false
+                ),
                 ParameterDescriptor(key: "amplitude", displayName: "振幅", type: .float, defaultValue: .double(0.35), minValue: 0, maxValue: 3),
                 ParameterDescriptor(key: "frequency", displayName: "頻率", type: .float, defaultValue: .double(12.0), minValue: 0.5, maxValue: 60, unitLabel: "Hz"),
+                ParameterDescriptor(key: "bias", displayName: "亮度偏移 EV", type: .float, defaultValue: .double(0.0), minValue: -2, maxValue: 2, unitLabel: "EV"),
+                ParameterDescriptor(key: "phase", displayName: "相位", type: .angle, defaultValue: .double(0.0), minValue: -3600, maxValue: 3600, unitLabel: "°"),
                 ParameterDescriptor(key: "seed", displayName: "隨機種子", type: .float, defaultValue: .double(7.0), minValue: 0, maxValue: 9999, isAnimatable: false)
             ]
         ),
@@ -339,7 +428,9 @@ public enum BuiltinEffectCatalog {
             parameters: [
                 ParameterDescriptor(key: "amount", displayName: "強度", type: .float, defaultValue: .double(0.35), minValue: -1, maxValue: 1),
                 ParameterDescriptor(key: "midpoint", displayName: "中點", type: .float, defaultValue: .double(0.55), minValue: 0, maxValue: 1),
-                ParameterDescriptor(key: "feather", displayName: "羽化", type: .float, defaultValue: .double(0.4), minValue: 0.01, maxValue: 1)
+                ParameterDescriptor(key: "feather", displayName: "羽化", type: .float, defaultValue: .double(0.4), minValue: 0.01, maxValue: 1),
+                ParameterDescriptor(key: "roundness", displayName: "圓度", type: .float, defaultValue: .double(0.5), minValue: 0, maxValue: 1),
+                ParameterDescriptor(key: "center", displayName: "中心點", type: .vec2, defaultValue: .vec2(Vec2(x: 0.5, y: 0.5)))
             ]
         ),
         EffectDescriptor(
@@ -352,7 +443,8 @@ public enum BuiltinEffectCatalog {
             parameters: [
                 ParameterDescriptor(key: "amount", displayName: "強度", type: .float, defaultValue: .double(0.08), minValue: 0, maxValue: 1),
                 ParameterDescriptor(key: "size", displayName: "顆粒大小", type: .float, defaultValue: .double(1.0), minValue: 0.5, maxValue: 4),
-                ParameterDescriptor(key: "monochrome", displayName: "單色顆粒", type: .bool, defaultValue: .bool(true), isAnimatable: false)
+                ParameterDescriptor(key: "monochrome", displayName: "單色顆粒", type: .bool, defaultValue: .bool(true), isAnimatable: false),
+                ParameterDescriptor(key: "seed", displayName: "隨機種子", type: .float, defaultValue: .double(1.0), minValue: 0, maxValue: 9999, isAnimatable: false)
             ]
         ),
         EffectDescriptor(
@@ -375,7 +467,15 @@ public enum BuiltinEffectCatalog {
             milestone: "M3",
             parameters: [
                 ParameterDescriptor(key: "color", displayName: "顏色", type: .color, defaultValue: .color(.white)),
-                ParameterDescriptor(key: "opacity", displayName: "不透明度", type: .float, defaultValue: .double(100.0), minValue: 0, maxValue: 100, unitLabel: "%")
+                ParameterDescriptor(key: "opacity", displayName: "不透明度", type: .float, defaultValue: .double(100.0), minValue: 0, maxValue: 100, unitLabel: "%"),
+                ParameterDescriptor(
+                    key: "blendMode",
+                    displayName: "混合模式",
+                    type: .enumChoice,
+                    defaultValue: .enumIndex("normal"),
+                    enumOptions: ["normal", "multiply", "screen", "add", "overlay"],
+                    isAnimatable: false
+                )
             ]
         ),
         EffectDescriptor(
