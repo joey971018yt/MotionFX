@@ -25,6 +25,7 @@ public struct EditorWorkspaceView: View {
 
     @State private var showLandscapeTimeline: Bool = false
     @State private var showNarrowInspectorDrawer: Bool = false
+    @State private var showLandscapeInspectorSheet: Bool = false
     @State private var exportedPresetData: Data?
     @State private var exportedPresetURL: URL?
     @State private var exportPresetError: String?
@@ -39,6 +40,7 @@ public struct EditorWorkspaceView: View {
     @AppStorage("motionfx.layout.inspectorWidthRatio") private var inspectorWidthRatio: Double = 0.28
     @AppStorage("motionfx.layout.timelineHeightRatio") private var timelineHeightRatio: Double = 0.30
     @AppStorage("motionfx.layout.compactTimelineHeightRatio") private var compactTimelineHeightRatio: Double = 0.32
+    @AppStorage("motionfx.layout.portraitInspectorHeightRatio") private var portraitInspectorHeightRatio: Double = 0.36
     @State private var dragStartInspectorWidth: CGFloat?
     @State private var dragStartTimelineHeight: CGFloat?
     @State private var isResizingInspector: Bool = false
@@ -83,21 +85,25 @@ public struct EditorWorkspaceView: View {
                 keyboardShortcutLayer
             }
             .onChange(of: store.inspectorOpenNonce) { _, _ in
-                if !isWidePad {
-                    showNarrowInspectorDrawer = true
+                if isCompactHeight {
+                    showLandscapeInspectorSheet = true
+                } else if !isWidePad {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        showNarrowInspectorDrawer = true
+                    }
                 }
             }
         }
         .sheet(item: $store.activeSheet) { sheet in
             activeSheetView(for: sheet)
         }
-        .sheet(isPresented: $showNarrowInspectorDrawer) {
+        .sheet(isPresented: $showLandscapeInspectorSheet) {
             NavigationStack {
                 InspectorPanelView(store: store)
                     .navigationTitle("屬性與特效")
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { showNarrowInspectorDrawer = false }
+                            Button("完成") { showLandscapeInspectorSheet = false }
                         }
                     }
             }
@@ -620,7 +626,19 @@ public struct EditorWorkspaceView: View {
     private func iPhonePortraitLayout(totalSize: CGSize) -> some View {
         let minTimelineH: CGFloat = 140
         let maxTimelineH: CGFloat = max(170, totalSize.height * 0.58)
-        let currentTimelineH = min(max(CGFloat(compactTimelineHeightRatio) * totalSize.height, minTimelineH), maxTimelineH)
+
+        let chromeReserve: CGFloat = 180
+        let minPreviewH: CGFloat = 140
+        let minDockedTimelineH: CGFloat = 120
+        let minInspectorH: CGFloat = 180
+        let usableH = max(minPreviewH + minDockedTimelineH + minInspectorH, totalSize.height - chromeReserve)
+        let maxInspectorH = max(minInspectorH, min(totalSize.height * 0.45, usableH - minPreviewH - minDockedTimelineH))
+        let currentInspectorH = min(max(CGFloat(portraitInspectorHeightRatio) * totalSize.height, minInspectorH), maxInspectorH)
+        let maxDockedTimelineH = max(minDockedTimelineH, usableH - minPreviewH - currentInspectorH)
+
+        let activeMinTimelineH = showNarrowInspectorDrawer ? minDockedTimelineH : minTimelineH
+        let activeMaxTimelineH = showNarrowInspectorDrawer ? maxDockedTimelineH : maxTimelineH
+        let currentTimelineH = min(max(CGFloat(compactTimelineHeightRatio) * totalSize.height, activeMinTimelineH), activeMaxTimelineH)
 
         return VStack(spacing: 0) {
             topToolbar(isNarrow: true)
@@ -632,8 +650,8 @@ public struct EditorWorkspaceView: View {
 
             verticalSplitHandle(
                 currentHeight: currentTimelineH,
-                minHeight: minTimelineH,
-                maxHeight: maxTimelineH,
+                minHeight: activeMinTimelineH,
+                maxHeight: activeMaxTimelineH,
                 totalHeight: totalSize.height,
                 ratio: $compactTimelineHeightRatio,
                 defaultRatio: 0.32
@@ -643,29 +661,73 @@ public struct EditorWorkspaceView: View {
                 .frame(height: currentTimelineH)
                 .background(Color(red: 0.06, green: 0.065, blue: 0.085))
 
+            if showNarrowInspectorDrawer {
+                DockedPortraitInspectorContainer(
+                    store: store,
+                    currentHeight: currentInspectorH,
+                    minHeight: minInspectorH,
+                    maxHeight: maxInspectorH,
+                    totalHeight: totalSize.height,
+                    heightRatio: $portraitInspectorHeightRatio,
+                    defaultRatio: 0.36,
+                    onClose: {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                            showNarrowInspectorDrawer = false
+                        }
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             HStack(spacing: 0) {
-                bottomToolButton(title: "屬性", icon: "slider.horizontal.3") {
-                    store.inspectorTab = .properties
-                    showNarrowInspectorDrawer = true
+                bottomToolButton(
+                    title: "屬性",
+                    icon: "slider.horizontal.3",
+                    isActive: showNarrowInspectorDrawer && store.inspectorTab == .properties
+                ) {
+                    togglePortraitInspector(tab: .properties)
                 }
-                bottomToolButton(title: "曲線", icon: "point.topleft.down.to.point.bottomright.curvepath") {
+                bottomToolButton(
+                    title: "曲線",
+                    icon: "point.topleft.down.to.point.bottomright.curvepath"
+                ) {
                     store.activeSheet = .graphEditor
                 }
-                bottomToolButton(title: "變速", icon: "speedometer") {
+                bottomToolButton(
+                    title: "變速",
+                    icon: "speedometer"
+                ) {
                     store.activeSheet = .velocityEditor
                 }
-                bottomToolButton(title: "特效", icon: "sparkles") {
-                    store.inspectorTab = .effects
-                    store.activeSheet = .effectPicker
+                bottomToolButton(
+                    title: "特效",
+                    icon: "sparkles",
+                    isActive: showNarrowInspectorDrawer && store.inspectorTab == .effects
+                ) {
+                    togglePortraitInspector(tab: .effects)
                 }
-                bottomToolButton(title: "超分", icon: "arrow.up.left.and.arrow.down.right") {
-                    store.inspectorTab = .upscaler
-                    showNarrowInspectorDrawer = true
+                bottomToolButton(
+                    title: "超分",
+                    icon: "arrow.up.left.and.arrow.down.right",
+                    isActive: showNarrowInspectorDrawer && store.inspectorTab == .upscaler
+                ) {
+                    togglePortraitInspector(tab: .upscaler)
                 }
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 8)
             .background(.ultraThinMaterial)
+        }
+    }
+
+    private func togglePortraitInspector(tab: InspectorTab) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+            if showNarrowInspectorDrawer && store.inspectorTab == tab {
+                showNarrowInspectorDrawer = false
+            } else {
+                store.inspectorTab = tab
+                showNarrowInspectorDrawer = true
+            }
         }
     }
 
@@ -779,7 +841,19 @@ public struct EditorWorkspaceView: View {
     private func iPadNarrowLayout(totalSize: CGSize) -> some View {
         let minTimelineH: CGFloat = 140
         let maxTimelineH: CGFloat = max(170, totalSize.height * 0.58)
-        let currentTimelineH = min(max(CGFloat(compactTimelineHeightRatio) * totalSize.height, minTimelineH), maxTimelineH)
+
+        let chromeReserve: CGFloat = 128
+        let minPreviewH: CGFloat = 180
+        let minDockedTimelineH: CGFloat = 136
+        let minInspectorH: CGFloat = 220
+        let usableH = max(minPreviewH + minDockedTimelineH + minInspectorH, totalSize.height - chromeReserve)
+        let maxInspectorH = max(minInspectorH, min(totalSize.height * 0.46, usableH - minPreviewH - minDockedTimelineH))
+        let currentInspectorH = min(max(CGFloat(portraitInspectorHeightRatio) * totalSize.height, minInspectorH), maxInspectorH)
+        let maxDockedTimelineH = max(minDockedTimelineH, usableH - minPreviewH - currentInspectorH)
+
+        let activeMinTimelineH = showNarrowInspectorDrawer ? minDockedTimelineH : minTimelineH
+        let activeMaxTimelineH = showNarrowInspectorDrawer ? maxDockedTimelineH : maxTimelineH
+        let currentTimelineH = min(max(CGFloat(compactTimelineHeightRatio) * totalSize.height, activeMinTimelineH), activeMaxTimelineH)
 
         return VStack(spacing: 0) {
             topToolbar(isNarrow: true)
@@ -792,13 +866,28 @@ public struct EditorWorkspaceView: View {
             HStack(spacing: 0) {
                 transportBar
                 Button {
-                    showNarrowInspectorDrawer = true
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        showNarrowInspectorDrawer.toggle()
+                    }
                 } label: {
-                    Label("面板", systemImage: "sidebar.right")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
+                    Label(
+                        showNarrowInspectorDrawer ? "收合面板" : "面板",
+                        systemImage: showNarrowInspectorDrawer ? "chevron.down" : "slider.horizontal.3"
+                    )
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(showNarrowInspectorDrawer ? Color.cyan : Color.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        showNarrowInspectorDrawer ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().stroke(
+                            showNarrowInspectorDrawer ? Color.cyan.opacity(0.6) : Color.white.opacity(0.16),
+                            lineWidth: 0.75
+                        )
+                    )
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 12)
@@ -806,8 +895,8 @@ public struct EditorWorkspaceView: View {
 
             verticalSplitHandle(
                 currentHeight: currentTimelineH,
-                minHeight: minTimelineH,
-                maxHeight: maxTimelineH,
+                minHeight: activeMinTimelineH,
+                maxHeight: activeMaxTimelineH,
                 totalHeight: totalSize.height,
                 ratio: $compactTimelineHeightRatio,
                 defaultRatio: 0.32
@@ -816,6 +905,24 @@ public struct EditorWorkspaceView: View {
             TimelineView(store: store)
                 .frame(height: currentTimelineH)
                 .background(Color(red: 0.055, green: 0.06, blue: 0.078))
+
+            if showNarrowInspectorDrawer {
+                DockedPortraitInspectorContainer(
+                    store: store,
+                    currentHeight: currentInspectorH,
+                    minHeight: minInspectorH,
+                    maxHeight: maxInspectorH,
+                    totalHeight: totalSize.height,
+                    heightRatio: $portraitInspectorHeightRatio,
+                    defaultRatio: 0.36,
+                    onClose: {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                            showNarrowInspectorDrawer = false
+                        }
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
     }
 
@@ -907,16 +1014,21 @@ public struct EditorWorkspaceView: View {
         .accessibilityLabel("調整時間軸高度比例")
     }
 
-    private func bottomToolButton(title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func bottomToolButton(title: String, icon: String, isActive: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: icon)
                     .font(.system(size: 16, weight: .medium))
                 Text(title)
-                    .font(.caption2)
+                    .font(.caption2.weight(isActive ? .semibold : .regular))
             }
-            .foregroundStyle(Color.white.opacity(0.9))
+            .foregroundStyle(isActive ? Color.cyan : Color.white.opacity(0.9))
             .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .background(
+                isActive ? Color.cyan.opacity(0.14) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -1592,6 +1704,91 @@ private struct ExportSheetView: View {
         } else {
             bitrateText = "\(store.project.globalExportSettings.customBitrateKbps)"
         }
+    }
+}
+
+// MARK: - 直式內嵌檢視器面板容器（非泛型獨立 View 防火牆）
+
+@MainActor
+private struct DockedPortraitInspectorContainer: View {
+    let store: EditorStore
+    let currentHeight: CGFloat
+    let minHeight: CGFloat
+    let maxHeight: CGFloat
+    let totalHeight: CGFloat
+    @Binding var heightRatio: Double
+    let defaultRatio: Double
+    let onClose: () -> Void
+
+    @State private var dragStartHeight: CGFloat?
+    @State private var isResizing: Bool = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Rectangle()
+                    .fill(isResizing ? Color.cyan.opacity(0.16) : Color(red: 0.08, green: 0.085, blue: 0.11))
+
+                VStack {
+                    Rectangle()
+                        .fill(isResizing ? Color.cyan.opacity(0.8) : Color.white.opacity(0.12))
+                        .frame(height: 1)
+                    Spacer()
+                }
+
+                Capsule()
+                    .fill(isResizing ? Color.cyan : Color.white.opacity(0.38))
+                    .frame(width: 38, height: 3.5)
+
+                HStack {
+                    Spacer()
+                    Button(action: onClose) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "chevron.down")
+                            Text("收合")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("收合檢視器面板")
+                    .padding(.trailing, 10)
+                }
+            }
+            .frame(height: 26)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        if dragStartHeight == nil {
+                            dragStartHeight = currentHeight
+                            isResizing = true
+                        }
+                        let startH = dragStartHeight ?? currentHeight
+                        let nextH = min(max(startH - value.translation.height, minHeight), maxHeight)
+                        heightRatio = Double(nextH / max(totalHeight, 1))
+                    }
+                    .onEnded { _ in
+                        dragStartHeight = nil
+                        isResizing = false
+                    }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    heightRatio = defaultRatio
+                }
+            }
+            .accessibilityLabel("調整底部檢視器面板高度比例")
+
+            InspectorPanelView(store: store)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(height: currentHeight)
+        .background(Color(red: 0.09, green: 0.09, blue: 0.11))
     }
 }
 #endif

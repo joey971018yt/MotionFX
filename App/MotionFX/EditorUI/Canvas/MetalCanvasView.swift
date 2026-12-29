@@ -419,7 +419,7 @@ public struct MetalCanvasView: View {
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: store.isCanvasSnapEnabled ? "magnet.fill" : "magnet")
+                                Image(systemName: "scope")
                                 Text("磁吸")
                             }
                             .font(.caption2.weight(.semibold))
