@@ -21,13 +21,13 @@
       "category": "utilities",
       "versions": [
         {
-          "version": "1.0.22",
-          "buildVersion": "22",
-          "date": "2026-12-29T06:35:42Z",
-          "localizedDescription": "Xcode 27 自動建置更新 v1.0.22（build 22，commit 572efdb，CI Run 52464794981）。",
+          "version": "1.0.25",
+          "buildVersion": "25",
+          "date": "2026-12-29T09:15:28Z",
+          "localizedDescription": "Xcode 27 自動建置更新 v1.0.25（build 25，commit d719c74，CI Run 52483616672）。",
           "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/latest/MotionFX-unsigned.ipa",
-          "size": 4435636,
-          "sha256": "1778625623b0cd5cc89a8874108890398f209b0a2aec6102d358f4a6034e020c",
+          "size": 4763453,
+          "sha256": "3831811ca6020b01d8416f199dcc73b9768b8789d96f5d790f715b79a1672495",
           "minOSVersion": "26.0"
         }
       ],
@@ -39,10 +39,10 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.22 已發布",
-      "identifier": "motionfx-1.0.22-572efdb",
-      "caption": "Xcode 27 自動建置（commit 572efdb），支援 BariStore 一鍵更新。",
-      "date": "2026-12-29T06:35:42Z",
+      "title": "MotionFX v1.0.25 已發布",
+      "identifier": "motionfx-1.0.25-d719c74",
+      "caption": "Xcode 27 自動建置（commit d719c74），支援 BariStore 一鍵更新。",
+      "date": "2026-12-29T09:15:28Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
       "url": "https://github.com/joey971018yt/MotionFX/releases/tag/latest",
