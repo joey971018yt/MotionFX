@@ -311,9 +311,15 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                     guard let subComp = allCompositions.first(where: { $0.id == compositionID }) else {
                         continue
                     }
-                    let localSeconds = max(0.0, (compTime - layer.startTime).seconds)
+                    let effectiveEval = layer.isReversed
+                        ? RationalTime.fromSeconds(
+                            (layer.inPoint.seconds + layer.outPoint.seconds - compTime.seconds)
+                                .clamped(to: layer.inPoint.seconds...max(layer.inPoint.seconds, layer.outPoint.seconds))
+                        )
+                        : compTime
+                    let localSeconds = max(0.0, (effectiveEval - layer.startTime).seconds)
                     let stretchFactor = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
-                    let subTime = RationalTime.fromSeconds(localSeconds / stretchFactor)
+                    let subTime = RationalTime.fromSeconds(localSeconds / abs(stretchFactor))
                     await collectResources(
                         for: subComp,
                         at: subTime,
@@ -348,6 +354,12 @@ public struct MetalCanvasView: View {
     @State private var lastPanOffset: CGSize = .zero
     @State private var isMetalPipelineActive: Bool = false
     @State private var lastSeekTime: RationalTime = .zero
+    @State private var isDraggingLayer: Bool = false
+    @State private var dragLayerID: UUID?
+    @State private var dragStartLocalPos: Vec2 = .zero
+    @State private var dragStartBounds: LayerBounds?
+    @State private var activeSnapGuides: [ViewportSnapGuide] = []
+    @State private var lastSnapGuideKeys: Set<ViewportSnapGuide> = []
 
     public init(store: EditorStore) {
         self.store = store
@@ -361,6 +373,11 @@ public struct MetalCanvasView: View {
 
     private var isSeekResetNeeded: Bool {
         abs(store.playheadTime.seconds - lastSeekTime.seconds) > 0.25
+    }
+
+    private var canDragSelectedLayer: Bool {
+        guard let layer = store.selectedLayer else { return false }
+        return !layer.isLocked && layer.type != .audio
     }
 
     public var body: some View {
@@ -391,11 +408,39 @@ public struct MetalCanvasView: View {
                         }
                     }
 
-                // 縮放比例指示膠囊
-                if abs(zoomScale - 1.0) > 0.02 {
-                    VStack {
-                        HStack {
-                            Spacer()
+                // 頂部左側磁吸開關 / 右側縮放比例膠囊
+                VStack {
+                    HStack {
+                        Button {
+                            store.isCanvasSnapEnabled.toggle()
+                            if !store.isCanvasSnapEnabled {
+                                activeSnapGuides = []
+                                lastSnapGuideKeys = []
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: store.isCanvasSnapEnabled ? "magnet.fill" : "magnet")
+                                Text("磁吸")
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(store.isCanvasSnapEnabled ? Color.cyan : Color.white.opacity(0.65))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(
+                                Capsule().stroke(
+                                    store.isCanvasSnapEnabled ? Color.cyan.opacity(0.6) : Color.white.opacity(0.18),
+                                    lineWidth: 0.75
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .padding(10)
+                        .accessibilityLabel(store.isCanvasSnapEnabled ? "關閉畫布磁吸" : "開啟畫布磁吸")
+
+                        Spacer()
+
+                        if abs(zoomScale - 1.0) > 0.02 {
                             Button {
                                 withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                                     zoomScale = 1.0
@@ -414,8 +459,8 @@ public struct MetalCanvasView: View {
                             }
                             .padding(10)
                         }
-                        Spacer()
                     }
+                    Spacer()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -453,9 +498,21 @@ public struct MetalCanvasView: View {
                 fallbackCompositionPreview(size: size)
             }
 
-            // 選取圖層安全框與視覺提示
+            // 可拖曳選取圖層的透明互動層（單指拖曳移動圖層位置並支援邊緣/中心吸附）
+            if canDragSelectedLayer {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(layerDragGesture(size: size))
+            }
+
+            // 選取圖層真實世界空間外框與中心點
             if let layer = store.selectedLayer {
                 selectedLayerOverlay(layer: layer, size: size)
+            }
+
+            // 吸附輔助參考線（四邊 + 水平/垂直中線）
+            if !activeSnapGuides.isEmpty {
+                snapGuidesOverlay(guides: activeSnapGuides, size: size)
             }
 
             // Before / After 超分分割對比滑桿疊層
@@ -523,23 +580,181 @@ public struct MetalCanvasView: View {
     }
 
     private func selectedLayerOverlay(layer: Layer, size: CGSize) -> some View {
-        let localTime = store.playheadTime - layer.startTime
-        let scale = layer.transform.scale.evaluate(at: localTime)
-        let normX = CGFloat(scale.x / 100.0).clamped(to: 0.25...1.6)
-        let normY = CGFloat(scale.y / 100.0).clamped(to: 0.25...1.6)
-        let boxW = min(size.width * 0.88, size.width * 0.68 * normX)
-        let boxH = min(size.height * 0.88, size.height * 0.68 * normY)
+        let comp = store.activeComposition
+        let compW = max(1.0, Double(comp.width))
+        let compH = max(1.0, Double(comp.height))
+        let scaleX = Double(size.width) / compW
+        let scaleY = Double(size.height) / compH
+        let assetsByID = Dictionary(uniqueKeysWithValues: store.project.assets.map { ($0.id, $0) })
 
-        return ZStack {
-            Rectangle()
-                .stroke(Color.cyan.opacity(0.5), lineWidth: 1.2)
-                .frame(width: boxW, height: boxH)
+        let bounds = LayerTransformResolver.worldBounds(
+            for: layer,
+            in: comp,
+            assetsByID: assetsByID,
+            allCompositions: store.project.compositions,
+            at: store.playheadTime
+        )
+        let viewCorners = bounds.corners.map { CGPoint(x: $0.x * scaleX, y: $0.y * scaleY) }
+        let centerPt = CGPoint(x: bounds.centerX * scaleX, y: bounds.centerY * scaleY)
+        let strokeColor = isDraggingLayer ? Color.cyan : Color.cyan.opacity(0.65)
 
-            Image(systemName: "plus.circle")
-                .font(.caption2)
-                .foregroundStyle(Color.cyan.opacity(0.85))
+        return Canvas { context, _ in
+            guard viewCorners.count == 4 else { return }
+            var poly = Path()
+            poly.move(to: viewCorners[0])
+            poly.addLine(to: viewCorners[1])
+            poly.addLine(to: viewCorners[2])
+            poly.addLine(to: viewCorners[3])
+            poly.closeSubpath()
+            context.stroke(poly, with: .color(strokeColor), lineWidth: isDraggingLayer ? 1.8 : 1.2)
+
+            // 四角控制點
+            for corner in viewCorners {
+                let handleRect = CGRect(x: corner.x - 3.5, y: corner.y - 3.5, width: 7, height: 7)
+                context.fill(Path(ellipseIn: handleRect), with: .color(Color.white))
+                context.stroke(Path(ellipseIn: handleRect), with: .color(strokeColor), lineWidth: 1.2)
+            }
+
+            // 中心十字
+            var cross = Path()
+            cross.move(to: CGPoint(x: centerPt.x - 5, y: centerPt.y))
+            cross.addLine(to: CGPoint(x: centerPt.x + 5, y: centerPt.y))
+            cross.move(to: CGPoint(x: centerPt.x, y: centerPt.y - 5))
+            cross.addLine(to: CGPoint(x: centerPt.x, y: centerPt.y + 5))
+            context.stroke(cross, with: .color(strokeColor.opacity(0.9)), lineWidth: 1.1)
         }
+        .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
+    }
+
+    private func snapGuidesOverlay(guides: [ViewportSnapGuide], size: CGSize) -> some View {
+        let comp = store.activeComposition
+        let compW = max(1.0, Double(comp.width))
+        let compH = max(1.0, Double(comp.height))
+        let scaleX = Double(size.width) / compW
+        let scaleY = Double(size.height) / compH
+
+        return Canvas { context, canvasSize in
+            for guide in guides {
+                let isCenter = (guide.kind == .centerX || guide.kind == .centerY)
+                let color = isCenter ? Color.yellow : Color.cyan
+                var line = Path()
+                switch guide.axis {
+                case .vertical:
+                    let x = min(max(0, CGFloat(guide.position * scaleX)), canvasSize.width)
+                    line.move(to: CGPoint(x: x, y: 0))
+                    line.addLine(to: CGPoint(x: x, y: canvasSize.height))
+                case .horizontal:
+                    let y = min(max(0, CGFloat(guide.position * scaleY)), canvasSize.height)
+                    line.move(to: CGPoint(x: 0, y: y))
+                    line.addLine(to: CGPoint(x: canvasSize.width, y: y))
+                }
+                let style = isCenter
+                    ? StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                    : StrokeStyle(lineWidth: 2.0)
+                context.stroke(line, with: .color(color.opacity(0.95)), style: style)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+    }
+
+    private func layerDragGesture(size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 3)
+            .onChanged { value in
+                guard let layer = store.selectedLayer, !layer.isLocked, layer.type != .audio else { return }
+                let comp = store.activeComposition
+                let compW = max(1.0, Double(comp.width))
+                let compH = max(1.0, Double(comp.height))
+                let assetsByID = Dictionary(uniqueKeysWithValues: store.project.assets.map { ($0.id, $0) })
+
+                if !isDraggingLayer || dragLayerID != layer.id || dragStartBounds == nil {
+                    let localTime = store.playheadTime - layer.startTime
+                    dragLayerID = layer.id
+                    dragStartLocalPos = layer.transform.evaluatedPosition(at: localTime)
+                    dragStartBounds = LayerTransformResolver.worldBounds(
+                        for: layer,
+                        in: comp,
+                        assetsByID: assetsByID,
+                        allCompositions: store.project.compositions,
+                        at: store.playheadTime
+                    )
+                    isDraggingLayer = true
+                    store.beginLayerPositionDrag(layerID: layer.id)
+                }
+
+                guard let baseBounds = dragStartBounds else { return }
+                let rawWorldDelta = Vec2(
+                    x: Double(value.translation.width) * (compW / max(Double(size.width), 1.0)),
+                    y: Double(value.translation.height) * (compH / max(Double(size.height), 1.0))
+                )
+
+                var totalWorldDelta = rawWorldDelta
+                if store.isCanvasSnapEnabled {
+                    let candidateCorners = baseBounds.corners.map {
+                        Vec2(x: $0.x + rawWorldDelta.x, y: $0.y + rawWorldDelta.y)
+                    }
+                    let candidateBounds = LayerBounds(
+                        minX: baseBounds.minX + rawWorldDelta.x,
+                        maxX: baseBounds.maxX + rawWorldDelta.x,
+                        minY: baseBounds.minY + rawWorldDelta.y,
+                        maxY: baseBounds.maxY + rawWorldDelta.y,
+                        corners: candidateCorners
+                    )
+                    let snapThresholdCompPx = max(
+                        4.0,
+                        (store.canvasSnapThresholdPx * 0.65) * (compW / max(Double(size.width) * Double(zoomScale), 1.0))
+                    )
+                    let snapResult = ViewportSnapEngine.snap(
+                        bounds: candidateBounds,
+                        compositionWidth: compW,
+                        compositionHeight: compH,
+                        threshold: snapThresholdCompPx
+                    )
+                    totalWorldDelta = Vec2(
+                        x: rawWorldDelta.x + snapResult.deltaX,
+                        y: rawWorldDelta.y + snapResult.deltaY
+                    )
+                    let nextGuideSet = Set(snapResult.activeGuides)
+                    if !nextGuideSet.isEmpty && !nextGuideSet.isSubset(of: lastSnapGuideKeys) {
+                        triggerSnapHaptic()
+                    }
+                    lastSnapGuideKeys = nextGuideSet
+                    activeSnapGuides = snapResult.activeGuides
+                } else {
+                    activeSnapGuides = []
+                    lastSnapGuideKeys = []
+                }
+
+                let localDelta = LayerTransformResolver.worldDeltaToLocalDelta(
+                    totalWorldDelta,
+                    for: layer,
+                    in: comp.layers,
+                    at: store.playheadTime
+                )
+                let newPos = Vec2(
+                    x: dragStartLocalPos.x + localDelta.x,
+                    y: dragStartLocalPos.y + localDelta.y
+                )
+                store.updateLayerPositionDuringDrag(layerID: layer.id, newPosition: newPos)
+            }
+            .onEnded { _ in
+                if isDraggingLayer {
+                    store.endLayerPositionDrag()
+                }
+                isDraggingLayer = false
+                dragLayerID = nil
+                dragStartBounds = nil
+                activeSnapGuides = []
+                lastSnapGuideKeys = []
+            }
+    }
+
+    private func triggerSnapHaptic() {
+        #if canImport(UIKit)
+        let generator = UIImpactFeedbackGenerator(style: .light)
+        generator.impactOccurred()
+        #endif
     }
 
     private func splitCompareOverlay(size: CGSize) -> some View {
@@ -619,7 +834,7 @@ public struct MetalCanvasView: View {
     private var canvasPanGesture: some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { value in
-                guard zoomScale > 1.02 else { return }
+                guard zoomScale > 1.02, !canDragSelectedLayer, !isDraggingLayer else { return }
                 panOffset = CGSize(
                     width: lastPanOffset.width + value.translation.width,
                     height: lastPanOffset.height + value.translation.height

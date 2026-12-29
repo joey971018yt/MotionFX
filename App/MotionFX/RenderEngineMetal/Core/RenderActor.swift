@@ -29,6 +29,11 @@ public actor RenderActor {
         var blendMode: Int32
         var layerWidth: Int32
         var layerHeight: Int32
+        var cropInsets: SIMD4<Float>
+        var flipFlags: Int32
+        var pad0: Int32 = 0
+        var pad1: Int32 = 0
+        var pad2: Int32 = 0
     }
 
     private struct AccumulateParams {
@@ -238,7 +243,14 @@ public actor RenderActor {
                     continue
                 }
                 let safeStretch = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
-                let childTime = RationalTime.fromSeconds(max(0.0, localTime.seconds) / safeStretch)
+                let effectiveEval = layer.isReversed
+                    ? RationalTime.fromSeconds(
+                        (layer.inPoint.seconds + layer.outPoint.seconds - evaluationTime.seconds)
+                            .clamped(to: layer.inPoint.seconds...max(layer.inPoint.seconds, layer.outPoint.seconds))
+                    )
+                    : evaluationTime
+                let effectiveLocal = effectiveEval - layer.startTime
+                let childTime = RationalTime.fromSeconds(max(0.0, effectiveLocal.seconds) / abs(safeStretch))
                 var nextVisited = visited
                 nextVisited.insert(childCompID)
                 rawSource = try renderComposition(
@@ -389,6 +401,9 @@ public actor RenderActor {
                 logicalLayerSize: logicalLayerSize,
                 opacity: opacity,
                 blendMode: layer.blendMode,
+                crop: layer.transform.crop,
+                flipHorizontal: layer.transform.flipHorizontal,
+                flipVertical: layer.transform.flipVertical,
                 scale: scale,
                 commandBuffer: context.commandBuffer
             )
@@ -415,6 +430,9 @@ public actor RenderActor {
                 logicalLayerSize: logicalLayerSize,
                 opacity: subOpacity,
                 blendMode: layer.blendMode,
+                crop: layer.transform.crop,
+                flipHorizontal: layer.transform.flipHorizontal,
+                flipVertical: layer.transform.flipVertical,
                 scale: scale,
                 commandBuffer: context.commandBuffer
             )
@@ -436,12 +454,18 @@ public actor RenderActor {
         logicalLayerSize: (width: Int, height: Int),
         opacity: Float,
         blendMode: BlendMode,
+        crop: LayerCrop,
+        flipHorizontal: Bool,
+        flipVertical: Bool,
         scale: Double,
         commandBuffer: any MTLCommandBuffer
     ) throws {
         let scaled = Matrix3x3.scale(x: scale, y: scale) * worldMatrix
         let inv = invertAffine(scaled)
         let blendIndex = Int32(BlendMode.allCases.firstIndex(of: blendMode) ?? 0)
+        var flipFlags: Int32 = 0
+        if flipHorizontal { flipFlags |= 1 }
+        if flipVertical { flipFlags |= 2 }
         var params = CompositeParams(
             invRow0: SIMD4(Float(inv.m00), Float(inv.m01), Float(inv.m02), 0),
             invRow1: SIMD4(Float(inv.m10), Float(inv.m11), Float(inv.m12), 0),
@@ -449,7 +473,14 @@ public actor RenderActor {
             opacity: max(0, min(1, opacity)),
             blendMode: blendIndex,
             layerWidth: Int32(max(1, logicalLayerSize.width)),
-            layerHeight: Int32(max(1, logicalLayerSize.height))
+            layerHeight: Int32(max(1, logicalLayerSize.height)),
+            cropInsets: SIMD4(
+                Float(crop.left),
+                Float(crop.top),
+                Float(crop.right),
+                Float(crop.bottom)
+            ),
+            flipFlags: flipFlags
         )
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return }
         encoder.label = "Layer Composite"
@@ -612,14 +643,26 @@ public actor RenderActor {
     }
 
     private func clearTexture(_ texture: any MTLTexture, color: RGBA, commandBuffer: any MTLCommandBuffer) {
+        let a = max(0.0, min(1.0, color.a))
+        let linR = srgbToLinearChannel(color.r) * a
+        let linG = srgbToLinearChannel(color.g) * a
+        let linB = srgbToLinearChannel(color.b) * a
         let passDesc = MTLRenderPassDescriptor()
         passDesc.colorAttachments[0].texture = texture
         passDesc.colorAttachments[0].loadAction = .clear
         passDesc.colorAttachments[0].storeAction = .store
-        passDesc.colorAttachments[0].clearColor = MTLClearColor(red: color.r, green: color.g, blue: color.b, alpha: color.a)
+        passDesc.colorAttachments[0].clearColor = MTLClearColor(red: linR, green: linG, blue: linB, alpha: a)
         if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDesc) {
             encoder.endEncoding()
         }
+    }
+
+    private func srgbToLinearChannel(_ value: Double) -> Double {
+        let c = max(0.0, min(1.0, value))
+        if c <= 0.04045 {
+            return c / 12.92
+        }
+        return pow((c + 0.055) / 1.055, 2.4)
     }
 
     private func invertAffine(_ m: Matrix3x3) -> Matrix3x3 {

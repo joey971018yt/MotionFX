@@ -70,7 +70,8 @@ enum TimeRemapResolver {
             timeRemap: layer.timeRemap,
             mode: layer.frameInterpolation.mode,
             variant: variant,
-            sceneCutThreshold: layer.frameInterpolation.sceneCutThreshold
+            sceneCutThreshold: layer.frameInterpolation.sceneCutThreshold,
+            isReversed: layer.isReversed
         )
     }
 
@@ -82,8 +83,32 @@ enum TimeRemapResolver {
     ) -> FrameSampleRequest {
         let safeFPS = sourceFPS.isFinite && sourceFPS > 1e-3 ? sourceFPS : 30.0
         let safeDuration = max(0.0, sourceDuration.isFinite ? sourceDuration : 0.0)
+        let maxSourceTime = safeDuration > (1.0 / safeFPS)
+            ? max(0.0, safeDuration - 1.0 / safeFPS)
+            : max(0.0, safeDuration)
         let totalFrames = max(1, Int(ceil(max(safeDuration, 1.0 / safeFPS) * safeFPS)))
         let maxIndex = totalFrames - 1
+
+        let effectiveCompTime: RationalTime
+        if layer.isReversed {
+            let startSec = layer.inPoint.seconds
+            let endSec = max(startSec, layer.outPoint.seconds)
+            let reflected = (startSec + endSec - compositionTime.seconds).clamped(to: startSec...endSec)
+            effectiveCompTime = RationalTime.fromSeconds(reflected, timescale: RationalTime.defaultTimescale)
+        } else {
+            effectiveCompTime = compositionTime
+        }
+
+        let finalize: (FrameSampleRequest) -> FrameSampleRequest = { req in
+            guard layer.isReversed else { return req }
+            return FrameSampleRequest(
+                sourceTime: req.sourceTime,
+                sourceFrameIndex0: req.sourceFrameIndex0,
+                sourceFrameIndex1: req.sourceFrameIndex1,
+                fractionT: req.fractionT,
+                instantSpeed: -req.instantSpeed
+            )
+        }
 
         if let remap = layer.timeRemap {
             switch remap.mode {
@@ -101,24 +126,27 @@ enum TimeRemapResolver {
                     initialSourceTime: 0.0,
                     samplesPerSegment: 128
                 )
-                return integrator.sampleRequest(
-                    atOutputTime: compositionTime.seconds,
+                let req = integrator.sampleRequest(
+                    atOutputTime: effectiveCompTime.seconds,
                     sourceFPS: safeFPS,
-                    sourceDuration: safeDuration
+                    sourceDuration: maxSourceTime
                 )
+                return finalize(req)
 
             case .keyframeMap:
-                let rawMapped = remap.sourceTimeKeyframes.evaluate(at: compositionTime)
-                let clampedSource = rawMapped.clamped(to: 0.0...safeDuration)
+                let rawMapped = remap.sourceTimeKeyframes.evaluate(at: effectiveCompTime)
+                let clampedSource = rawMapped.clamped(to: 0.0...maxSourceTime)
                 let dt = 1.0 / max(safeFPS, 1.0)
-                let prev = remap.sourceTimeKeyframes.evaluate(at: RationalTime.fromSeconds(compositionTime.seconds - dt))
-                let next = remap.sourceTimeKeyframes.evaluate(at: RationalTime.fromSeconds(compositionTime.seconds + dt))
+                let prev = remap.sourceTimeKeyframes.evaluate(at: RationalTime.fromSeconds(effectiveCompTime.seconds - dt))
+                let next = remap.sourceTimeKeyframes.evaluate(at: RationalTime.fromSeconds(effectiveCompTime.seconds + dt))
                 let instantSpeed = (next - prev) / (2.0 * dt)
-                return buildRequest(
-                    sourceTime: clampedSource,
-                    sourceFPS: safeFPS,
-                    maxIndex: maxIndex,
-                    instantSpeed: instantSpeed
+                return finalize(
+                    buildRequest(
+                        sourceTime: clampedSource,
+                        sourceFPS: safeFPS,
+                        maxIndex: maxIndex,
+                        instantSpeed: instantSpeed
+                    )
                 )
 
             case .disabled, .speedRamp:
@@ -126,22 +154,24 @@ enum TimeRemapResolver {
             }
         }
 
-        let localSeconds = max(0.0, (compositionTime - layer.startTime).seconds)
+        let localSeconds = max(0.0, (effectiveCompTime - layer.startTime).seconds)
         let stretchFactor = abs(layer.stretch) > 1e-4 ? layer.stretch : 1.0
         let rawSource: Double
         if stretchFactor < 0 {
-            rawSource = safeDuration + localSeconds / stretchFactor
+            rawSource = maxSourceTime + localSeconds / stretchFactor
         } else {
             rawSource = localSeconds / stretchFactor
         }
-        let clampedSource = safeDuration > 0
-            ? rawSource.clamped(to: 0.0...safeDuration)
+        let clampedSource = maxSourceTime > 0
+            ? rawSource.clamped(to: 0.0...maxSourceTime)
             : max(0.0, rawSource)
-        return buildRequest(
-            sourceTime: clampedSource,
-            sourceFPS: safeFPS,
-            maxIndex: maxIndex,
-            instantSpeed: 1.0 / stretchFactor
+        return finalize(
+            buildRequest(
+                sourceTime: clampedSource,
+                sourceFPS: safeFPS,
+                maxIndex: maxIndex,
+                instantSpeed: 1.0 / stretchFactor
+            )
         )
     }
 
@@ -576,15 +606,43 @@ public actor MediaDecodeActor {
             durationSeconds: durationSeconds
         )
         readers[assetID] = retrySession
-        guard let retryBuffer = retrySession.output.copyNextSampleBuffer() else {
-            let errMsg = retrySession.reader.error?.localizedDescription ?? "無可用影格"
-            throw MediaDecodeError.readerCreationFailed(errMsg)
+        if let retryBuffer = retrySession.output.copyNextSampleBuffer() {
+            let ptsSeconds = CMSampleBufferGetPresentationTimeStamp(retryBuffer).seconds
+            if ptsSeconds.isFinite {
+                retrySession.lastTimestampSeconds = ptsSeconds
+            }
+            return retryBuffer
         }
-        let ptsSeconds = CMSampleBufferGetPresentationTimeStamp(retryBuffer).seconds
-        if ptsSeconds.isFinite {
-            retrySession.lastTimestampSeconds = ptsSeconds
+
+        // 倒放或取樣時間逼近影片結尾時，往前回退 0.5 秒重新讀取並回傳視窗內最後一幀。
+        let fallbackStart = max(0.0, targetSeconds - 0.5)
+        if fallbackStart < targetSeconds - 0.001 {
+            readers[assetID]?.cancel()
+            let backSession = try createReaderSession(
+                asset: asset,
+                track: track,
+                startSeconds: fallbackStart,
+                durationSeconds: durationSeconds
+            )
+            readers[assetID] = backSession
+            var backLast: CMSampleBuffer?
+            while let buffer = backSession.output.copyNextSampleBuffer() {
+                let ptsSeconds = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
+                if ptsSeconds.isFinite {
+                    backSession.lastTimestampSeconds = ptsSeconds
+                }
+                backLast = buffer
+                if ptsSeconds + tolerance >= targetSeconds {
+                    return buffer
+                }
+            }
+            if let backLast {
+                return backLast
+            }
         }
-        return retryBuffer
+
+        let errMsg = readers[assetID]?.reader.error?.localizedDescription ?? "無可用影格"
+        throw MediaDecodeError.readerCreationFailed(errMsg)
     }
 
     private func createReaderSession(
@@ -646,7 +704,7 @@ public actor MediaDecodeActor {
             metalFormat = .rgba16Float
             bytesPerPixel = 8
         default:
-            metalFormat = .bgra8Unorm
+            metalFormat = .bgra8Unorm_srgb
             bytesPerPixel = 4
         }
 

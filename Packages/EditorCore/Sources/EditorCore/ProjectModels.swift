@@ -92,14 +92,54 @@ public enum VideoCodecPreset: String, Codable, Sendable {
     case h264
     case hevc
     case proRes422
+
+    public static let mp4Codecs: [VideoCodecPreset] = [.h264, .hevc]
+
+    public var displayName: String {
+        switch self {
+        case .h264: return "H.264 (AVC)"
+        case .hevc: return "HEVC (H.265)"
+        case .proRes422: return "ProRes 422"
+        }
+    }
+
+    public var normalizedForMP4: VideoCodecPreset {
+        self == .h264 ? .h264 : .hevc
+    }
+}
+
+public enum VideoBitrateMode: String, Codable, Sendable, CaseIterable {
+    case recommended
+    case custom
+}
+
+public enum AudioBitratePreset: Int, Codable, Sendable, CaseIterable {
+    case kbps128 = 128
+    case kbps192 = 192
+    case kbps256 = 256
+    case kbps320 = 320
+
+    public var bitsPerSecond: Int {
+        rawValue * 1_000
+    }
+
+    public var displayLabel: String {
+        "AAC \(rawValue) kbps"
+    }
 }
 
 public struct ExportSettings: Codable, Sendable, Equatable {
+    public static let minVideoBitrateKbps = 500
+    public static let maxVideoBitrateKbps = 100_000
+
     public var width: Int
     public var height: Int
     public var fps: Double
     public var codec: VideoCodecPreset
     public var bitrateMbps: Double
+    public var bitrateMode: VideoBitrateMode
+    public var customBitrateKbps: Int
+    public var audioBitrate: AudioBitratePreset
     public var colorSpace: ColorSpacePreset
     public var upscaler: UpscalerConfig
 
@@ -109,6 +149,9 @@ public struct ExportSettings: Codable, Sendable, Equatable {
         fps: Double = 60.0,
         codec: VideoCodecPreset = .hevc,
         bitrateMbps: Double = 24.0,
+        bitrateMode: VideoBitrateMode = .recommended,
+        customBitrateKbps: Int? = nil,
+        audioBitrate: AudioBitratePreset = .kbps256,
         colorSpace: ColorSpacePreset = .rec709,
         upscaler: UpscalerConfig = UpscalerConfig()
     ) {
@@ -116,9 +159,82 @@ public struct ExportSettings: Codable, Sendable, Equatable {
         self.height = height
         self.fps = fps
         self.codec = codec
-        self.bitrateMbps = bitrateMbps
+        let resolvedKbps: Int
+        if let customBitrateKbps {
+            resolvedKbps = min(max(customBitrateKbps, Self.minVideoBitrateKbps), Self.maxVideoBitrateKbps)
+        } else {
+            let fromMbps = Int((bitrateMbps * 1000.0).rounded())
+            resolvedKbps = min(max(fromMbps, Self.minVideoBitrateKbps), Self.maxVideoBitrateKbps)
+        }
+        self.customBitrateKbps = resolvedKbps
+        self.bitrateMbps = Double(resolvedKbps) / 1000.0
+        self.bitrateMode = bitrateMode
+        self.audioBitrate = audioBitrate
         self.colorSpace = colorSpace
         self.upscaler = upscaler
+    }
+
+    public static func recommendedBitrateKbps(
+        width: Int,
+        height: Int,
+        fps: Double,
+        codec: VideoCodecPreset
+    ) -> Int {
+        let pixelRatio = Double(max(1, width) * max(1, height)) / (1920.0 * 1080.0)
+        let fpsFactor = pow(max(1.0, fps) / 30.0, 0.7)
+        let baseKbps = (codec.normalizedForMP4 == .h264) ? 16_000.0 : 12_000.0
+        let raw = baseKbps * pixelRatio * fpsFactor
+        let rounded = Int((raw / 500.0).rounded()) * 500
+        return min(max(rounded, 1_000), Self.maxVideoBitrateKbps)
+    }
+
+    public var effectiveVideoBitrateKbps: Int {
+        switch bitrateMode {
+        case .recommended:
+            return Self.recommendedBitrateKbps(width: width, height: height, fps: fps, codec: codec)
+        case .custom:
+            return min(max(customBitrateKbps, Self.minVideoBitrateKbps), Self.maxVideoBitrateKbps)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case width
+        case height
+        case fps
+        case codec
+        case bitrateMbps
+        case bitrateMode
+        case customBitrateKbps
+        case audioBitrate
+        case colorSpace
+        case upscaler
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let width = try container.decode(Int.self, forKey: .width)
+        let height = try container.decode(Int.self, forKey: .height)
+        let fps = try container.decode(Double.self, forKey: .fps)
+        let codec = try container.decode(VideoCodecPreset.self, forKey: .codec)
+        let bitrateMbps = try container.decodeIfPresent(Double.self, forKey: .bitrateMbps) ?? 24.0
+        let bitrateMode = try container.decodeIfPresent(VideoBitrateMode.self, forKey: .bitrateMode) ?? .recommended
+        let rawCustomKbps = try container.decodeIfPresent(Int.self, forKey: .customBitrateKbps)
+            ?? Int((bitrateMbps * 1000.0).rounded())
+        let audioBitrate = try container.decodeIfPresent(AudioBitratePreset.self, forKey: .audioBitrate) ?? .kbps256
+        let colorSpace = try container.decode(ColorSpacePreset.self, forKey: .colorSpace)
+        let upscaler = try container.decode(UpscalerConfig.self, forKey: .upscaler)
+        self.init(
+            width: width,
+            height: height,
+            fps: fps,
+            codec: codec,
+            bitrateMbps: bitrateMbps,
+            bitrateMode: bitrateMode,
+            customBitrateKbps: rawCustomKbps,
+            audioBitrate: audioBitrate,
+            colorSpace: colorSpace,
+            upscaler: upscaler
+        )
     }
 }
 

@@ -31,6 +31,7 @@ public struct BakeCacheKeyInput: Sendable, Equatable {
     public let mode: FrameInterpolationMode
     public let variant: RIFEModelVariant
     public let sceneCutThreshold: Double
+    public let isReversed: Bool
 
     public init(
         assetID: UUID,
@@ -38,7 +39,8 @@ public struct BakeCacheKeyInput: Sendable, Equatable {
         timeRemap: TimeRemapTrack? = nil,
         mode: FrameInterpolationMode,
         variant: RIFEModelVariant,
-        sceneCutThreshold: Double = SceneCutDetector.defaultThreshold
+        sceneCutThreshold: Double = SceneCutDetector.defaultThreshold,
+        isReversed: Bool = false
     ) {
         self.assetID = assetID
         self.timeRange = timeRange
@@ -46,9 +48,10 @@ public struct BakeCacheKeyInput: Sendable, Equatable {
         self.mode = mode
         self.variant = variant
         self.sceneCutThreshold = sceneCutThreshold
+        self.isReversed = isReversed
     }
 
-    /// 以 `ArchiveHasher.sha256Hex` 計算確定性內容雜湊（含資產 ID、時間範圍、變速曲線、插補模式、模型變體與切鏡門檻）。
+    /// 以 `ArchiveHasher.sha256Hex` 計算確定性內容雜湊（含資產 ID、時間範圍、變速曲線、插補模式、模型變體、切鏡門檻與倒放狀態）。
     public func computeHash() -> String {
         let remapCanonical: String
         if let timeRemap {
@@ -74,7 +77,8 @@ public struct BakeCacheKeyInput: Sendable, Equatable {
             "remap=\(remapCanonical)",
             "mode=\(mode.rawValue)",
             "variant=\(variant.rawValue)",
-            "threshold=\(thresholdFormatted)"
+            "threshold=\(thresholdFormatted)",
+            "rev=\(isReversed ? 1 : 0)"
         ].joined(separator: "|")
 
         return ArchiveHasher.sha256Hex(Data(payload.utf8))
@@ -124,7 +128,8 @@ public actor BakeCacheManager {
         timeRemap: TimeRemapTrack?,
         mode: FrameInterpolationMode,
         variant: RIFEModelVariant,
-        sceneCutThreshold: Double = SceneCutDetector.defaultThreshold
+        sceneCutThreshold: Double = SceneCutDetector.defaultThreshold,
+        isReversed: Bool = false
     ) -> String {
         BakeCacheKeyInput(
             assetID: assetID,
@@ -132,7 +137,8 @@ public actor BakeCacheManager {
             timeRemap: timeRemap,
             mode: mode,
             variant: variant,
-            sceneCutThreshold: sceneCutThreshold
+            sceneCutThreshold: sceneCutThreshold,
+            isReversed: isReversed
         ).computeHash()
     }
 
