@@ -358,6 +358,9 @@ public struct MetalCanvasView: View {
     @State private var dragLayerID: UUID?
     @State private var dragStartLocalPos: Vec2 = .zero
     @State private var dragStartBounds: LayerBounds?
+    @State private var isDraggingAnchor: Bool = false
+    @State private var anchorDragLayerID: UUID?
+    @State private var anchorDragStartCanvas: Vec2 = .zero
 
     public init(store: EditorStore) {
         self.store = store
@@ -435,6 +438,25 @@ public struct MetalCanvasView: View {
                         .padding(10)
                         .accessibilityLabel(store.isCanvasSnapEnabled ? "關閉畫布磁吸" : "開啟畫布磁吸")
 
+                        if store.isAnchorPointUnlocked {
+                            Button {
+                                store.isAnchorPointUnlocked = false
+                            } label: {
+                                Label("錨點已解鎖", systemImage: "lock.open.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color.yellow)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .overlay(
+                                        Capsule().stroke(Color.yellow.opacity(0.65), lineWidth: 0.75)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.vertical, 10)
+                            .accessibilityLabel("鎖定旋轉錨點")
+                        }
+
                         Spacer()
 
                         if abs(zoomScale - 1.0) > 0.02 {
@@ -495,11 +517,17 @@ public struct MetalCanvasView: View {
                 fallbackCompositionPreview(size: size)
             }
 
-            // 可拖曳選取圖層的透明互動層（單指拖曳移動圖層位置並支援邊緣/中心吸附）
+            // 可拖曳選取圖層或旋轉錨點的透明互動層（解鎖錨點時優先拖曳旋轉錨點並啟用九點磁吸）
             if canDragSelectedLayer {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(layerDragGesture(size: size))
+                if store.isAnchorPointUnlocked {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(anchorDragGesture(size: size))
+                } else {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(layerDragGesture(size: size))
+                }
             }
 
             // 選取圖層真實世界空間外框與中心點
@@ -510,6 +538,13 @@ public struct MetalCanvasView: View {
             // 吸附輔助參考線（四邊 + 水平/垂直中線）
             if !store.activeSnapGuides.isEmpty {
                 snapGuidesOverlay(guides: store.activeSnapGuides, size: size)
+            }
+
+            // 旋轉錨點疊層：僅於「解除錨點鎖定」或「正在旋轉」時顯示，且不隨畫面旋轉
+            if let layer = store.selectedLayer,
+               layer.type != .audio,
+               (store.isAnchorPointUnlocked || store.isActivelyRotating) {
+                rotationAnchorOverlay(layer: layer, size: size)
             }
 
             // Before / After 超分分割對比滑桿疊層
@@ -612,16 +647,187 @@ public struct MetalCanvasView: View {
                 context.stroke(Path(ellipseIn: handleRect), with: .color(strokeColor), lineWidth: 1.2)
             }
 
-            // 中心十字
-            var cross = Path()
-            cross.move(to: CGPoint(x: centerPt.x - 5, y: centerPt.y))
-            cross.addLine(to: CGPoint(x: centerPt.x + 5, y: centerPt.y))
-            cross.move(to: CGPoint(x: centerPt.x, y: centerPt.y - 5))
-            cross.addLine(to: CGPoint(x: centerPt.x, y: centerPt.y + 5))
-            context.stroke(cross, with: .color(strokeColor.opacity(0.9)), lineWidth: 1.1)
+            // 中心十字（旋轉錨點圖示顯示時隱藏以避免視覺重疊）
+            if !(store.isAnchorPointUnlocked || store.isActivelyRotating) {
+                var cross = Path()
+                cross.move(to: CGPoint(x: centerPt.x - 5, y: centerPt.y))
+                cross.addLine(to: CGPoint(x: centerPt.x + 5, y: centerPt.y))
+                cross.move(to: CGPoint(x: centerPt.x, y: centerPt.y - 5))
+                cross.addLine(to: CGPoint(x: centerPt.x, y: centerPt.y + 5))
+                context.stroke(cross, with: .color(strokeColor.opacity(0.9)), lineWidth: 1.1)
+            }
         }
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
+    }
+
+    /// 旋轉錨點圖示：實心圓點＋外圍空心小圓＋上下左右互相垂直延伸超出預覽窗的虛線（不隨圖層旋轉）。
+    private func rotationAnchorOverlay(layer: Layer, size: CGSize) -> some View {
+        let comp = store.activeComposition
+        let compW = max(1.0, Double(comp.width))
+        let compH = max(1.0, Double(comp.height))
+        let scaleX = Double(size.width) / compW
+        let scaleY = Double(size.height) / compH
+        let anchorCanvas = store.rotationAnchorInCanvas(for: layer)
+        let anchorPt = CGPoint(x: anchorCanvas.x * scaleX, y: anchorCanvas.y * scaleY)
+        let snapPoints = store.isAnchorPointUnlocked ? store.mediaAnchorSnapPoints(for: layer) : []
+        let activeSnapKind = store.activeAnchorSnapPoint?.kind
+
+        return ZStack(alignment: .bottom) {
+            Canvas { context, canvasSize in
+                // 1. 解鎖錨點時繪製九點磁吸提示點（僅顯示落於預覽視窗範圍內的基準點）
+                if store.isAnchorPointUnlocked {
+                    let eps = 0.5
+                    for target in snapPoints {
+                        guard target.position.x >= -eps,
+                              target.position.x <= compW + eps,
+                              target.position.y >= -eps,
+                              target.position.y <= compH + eps else {
+                            continue
+                        }
+                        let pt = CGPoint(x: target.position.x * scaleX, y: target.position.y * scaleY)
+                        let isMatched = (target.kind == activeSnapKind)
+                        let dotRadius: CGFloat = isMatched ? 4.0 : 3.0
+                        let dotRect = CGRect(
+                            x: pt.x - dotRadius,
+                            y: pt.y - dotRadius,
+                            width: dotRadius * 2.0,
+                            height: dotRadius * 2.0
+                        )
+                        context.fill(
+                            Path(ellipseIn: dotRect),
+                            with: .color(isMatched ? Color.cyan : Color.white.opacity(0.68))
+                        )
+                        context.stroke(
+                            Path(ellipseIn: dotRect),
+                            with: .color(Color.black.opacity(0.55)),
+                            lineWidth: 1.0
+                        )
+                        if isMatched {
+                            let haloRadius: CGFloat = 7.5
+                            let haloRect = CGRect(
+                                x: pt.x - haloRadius,
+                                y: pt.y - haloRadius,
+                                width: haloRadius * 2.0,
+                                height: haloRadius * 2.0
+                            )
+                            context.stroke(
+                                Path(ellipseIn: haloRect),
+                                with: .color(Color.cyan.opacity(0.95)),
+                                lineWidth: 1.8
+                            )
+                        }
+                    }
+                }
+
+                // 2. 四條互相垂直的虛線，自空心小圓外圍上下左右延伸至超出預覽視窗最大長寬（裁切後無端點穿幫）
+                let rRing: CGFloat = 9.0
+                let rDot: CGFloat = 2.75
+                let rayLength = Swift.max(canvasSize.width, canvasSize.height) * 2.0 + 200.0
+
+                var crossRays = Path()
+                crossRays.move(to: CGPoint(x: anchorPt.x, y: anchorPt.y - rRing))
+                crossRays.addLine(to: CGPoint(x: anchorPt.x, y: anchorPt.y - rRing - rayLength))
+                crossRays.move(to: CGPoint(x: anchorPt.x, y: anchorPt.y + rRing))
+                crossRays.addLine(to: CGPoint(x: anchorPt.x, y: anchorPt.y + rRing + rayLength))
+                crossRays.move(to: CGPoint(x: anchorPt.x - rRing, y: anchorPt.y))
+                crossRays.addLine(to: CGPoint(x: anchorPt.x - rRing - rayLength, y: anchorPt.y))
+                crossRays.move(to: CGPoint(x: anchorPt.x + rRing, y: anchorPt.y))
+                crossRays.addLine(to: CGPoint(x: anchorPt.x + rRing + rayLength, y: anchorPt.y))
+
+                let dashBgStyle = StrokeStyle(lineWidth: 2.2, dash: [6, 4])
+                let dashFgStyle = StrokeStyle(lineWidth: 1.2, dash: [6, 4])
+                context.stroke(crossRays, with: .color(Color.black.opacity(0.45)), style: dashBgStyle)
+                context.stroke(crossRays, with: .color(Color.yellow.opacity(0.95)), style: dashFgStyle)
+
+                // 3. 外圍小空心圓
+                let ringRect = CGRect(
+                    x: anchorPt.x - rRing,
+                    y: anchorPt.y - rRing,
+                    width: rRing * 2.0,
+                    height: rRing * 2.0
+                )
+                context.stroke(Path(ellipseIn: ringRect), with: .color(Color.black.opacity(0.55)), lineWidth: 3.0)
+                context.stroke(Path(ellipseIn: ringRect), with: .color(Color.yellow), lineWidth: 1.6)
+
+                // 4. 中央實心圓點
+                let centerDotRect = CGRect(
+                    x: anchorPt.x - rDot,
+                    y: anchorPt.y - rDot,
+                    width: rDot * 2.0,
+                    height: rDot * 2.0
+                )
+                context.stroke(Path(ellipseIn: centerDotRect), with: .color(Color.black.opacity(0.65)), lineWidth: 1.2)
+                context.fill(Path(ellipseIn: centerDotRect), with: .color(Color.yellow))
+            }
+
+            if isDraggingAnchor {
+                HStack(spacing: 4) {
+                    Text(String(format: "錨點 X: %.0f  Y: %.0f", anchorCanvas.x, anchorCanvas.y))
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(Color.white)
+                    if let snapped = store.activeAnchorSnapPoint {
+                        Text("· \(snapped.kind.displayName)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.yellow)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.yellow.opacity(0.45), lineWidth: 0.75))
+                .padding(.bottom, 10)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+    }
+
+    private func anchorDragGesture(size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 1)
+            .onChanged { value in
+                guard let layer = store.selectedLayer,
+                      !layer.isLocked,
+                      layer.type != .audio,
+                      store.isAnchorPointUnlocked else {
+                    return
+                }
+                let comp = store.activeComposition
+                let compW = max(1.0, Double(comp.width))
+                let compH = max(1.0, Double(comp.height))
+
+                if !isDraggingAnchor || anchorDragLayerID != layer.id {
+                    anchorDragLayerID = layer.id
+                    anchorDragStartCanvas = store.rotationAnchorInCanvas(for: layer)
+                    isDraggingAnchor = true
+                    store.beginAnchorPointDrag(layerID: layer.id)
+                }
+
+                let deltaComp = Vec2(
+                    x: Double(value.translation.width) * (compW / max(Double(size.width), 1.0)),
+                    y: Double(value.translation.height) * (compH / max(Double(size.height), 1.0))
+                )
+                let rawCanvasPoint = Vec2(
+                    x: anchorDragStartCanvas.x + deltaComp.x,
+                    y: anchorDragStartCanvas.y + deltaComp.y
+                )
+                let snapThresholdCompPx = max(
+                    8.0,
+                    (store.canvasSnapThresholdPx * 1.15) * (compW / max(Double(size.width) * Double(zoomScale), 1.0))
+                )
+                store.updateAnchorPointDuringDrag(
+                    layerID: layer.id,
+                    rawCanvasPoint: rawCanvasPoint,
+                    snapThresholdCompPx: snapThresholdCompPx
+                )
+            }
+            .onEnded { _ in
+                if isDraggingAnchor {
+                    store.endAnchorPointDrag()
+                }
+                isDraggingAnchor = false
+                anchorDragLayerID = nil
+            }
     }
 
     private func snapGuidesOverlay(guides: [ViewportSnapGuide], size: CGSize) -> some View {
@@ -817,7 +1023,7 @@ public struct MetalCanvasView: View {
     private var canvasPanGesture: some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { value in
-                guard zoomScale > 1.02, !canDragSelectedLayer, !isDraggingLayer else { return }
+                guard zoomScale > 1.02, !canDragSelectedLayer, !isDraggingLayer, !isDraggingAnchor else { return }
                 panOffset = CGSize(
                     width: lastPanOffset.width + value.translation.width,
                     height: lastPanOffset.height + value.translation.height

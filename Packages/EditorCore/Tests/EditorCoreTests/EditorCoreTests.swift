@@ -225,13 +225,12 @@ final class EditorCoreTests: XCTestCase {
         XCTAssertEqual(bounds.minY, 262.0, accuracy: 1e-6)
         XCTAssertEqual(bounds.maxY, 1012.0, accuracy: 1e-6)
 
-        // Rotated square bounds should expand symmetrically
+        // Rotated square bounds should expand symmetrically around media center
         let rotatedLayer = Layer(
             name: "Rotated",
             type: .solid,
             transform: TransformState(
-                position: AnimatableProperty(staticValue: Vec2(x: 540, y: 960)),
-                anchorPoint: AnimatableProperty(staticValue: Vec2(x: 50, y: 50)),
+                position: AnimatableProperty(staticValue: Vec2(x: 490, y: 910)),
                 rotation: AnimatableProperty(staticValue: 45)
             ),
             payload: .solid(color: .white, width: 100, height: 100)
@@ -607,5 +606,326 @@ final class EditorCoreTests: XCTestCase {
         XCTAssertEqual(decodedLegacy.transform.scale.staticValue, Vec2(x: 135, y: 85))
         XCTAssertEqual(decodedLegacy.transform.scaleX.staticValue, 135.0, accuracy: 1e-6)
         XCTAssertEqual(decodedLegacy.transform.scaleY.staticValue, 85.0, accuracy: 1e-6)
+    }
+
+    func testScalePivotFixedAtMediaCenterIndependentOfRotationAnchor() {
+        // 1. Video layer (auto-fit) with offset rotation anchor and rotation != 0
+        let videoAssetID = UUID()
+        let videoAsset = AssetReference(
+            id: videoAssetID,
+            kind: .video,
+            originalFilename: "sample.mp4",
+            relativePath: "media/sample.mp4",
+            width: 1920,
+            height: 1080
+        )
+        let videoAssets = [videoAssetID: videoAsset]
+        var videoLayer = Layer(
+            name: "VideoPivot",
+            type: .video,
+            transform: TransformState(
+                position: AnimatableProperty(staticValue: Vec2(x: 30, y: -20)),
+                anchorPoint: AnimatableProperty(staticValue: Vec2(x: 420, y: -180)),
+                scale: AnimatableProperty(staticValue: Vec2(x: 100, y: 100)),
+                rotation: AnimatableProperty(staticValue: 37)
+            ),
+            payload: .video(assetID: videoAssetID, sourceDuration: .fromSeconds(5.0))
+        )
+        let videoComp = Composition(width: 1920, height: 1080, layers: [videoLayer])
+        let baseCenter = LayerTransformResolver.worldBounds(
+            for: videoLayer,
+            in: videoComp,
+            assetsByID: videoAssets,
+            at: .zero
+        )
+        for scaleVec in [Vec2(x: 50, y: 50), Vec2(x: 200, y: 200), Vec2(x: 150, y: 75)] {
+            videoLayer.transform.scale.staticValue = scaleVec
+            let updatedComp = Composition(width: 1920, height: 1080, layers: [videoLayer])
+            let scaledBounds = LayerTransformResolver.worldBounds(
+                for: videoLayer,
+                in: updatedComp,
+                assetsByID: videoAssets,
+                at: .zero
+            )
+            XCTAssertEqual(scaledBounds.centerX, baseCenter.centerX, accuracy: 1e-5)
+            XCTAssertEqual(scaledBounds.centerY, baseCenter.centerY, accuracy: 1e-5)
+        }
+
+        // 2. Image layer (auto-fit) with offset rotation anchor and rotation != 0
+        let imageAssetID = UUID()
+        let imageAsset = AssetReference(
+            id: imageAssetID,
+            kind: .image,
+            originalFilename: "photo.png",
+            relativePath: "media/photo.png",
+            width: 1080,
+            height: 1920
+        )
+        let imageAssets = [imageAssetID: imageAsset]
+        var imageLayer = Layer(
+            name: "ImagePivot",
+            type: .image,
+            transform: TransformState(
+                anchorPoint: AnimatableProperty(staticValue: Vec2(x: -250, y: 310)),
+                scale: AnimatableProperty(staticValue: Vec2(x: 100, y: 100)),
+                rotation: AnimatableProperty(staticValue: -60)
+            ),
+            payload: .image(assetID: imageAssetID)
+        )
+        let imageComp = Composition(width: 1920, height: 1080, layers: [imageLayer])
+        let imageBaseCenter = LayerTransformResolver.worldBounds(
+            for: imageLayer,
+            in: imageComp,
+            assetsByID: imageAssets,
+            at: .zero
+        )
+        imageLayer.transform.scale.staticValue = Vec2(x: 180, y: 60)
+        let scaledImageBounds = LayerTransformResolver.worldBounds(
+            for: imageLayer,
+            in: Composition(width: 1920, height: 1080, layers: [imageLayer]),
+            assetsByID: imageAssets,
+            at: .zero
+        )
+        XCTAssertEqual(scaledImageBounds.centerX, imageBaseCenter.centerX, accuracy: 1e-5)
+        XCTAssertEqual(scaledImageBounds.centerY, imageBaseCenter.centerY, accuracy: 1e-5)
+
+        // 3. Solid layer (non-auto-fit) scales strictly around its media center even with offset anchor
+        var solidLayer = Layer(
+            name: "SolidPivot",
+            type: .solid,
+            transform: TransformState(
+                position: AnimatableProperty(staticValue: Vec2(x: 200, y: 150)),
+                anchorPoint: AnimatableProperty(staticValue: Vec2(x: 150, y: -90)),
+                scale: AnimatableProperty(staticValue: Vec2(x: 100, y: 100)),
+                rotation: AnimatableProperty(staticValue: 25)
+            ),
+            payload: .solid(color: .white, width: 400, height: 200)
+        )
+        let solidComp = Composition(width: 1920, height: 1080, layers: [solidLayer])
+        let solidBaseCenter = LayerTransformResolver.worldBounds(
+            for: solidLayer,
+            in: solidComp,
+            assetsByID: [:],
+            at: .zero
+        )
+        solidLayer.transform.scale.staticValue = Vec2(x: 200, y: 50)
+        let scaledSolidBounds = LayerTransformResolver.worldBounds(
+            for: solidLayer,
+            in: Composition(width: 1920, height: 1080, layers: [solidLayer]),
+            assetsByID: [:],
+            at: .zero
+        )
+        XCTAssertEqual(scaledSolidBounds.centerX, solidBaseCenter.centerX, accuracy: 1e-5)
+        XCTAssertEqual(scaledSolidBounds.centerY, solidBaseCenter.centerY, accuracy: 1e-5)
+    }
+
+    func testCustomRotationAnchorStaysFixedDuringRotationAndCompensatesOnMove() {
+        var layer = Layer(
+            name: "CustomAnchorSolid",
+            type: .solid,
+            transform: TransformState(
+                position: AnimatableProperty(staticValue: Vec2(x: 400, y: 300))
+            ),
+            payload: .solid(color: .white, width: 200, height: 100)
+        )
+        var comp = Composition(width: 1920, height: 1080, layers: [layer])
+        // Unrotated bounds: [400..600] x [300..400], top-right corner = (600, 300)
+        let topRightTarget = Vec2(x: 600, y: 300)
+        let moveToTR = LayerTransformResolver.resolveAnchorMove(
+            toWorldPoint: topRightTarget,
+            for: layer,
+            in: comp,
+            assetsByID: [:],
+            at: .zero
+        )
+        layer.transform.anchorPoint.staticValue = moveToTR.anchorPoint
+        layer.transform.position.staticValue = moveToTR.position
+
+        for angle in [0.0, 45.0, 90.0, 180.0] {
+            layer.transform.rotation.staticValue = angle
+            comp = Composition(width: 1920, height: 1080, layers: [layer])
+            let anchorWorld = LayerTransformResolver.rotationAnchorInWorld(
+                for: layer,
+                in: comp,
+                assetsByID: [:],
+                at: .zero
+            )
+            XCTAssertEqual(anchorWorld.x, topRightTarget.x, accuracy: 1e-6)
+            XCTAssertEqual(anchorWorld.y, topRightTarget.y, accuracy: 1e-6)
+
+            let bounds = LayerTransformResolver.worldBounds(
+                for: layer,
+                in: comp,
+                assetsByID: [:],
+                at: .zero
+            )
+            // Corner index 1 is top-right
+            XCTAssertEqual(bounds.corners[1].x, topRightTarget.x, accuracy: 1e-5)
+            XCTAssertEqual(bounds.corners[1].y, topRightTarget.y, accuracy: 1e-5)
+        }
+
+        // Move anchor while rotated (90 deg) -> layer corners must NOT visually jump
+        layer.transform.rotation.staticValue = 90.0
+        comp = Composition(width: 1920, height: 1080, layers: [layer])
+        let beforeMoveBounds = LayerTransformResolver.worldBounds(
+            for: layer,
+            in: comp,
+            assetsByID: [:],
+            at: .zero
+        )
+        let newAnchorTarget = Vec2(x: 820, y: 540)
+        let compensated = LayerTransformResolver.resolveAnchorMove(
+            toWorldPoint: newAnchorTarget,
+            for: layer,
+            in: comp,
+            assetsByID: [:],
+            at: .zero
+        )
+        layer.transform.anchorPoint.staticValue = compensated.anchorPoint
+        layer.transform.position.staticValue = compensated.position
+        comp = Composition(width: 1920, height: 1080, layers: [layer])
+
+        let afterMoveBounds = LayerTransformResolver.worldBounds(
+            for: layer,
+            in: comp,
+            assetsByID: [:],
+            at: .zero
+        )
+        for i in 0..<4 {
+            XCTAssertEqual(afterMoveBounds.corners[i].x, beforeMoveBounds.corners[i].x, accuracy: 1e-5)
+            XCTAssertEqual(afterMoveBounds.corners[i].y, beforeMoveBounds.corners[i].y, accuracy: 1e-5)
+        }
+        let updatedAnchorWorld = LayerTransformResolver.rotationAnchorInWorld(
+            for: layer,
+            in: comp,
+            assetsByID: [:],
+            at: .zero
+        )
+        XCTAssertEqual(updatedAnchorWorld.x, newAnchorTarget.x, accuracy: 1e-6)
+        XCTAssertEqual(updatedAnchorWorld.y, newAnchorTarget.y, accuracy: 1e-6)
+    }
+
+    func testNineAnchorSnapPointsAndViewportBoundsClamping() {
+        let layer = Layer(
+            name: "SnapSolid",
+            type: .solid,
+            transform: TransformState(
+                position: AnimatableProperty(staticValue: Vec2(x: 400, y: 300))
+            ),
+            payload: .solid(color: .white, width: 200, height: 100)
+        )
+        let comp = Composition(width: 1920, height: 1080, layers: [layer])
+        let points = LayerTransformResolver.mediaAnchorSnapPoints(
+            for: layer,
+            in: comp,
+            assetsByID: [:],
+            at: .zero
+        )
+        XCTAssertEqual(points.count, 9)
+        XCTAssertEqual(Set(points.map(\.kind)), Set(AnchorSnapPoint.Kind.allCases))
+
+        // Verify exact snapping to all 9 points
+        for target in points {
+            let near = Vec2(x: target.position.x + 5.0, y: target.position.y - 4.0)
+            let snapped = AnchorSnapEngine.snap2D(
+                point: near,
+                targets: points,
+                compositionWidth: 1920,
+                compositionHeight: 1080,
+                threshold: 12.0
+            )
+            XCTAssertEqual(snapped.snappedTarget?.kind, target.kind)
+            XCTAssertEqual(snapped.point.x, target.position.x, accuracy: 1e-6)
+            XCTAssertEqual(snapped.point.y, target.position.y, accuracy: 1e-6)
+        }
+
+        // Verify rotated layer still produces 9 distinct media points matching rotated corners/midpoints
+        let rotatedLayer = Layer(
+            name: "RotatedSnapSolid",
+            type: .solid,
+            transform: TransformState(
+                position: AnimatableProperty(staticValue: Vec2(x: 400, y: 300)),
+                rotation: AnimatableProperty(staticValue: 45)
+            ),
+            payload: .solid(color: .white, width: 200, height: 100)
+        )
+        let rotComp = Composition(width: 1920, height: 1080, layers: [rotatedLayer])
+        let rotPoints = LayerTransformResolver.mediaAnchorSnapPoints(
+            for: rotatedLayer,
+            in: rotComp,
+            assetsByID: [:],
+            at: .zero
+        )
+        XCTAssertEqual(rotPoints.count, 9)
+        XCTAssertEqual(Set(rotPoints.map(\.kind)).count, 9)
+        let rotBounds = LayerTransformResolver.worldBounds(
+            for: rotatedLayer,
+            in: rotComp,
+            assetsByID: [:],
+            at: .zero
+        )
+        let rotTL = rotPoints.first { $0.kind == .topLeft }!
+        XCTAssertEqual(rotTL.position.x, rotBounds.corners[0].x, accuracy: 1e-6)
+        XCTAssertEqual(rotTL.position.y, rotBounds.corners[0].y, accuracy: 1e-6)
+
+        // Viewport clamping: out-of-range inputs stay strictly within [0, compW] x [0, compH]
+        let clampedLow = AnchorSnapEngine.snap2D(
+            point: Vec2(x: -500, y: -200),
+            targets: points,
+            compositionWidth: 1920,
+            compositionHeight: 1080,
+            threshold: 12.0
+        )
+        XCTAssertEqual(clampedLow.point, Vec2(x: 0, y: 0))
+
+        let clampedHigh = AnchorSnapEngine.snap2D(
+            point: Vec2(x: 5000, y: 9000),
+            targets: points,
+            compositionWidth: 1920,
+            compositionHeight: 1080,
+            threshold: 12.0
+        )
+        XCTAssertEqual(clampedHigh.point, Vec2(x: 1920, y: 1080))
+
+        // Offscreen snap targets MUST NOT be snapped to
+        let offscreenTargets = [
+            AnchorSnapPoint(kind: .topLeft, position: Vec2(x: -5, y: 200)),
+            AnchorSnapPoint(kind: .bottomRight, position: Vec2(x: 1930, y: 900))
+        ]
+        let noOffscreenSnap = AnchorSnapEngine.snap2D(
+            point: Vec2(x: 2, y: 200),
+            targets: offscreenTargets,
+            compositionWidth: 1920,
+            compositionHeight: 1080,
+            threshold: 15.0
+        )
+        XCTAssertNil(noOffscreenSnap.snappedTarget)
+        XCTAssertEqual(noOffscreenSnap.point, Vec2(x: 2, y: 200))
+
+        // snapAxis: snaps along X and Y independently and clamps to viewport
+        let axisX = AnchorSnapEngine.snapAxis(
+            currentPoint: Vec2(x: 410, y: 350),
+            isY: false,
+            rawValue: 494,
+            targets: points,
+            compositionWidth: 1920,
+            compositionHeight: 1080,
+            threshold: 12.0
+        )
+        XCTAssertEqual(axisX.point.x, 500.0, accuracy: 1e-6)
+        XCTAssertEqual(axisX.point.y, 350.0, accuracy: 1e-6)
+        XCTAssertEqual(axisX.snappedTarget?.kind, .center)
+
+        let axisYClamped = AnchorSnapEngine.snapAxis(
+            currentPoint: Vec2(x: 500, y: 350),
+            isY: true,
+            rawValue: 2000,
+            targets: points,
+            compositionWidth: 1920,
+            compositionHeight: 1080,
+            threshold: 12.0
+        )
+        XCTAssertEqual(axisYClamped.point.x, 500.0, accuracy: 1e-6)
+        XCTAssertEqual(axisYClamped.point.y, 1080.0, accuracy: 1e-6)
     }
 }

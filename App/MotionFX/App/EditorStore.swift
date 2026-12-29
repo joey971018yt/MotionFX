@@ -135,7 +135,14 @@ public final class EditorStore {
 
     public var playheadTime: RationalTime
     public var isPlaying: Bool
-    public var selectedLayerID: UUID?
+    public var selectedLayerID: UUID? {
+        didSet {
+            if selectedLayerID != oldValue {
+                isActivelyRotating = false
+                activeAnchorSnapPoint = nil
+            }
+        }
+    }
     public var selectedLayer: Layer? {
         _ = documentRevision
         guard let id = selectedLayerID else { return nil }
@@ -183,12 +190,25 @@ public final class EditorStore {
         didSet {
             if !isCanvasSnapEnabled {
                 lastScalarSnapKey = nil
+                activeAnchorSnapPoint = nil
                 clearActiveSnapGuides()
             }
         }
     }
     public var canvasSnapThresholdPx: Double = 14.0
     public var activeSnapGuides: [ViewportSnapGuide] = []
+    /// 解除旋轉錨點鎖定後，可於控制面板滑桿、手動輸入或畫布拖曳自訂旋轉錨點。
+    public var isAnchorPointUnlocked: Bool = false {
+        didSet {
+            if !isAnchorPointUnlocked {
+                activeAnchorSnapPoint = nil
+            }
+        }
+    }
+    /// 正在執行旋轉操作時為 true，用於在錨點鎖定狀態下暫時顯示旋轉錨點圖示。
+    public var isActivelyRotating: Bool = false
+    /// 目前旋轉錨點拖曳／滑桿調整所磁吸命中的九點基準點。
+    public var activeAnchorSnapPoint: AnchorSnapPoint?
     public var inspectorOpenNonce: Int = 0
 
     // MARK: - Shared Backend Actors
@@ -611,14 +631,17 @@ public final class EditorStore {
     }
 
     public func resetTransform(layerID: UUID) {
+        let localPlayhead = playheadTime
         document.mutate(label: "重置幾何變換") { proj in
             guard let cIdx = Self.activeCompositionIndex(in: proj),
                   let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
                 return
             }
+            let localTime = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
             proj.compositions[cIdx].layers[lIdx].transform.position.staticValue = Vec2(x: 0, y: 0)
             proj.compositions[cIdx].layers[lIdx].transform.positionX.staticValue = 0
             proj.compositions[cIdx].layers[lIdx].transform.positionY.staticValue = 0
+            Self.applyAnchorPoint(Vec2(x: 0, y: 0), to: &proj.compositions[cIdx].layers[lIdx].transform, localTime: localTime)
             proj.compositions[cIdx].layers[lIdx].transform.scale.staticValue = Vec2(x: 100, y: 100)
             proj.compositions[cIdx].layers[lIdx].transform.scaleX.staticValue = 100
             proj.compositions[cIdx].layers[lIdx].transform.scaleY.staticValue = 100
@@ -626,6 +649,7 @@ public final class EditorStore {
             proj.compositions[cIdx].layers[lIdx].transform.opacity.staticValue = 100
         }
         lastScalarSnapKey = nil
+        activeAnchorSnapPoint = nil
         clearActiveSnapGuides()
         documentRevision &+= 1
         syncCurrentProjectInLobby()
@@ -786,6 +810,8 @@ public final class EditorStore {
     public func endTransformSliderEdit() {
         clearActiveSnapGuides()
         lastScalarSnapKey = nil
+        activeAnchorSnapPoint = nil
+        isActivelyRotating = false
         isTransformSliderEditing = false
         document.commitContinuousEdit()
         documentRevision &+= 1
@@ -1077,6 +1103,356 @@ public final class EditorStore {
     public func endLayerPositionDrag() {
         clearActiveSnapGuides()
         document.commitContinuousEdit()
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    // MARK: - Rotation Anchor Point (Customizable with 9-Point Snap & Viewport Clamping)
+
+    public func rotationAnchorInCanvas(for layer: Layer) -> Vec2 {
+        let comp = activeComposition
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        let worldPt = LayerTransformResolver.rotationAnchorInWorld(
+            for: layer,
+            in: comp,
+            assetsByID: assetsByID,
+            allCompositions: project.compositions,
+            at: playheadTime
+        )
+        return LayerTransformResolver.clampedAnchorToComposition(
+            worldPt,
+            compositionWidth: Double(comp.width),
+            compositionHeight: Double(comp.height)
+        )
+    }
+
+    public func mediaAnchorSnapPoints(for layer: Layer) -> [AnchorSnapPoint] {
+        let comp = activeComposition
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        return LayerTransformResolver.mediaAnchorSnapPoints(
+            for: layer,
+            in: comp,
+            assetsByID: assetsByID,
+            allCompositions: project.compositions,
+            at: playheadTime
+        )
+    }
+
+    public func isRotationAnchorAtMediaCenter(for layer: Layer) -> Bool {
+        let localTime = playheadTime - layer.startTime
+        let anchor = layer.transform.anchorPoint.evaluate(at: localTime)
+        return abs(anchor.x) < 1e-2 && abs(anchor.y) < 1e-2
+    }
+
+    public func beginAnchorPointDrag(layerID: UUID) {
+        _ = layerID
+        lastScalarSnapKey = nil
+        activeAnchorSnapPoint = nil
+        document.beginContinuousEdit(label: "調整旋轉錨點")
+    }
+
+    public func updateAnchorPointDuringDrag(
+        layerID: UUID,
+        rawCanvasPoint: Vec2,
+        snapThresholdCompPx: Double
+    ) {
+        let comp = activeComposition
+        let compW = max(1.0, Double(comp.width))
+        let compH = max(1.0, Double(comp.height))
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        let localPlayhead = playheadTime
+        guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
+
+        let targetPoint: Vec2
+        if isCanvasSnapEnabled {
+            let targets = LayerTransformResolver.mediaAnchorSnapPoints(
+                for: layer,
+                in: comp,
+                assetsByID: assetsByID,
+                allCompositions: project.compositions,
+                at: localPlayhead
+            )
+            let snapResult = AnchorSnapEngine.snap2D(
+                point: rawCanvasPoint,
+                targets: targets,
+                compositionWidth: compW,
+                compositionHeight: compH,
+                threshold: snapThresholdCompPx
+            )
+            targetPoint = snapResult.point
+            if let snapped = snapResult.snappedTarget {
+                let key = "anchor_\(snapped.kind.rawValue)"
+                if lastScalarSnapKey != key {
+                    triggerLightSnapHaptic()
+                    lastScalarSnapKey = key
+                }
+                activeAnchorSnapPoint = snapped
+            } else {
+                lastScalarSnapKey = nil
+                activeAnchorSnapPoint = nil
+            }
+        } else {
+            targetPoint = LayerTransformResolver.clampedAnchorToComposition(
+                rawCanvasPoint,
+                compositionWidth: compW,
+                compositionHeight: compH
+            )
+            lastScalarSnapKey = nil
+            activeAnchorSnapPoint = nil
+        }
+
+        let resolved = LayerTransformResolver.resolveAnchorMove(
+            toWorldPoint: targetPoint,
+            for: layer,
+            in: comp,
+            assetsByID: assetsByID,
+            allCompositions: project.compositions,
+            at: localPlayhead
+        )
+        let rotDeg = layer.transform.rotation.evaluate(at: localPlayhead - layer.startTime)
+        let needsPositionComp = abs(rotDeg) >= 1e-6
+
+        document.applyContinuousEdit { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            let localTime = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
+            Self.applyAnchorPoint(
+                resolved.anchorPoint,
+                to: &proj.compositions[cIdx].layers[lIdx].transform,
+                localTime: localTime
+            )
+            if needsPositionComp {
+                Self.applyPosition(
+                    resolved.position,
+                    to: &proj.compositions[cIdx].layers[lIdx].transform,
+                    localTime: localTime
+                )
+            }
+        }
+        documentRevision &+= 1
+    }
+
+    public func endAnchorPointDrag() {
+        activeAnchorSnapPoint = nil
+        lastScalarSnapKey = nil
+        document.commitContinuousEdit()
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func updateRotationAnchorAxisWithSnap(
+        layerID: UUID,
+        isY: Bool,
+        rawValue: Double
+    ) {
+        guard rawValue.isFinite else { return }
+        let comp = activeComposition
+        let compW = max(1.0, Double(comp.width))
+        let compH = max(1.0, Double(comp.height))
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        let localPlayhead = playheadTime
+        guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
+
+        let currentCanvas = rotationAnchorInCanvas(for: layer)
+        let targetPoint: Vec2
+        if isCanvasSnapEnabled {
+            let targets = LayerTransformResolver.mediaAnchorSnapPoints(
+                for: layer,
+                in: comp,
+                assetsByID: assetsByID,
+                allCompositions: project.compositions,
+                at: localPlayhead
+            )
+            let threshold = max(6.0, (isY ? compH : compW) * 0.014)
+            let snapResult = AnchorSnapEngine.snapAxis(
+                currentPoint: currentCanvas,
+                isY: isY,
+                rawValue: rawValue,
+                targets: targets,
+                compositionWidth: compW,
+                compositionHeight: compH,
+                threshold: threshold
+            )
+            targetPoint = snapResult.point
+            if let snapped = snapResult.snappedTarget {
+                let key = "anchor_axis_\(isY ? "y" : "x")_\(snapped.kind.rawValue)"
+                if lastScalarSnapKey != key {
+                    triggerLightSnapHaptic()
+                    lastScalarSnapKey = key
+                }
+                activeAnchorSnapPoint = snapped
+            } else {
+                lastScalarSnapKey = nil
+                activeAnchorSnapPoint = nil
+            }
+        } else {
+            let candidate = isY
+                ? Vec2(x: currentCanvas.x, y: rawValue)
+                : Vec2(x: rawValue, y: currentCanvas.y)
+            targetPoint = LayerTransformResolver.clampedAnchorToComposition(
+                candidate,
+                compositionWidth: compW,
+                compositionHeight: compH
+            )
+            lastScalarSnapKey = nil
+            activeAnchorSnapPoint = nil
+        }
+
+        let resolved = LayerTransformResolver.resolveAnchorMove(
+            toWorldPoint: targetPoint,
+            for: layer,
+            in: comp,
+            assetsByID: assetsByID,
+            allCompositions: project.compositions,
+            at: localPlayhead
+        )
+        let rotDeg = layer.transform.rotation.evaluate(at: localPlayhead - layer.startTime)
+        let needsPositionComp = abs(rotDeg) >= 1e-6
+
+        applyTransformSliderMutation(label: isY ? "調整旋轉錨點 Y" : "調整旋轉錨點 X") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            let localTime = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
+            Self.applyAnchorPoint(
+                resolved.anchorPoint,
+                to: &proj.compositions[cIdx].layers[lIdx].transform,
+                localTime: localTime
+            )
+            if needsPositionComp {
+                Self.applyPosition(
+                    resolved.position,
+                    to: &proj.compositions[cIdx].layers[lIdx].transform,
+                    localTime: localTime
+                )
+            }
+        }
+    }
+
+    public func setRotationAnchorManual(layerID: UUID, x: Double?, y: Double?) {
+        let comp = activeComposition
+        let compW = max(1.0, Double(comp.width))
+        let compH = max(1.0, Double(comp.height))
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        let localPlayhead = playheadTime
+        guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
+
+        let currentCanvas = rotationAnchorInCanvas(for: layer)
+        let nextX = (x?.isFinite == true ? x! : currentCanvas.x).clamped(to: 0.0...compW)
+        let nextY = (y?.isFinite == true ? y! : currentCanvas.y).clamped(to: 0.0...compH)
+        let targetPoint = Vec2(x: nextX, y: nextY)
+
+        let resolved = LayerTransformResolver.resolveAnchorMove(
+            toWorldPoint: targetPoint,
+            for: layer,
+            in: comp,
+            assetsByID: assetsByID,
+            allCompositions: project.compositions,
+            at: localPlayhead
+        )
+        let rotDeg = layer.transform.rotation.evaluate(at: localPlayhead - layer.startTime)
+        let needsPositionComp = abs(rotDeg) >= 1e-6
+
+        document.mutate(label: "手動設定旋轉錨點") { proj in
+            guard let cIdx = Self.activeCompositionIndex(in: proj),
+                  let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                return
+            }
+            let localTime = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
+            Self.applyAnchorPoint(
+                resolved.anchorPoint,
+                to: &proj.compositions[cIdx].layers[lIdx].transform,
+                localTime: localTime
+            )
+            if needsPositionComp {
+                Self.applyPosition(
+                    resolved.position,
+                    to: &proj.compositions[cIdx].layers[lIdx].transform,
+                    localTime: localTime
+                )
+            }
+        }
+        activeAnchorSnapPoint = nil
+        lastScalarSnapKey = nil
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    public func resetRotationAnchor(layerID: UUID) {
+        let comp = activeComposition
+        let compW = max(1.0, Double(comp.width))
+        let compH = max(1.0, Double(comp.height))
+        let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
+        let localPlayhead = playheadTime
+        guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
+
+        let localTime = localPlayhead - layer.startTime
+        let rotDeg = layer.transform.rotation.evaluate(at: localTime)
+
+        if abs(rotDeg) < 1e-6 {
+            document.mutate(label: "重置旋轉錨點") { proj in
+                guard let cIdx = Self.activeCompositionIndex(in: proj),
+                      let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                    return
+                }
+                let lt = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
+                Self.applyAnchorPoint(Vec2(x: 0, y: 0), to: &proj.compositions[cIdx].layers[lIdx].transform, localTime: lt)
+            }
+        } else {
+            let sourceSize = LayerTransformResolver.logicalSize(
+                for: layer,
+                in: comp,
+                assetsByID: assetsByID,
+                allCompositions: project.compositions
+            )
+            let contentMatrix = LayerTransformResolver.contentToWorldMatrix(
+                for: layer,
+                in: comp,
+                sourceSize: sourceSize,
+                at: localPlayhead
+            )
+            let uncroppedCenter = contentMatrix.transformPoint(
+                Vec2(x: sourceSize.x * 0.5, y: sourceSize.y * 0.5)
+            )
+            let clampedCenter = LayerTransformResolver.clampedAnchorToComposition(
+                uncroppedCenter,
+                compositionWidth: compW,
+                compositionHeight: compH
+            )
+            let resolved = LayerTransformResolver.resolveAnchorMove(
+                toWorldPoint: clampedCenter,
+                for: layer,
+                in: comp,
+                assetsByID: assetsByID,
+                allCompositions: project.compositions,
+                at: localPlayhead
+            )
+            document.mutate(label: "重置旋轉錨點") { proj in
+                guard let cIdx = Self.activeCompositionIndex(in: proj),
+                      let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
+                    return
+                }
+                let lt = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
+                Self.applyAnchorPoint(
+                    resolved.anchorPoint,
+                    to: &proj.compositions[cIdx].layers[lIdx].transform,
+                    localTime: lt
+                )
+                Self.applyPosition(
+                    resolved.position,
+                    to: &proj.compositions[cIdx].layers[lIdx].transform,
+                    localTime: lt
+                )
+            }
+        }
+        activeAnchorSnapPoint = nil
+        lastScalarSnapKey = nil
         documentRevision &+= 1
         syncCurrentProjectInLobby()
         scheduleAutoSave()
@@ -1429,6 +1805,17 @@ public final class EditorStore {
             return true
         }
         return false
+    }
+
+    private static func applyAnchorPoint(_ newAnchor: Vec2, to transform: inout TransformState, localTime: RationalTime) {
+        if transform.anchorPoint.keyframes.isEmpty {
+            transform.anchorPoint.staticValue = newAnchor
+        } else if let idx = transform.anchorPoint.keyframes.firstIndex(where: { abs($0.time.seconds - localTime.seconds) < 0.005 }) {
+            transform.anchorPoint.keyframes[idx].value = newAnchor
+            transform.anchorPoint.staticValue = newAnchor
+        } else {
+            transform.anchorPoint.staticValue = newAnchor
+        }
     }
 
     private static func applyPosition(_ newPos: Vec2, to transform: inout TransformState, localTime: RationalTime) {
@@ -2567,6 +2954,8 @@ public final class EditorStore {
         isSuppressingAutoSave = true
         isTransformSliderEditing = false
         isLayerTrimming = false
+        isActivelyRotating = false
+        activeAnchorSnapPoint = nil
         lastScalarSnapKey = nil
         clearActiveSnapGuides()
         document = EditorDocument(project: target)

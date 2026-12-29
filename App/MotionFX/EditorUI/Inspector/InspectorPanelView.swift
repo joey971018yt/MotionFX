@@ -11,12 +11,20 @@ import SwiftUI
 public struct InspectorPanelView: View {
     @Bindable private var store: EditorStore
 
+    private enum AnchorInputField: Hashable {
+        case x
+        case y
+    }
+
     @State private var effectSearchQuery: String = ""
     @State private var selectedCategory: EffectCategory?
     @State private var showEffectPicker: Bool = false
     @State private var shareFeedbackMessage: String?
     @State private var activeTimingDragMaxDuration: Double?
     @State private var isDraggingInPointSlider: Bool = false
+    @State private var anchorXText: String = ""
+    @State private var anchorYText: String = ""
+    @FocusState private var focusedAnchorField: AnchorInputField?
 
     public init(store: EditorStore) {
         self.store = store
@@ -51,6 +59,15 @@ public struct InspectorPanelView: View {
         .onChange(of: store.selectedLayerID) { _, _ in
             activeTimingDragMaxDuration = nil
             isDraggingInPointSlider = false
+            focusedAnchorField = nil
+            if let layer = store.selectedLayer, layer.type != .audio {
+                syncAnchorInputFields(from: store.rotationAnchorInCanvas(for: layer))
+            }
+        }
+        .onChange(of: store.isAnchorPointUnlocked) { _, unlocked in
+            if !unlocked {
+                focusedAnchorField = nil
+            }
         }
     }
 
@@ -705,6 +722,9 @@ public struct InspectorPanelView: View {
                     Text("縮放")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
+                    Text("基準：素材中心")
+                        .font(.caption2)
+                        .foregroundStyle(Color.white.opacity(0.5))
                     Spacer()
                     if !layer.transform.separateScaleDimensions && !layer.transform.uniformScaleLocked {
                         Button {
@@ -889,12 +909,18 @@ public struct InspectorPanelView: View {
                     },
                     onEditingChanged: { editing in
                         if editing {
+                            store.isActivelyRotating = true
                             store.beginTransformSliderEdit(label: "調整旋轉")
                         } else {
+                            store.isActivelyRotating = false
                             store.endTransformSliderEdit()
                         }
                     }
                 )
+
+                if layer.type != .audio {
+                    rotationAnchorSection(layer: layer)
+                }
 
                 numericSliderRow(
                     label: "不透明度",
@@ -943,6 +969,198 @@ public struct InspectorPanelView: View {
         }
         .padding(12)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func rotationAnchorSection(layer: Layer) -> some View {
+        let comp = store.activeComposition
+        let compW = max(1.0, Double(comp.width))
+        let compH = max(1.0, Double(comp.height))
+        let anchorCanvas = store.rotationAnchorInCanvas(for: layer)
+        let isAtCenter = store.isRotationAnchorAtMediaCenter(for: layer)
+        let isUnlocked = store.isAnchorPointUnlocked
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label("旋轉錨點", systemImage: "scope")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.white.opacity(0.85))
+                Spacer()
+                Button {
+                    focusedAnchorField = nil
+                    store.resetRotationAnchor(layerID: layer.id)
+                } label: {
+                    Label("重置", systemImage: "arrow.counterclockwise")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .tint(.yellow)
+                .disabled(isAtCenter)
+                .accessibilityLabel("重置旋轉錨點至素材中心")
+
+                Toggle(isOn: $store.isAnchorPointUnlocked) {
+                    Label(
+                        isUnlocked ? "已解鎖" : "解除鎖定",
+                        systemImage: isUnlocked ? "lock.open.fill" : "lock.fill"
+                    )
+                    .font(.caption2.weight(.semibold))
+                }
+                .toggleStyle(.button)
+                .controlSize(.mini)
+                .tint(isUnlocked ? .yellow : .gray)
+                .accessibilityLabel(isUnlocked ? "鎖定旋轉錨點" : "解除旋轉錨點鎖定")
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                numericSliderRow(
+                    label: "錨點 X",
+                    value: Binding(
+                        get: { anchorCanvas.x.clamped(to: 0.0...compW) },
+                        set: { v in
+                            store.updateRotationAnchorAxisWithSnap(layerID: layer.id, isY: false, rawValue: v)
+                        }
+                    ),
+                    range: 0...compW,
+                    unit: "px",
+                    onEditingChanged: { editing in
+                        if editing {
+                            store.beginTransformSliderEdit(label: "調整旋轉錨點 X")
+                        } else {
+                            store.endTransformSliderEdit()
+                        }
+                    }
+                )
+
+                numericSliderRow(
+                    label: "錨點 Y",
+                    value: Binding(
+                        get: { anchorCanvas.y.clamped(to: 0.0...compH) },
+                        set: { v in
+                            store.updateRotationAnchorAxisWithSnap(layerID: layer.id, isY: true, rawValue: v)
+                        }
+                    ),
+                    range: 0...compH,
+                    unit: "px",
+                    onEditingChanged: { editing in
+                        if editing {
+                            store.beginTransformSliderEdit(label: "調整旋轉錨點 Y")
+                        } else {
+                            store.endTransformSliderEdit()
+                        }
+                    }
+                )
+
+                HStack(spacing: 6) {
+                    anchorAxisTextField(axis: "X", text: $anchorXText, field: .x, layerID: layer.id)
+                    anchorAxisTextField(axis: "Y", text: $anchorYText, field: .y, layerID: layer.id)
+                    Button("套用") {
+                        commitAnchorManualInput(layerID: layer.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(.yellow)
+                }
+            }
+            .disabled(!isUnlocked)
+            .opacity(isUnlocked ? 1.0 : 0.5)
+
+            HStack(spacing: 4) {
+                Text("範圍：0–\(comp.width) × 0–\(comp.height) px")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.45))
+                if let snapped = store.activeAnchorSnapPoint {
+                    Text("· 已吸附：\(snapped.kind.displayName)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.yellow)
+                } else if !isUnlocked {
+                    Text("· 開啟「解除鎖定」後可拖曳畫布或輸入座標")
+                        .font(.caption2)
+                        .foregroundStyle(Color.white.opacity(0.45))
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isUnlocked ? Color.yellow.opacity(0.08) : Color.white.opacity(0.03))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(isUnlocked ? Color.yellow.opacity(0.35) : Color.white.opacity(0.07), lineWidth: 0.75)
+        )
+        .onAppear {
+            syncAnchorInputFields(from: anchorCanvas)
+        }
+        .onChange(of: anchorCanvas) { _, newValue in
+            if focusedAnchorField == nil {
+                syncAnchorInputFields(from: newValue)
+            }
+        }
+        .onChange(of: focusedAnchorField) { oldField, newField in
+            if oldField != nil && newField == nil {
+                commitAnchorManualInput(layerID: layer.id)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func anchorAxisTextField(
+        axis: String,
+        text: Binding<String>,
+        field: AnchorInputField,
+        layerID: UUID
+    ) -> some View {
+        HStack(spacing: 4) {
+            Text(axis)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(Color.white.opacity(0.65))
+            #if canImport(UIKit)
+            TextField(axis, text: text)
+                .font(.system(size: 11, design: .monospaced))
+                .textFieldStyle(.roundedBorder)
+                .keyboardType(.decimalPad)
+                .focused($focusedAnchorField, equals: field)
+                .onSubmit {
+                    commitAnchorManualInput(layerID: layerID)
+                }
+            #else
+            TextField(axis, text: text)
+                .font(.system(size: 11, design: .monospaced))
+                .textFieldStyle(.roundedBorder)
+                .focused($focusedAnchorField, equals: field)
+                .onSubmit {
+                    commitAnchorManualInput(layerID: layerID)
+                }
+            #endif
+        }
+    }
+
+    private func syncAnchorInputFields(from point: Vec2) {
+        anchorXText = String(format: "%.1f", point.x)
+        anchorYText = String(format: "%.1f", point.y)
+    }
+
+    private func commitAnchorManualInput(layerID: UUID) {
+        guard let layer = store.activeComposition.layers.first(where: { $0.id == layerID }) else {
+            focusedAnchorField = nil
+            return
+        }
+        let comp = store.activeComposition
+        let compW = max(1.0, Double(comp.width))
+        let compH = max(1.0, Double(comp.height))
+        let current = store.rotationAnchorInCanvas(for: layer)
+
+        let parsedX = Double(anchorXText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let parsedY = Double(anchorYText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let clampedX = (parsedX?.isFinite == true ? parsedX! : current.x).clamped(to: 0.0...compW)
+        let clampedY = (parsedY?.isFinite == true ? parsedY! : current.y).clamped(to: 0.0...compH)
+
+        if abs(clampedX - current.x) >= 0.05 || abs(clampedY - current.y) >= 0.05 {
+            store.setRotationAnchorManual(layerID: layerID, x: clampedX, y: clampedY)
+        }
+        syncAnchorInputFields(from: Vec2(x: clampedX, y: clampedY))
+        focusedAnchorField = nil
     }
 
     private func activeValue(of property: AnimatableProperty<Double>, localTime: RationalTime) -> Double {

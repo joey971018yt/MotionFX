@@ -55,6 +55,7 @@ public struct TransformState: Codable, Sendable, Equatable {
     public var position: AnimatableProperty<Vec2>
     public var positionX: AnimatableProperty<Double>
     public var positionY: AnimatableProperty<Double>
+    /// 自訂旋轉錨點相對於素材中心點的偏移量（預設 `(0, 0)` 代表素材中心點；縮放基準點固定於素材中心點不可更改）。
     public var anchorPoint: AnimatableProperty<Vec2>
     /// 為 true 時，Scale 改讀 scaleX / scaleY，方便分別調整與繪製 X/Y 縮放速度曲線。
     public var separateScaleDimensions: Bool
