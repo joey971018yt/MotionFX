@@ -198,6 +198,12 @@
       -f target_commit=<main_merge_commit_sha>
     ```
   - **純文件更新推送 `main` 時**，commit message 請加上 `[skip ci]`，避免觸發不必要的雲端建置。
+- **版本命名規則（SemVer `MAJOR.MINOR.PATCH`）**：
+  - 單一來源為根目錄 [`VERSION`](../VERSION)（與 `project.yml` 的 `MARKETING_VERSION` 同步），可透過 `./scripts/bump-version.sh` 調整：
+    - **修復 Bug（第二個小數點後 Patch）**：`./scripts/bump-version.sh patch`（例：`1.0.45` → `1.0.46`）
+    - **新增少數功能（第一個小數點後 Minor）**：`./scripts/bump-version.sh minor`（例：`1.0.45` → `1.1.0`）
+    - **大規模整改／架構與 UI 重塑（第一位大版本號 Major）**：`./scripts/bump-version.sh major`（例：`1.x.y` → `2.0.0`）
+  - `CFBundleVersion`（`buildVersion`）永遠維持 `github.run_number` 單調遞增，`altsource/apps.json` 以 SemVer 數值排序，確保 BariStore / AltStore / SideStore 偵測更新零影響；若忘記更新 `VERSION`，CI 會自動遞增 `PATCH` 避免撞號。
 
 ---
 
@@ -208,7 +214,7 @@
    git status -sb && git log -n 3 --oneline
    ```
 2. 修改前先閱讀本文件第 3 節（不可破壞之架構約定，特別是第 8 條大型 SwiftUI 面板非泛型具體 struct 防火牆）。
-3. 開發完成後切新分支開 PR，待 `iOS Build & Test (Xcode 26)`（`macos-26` Apple Silicon `arm64`）通過後再合併並發布新 Release。
+3. 開發完成後依變更規模執行 `./scripts/bump-version.sh patch|minor|major` 並同步更新 `CHANGELOG.md`，切新分支開 PR，待 `iOS Build & Test (Xcode 26)`（`macos-26` Apple Silicon `arm64`）通過後再合併並發布新 Release。
 
 ---
 

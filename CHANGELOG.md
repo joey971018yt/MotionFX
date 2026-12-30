@@ -5,6 +5,12 @@
 
 > **自動更新來源（BariStore / AltStore / SideStore）**：  
 > `https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`
+>
+> **版本命名規則（SemVer `MAJOR.MINOR.PATCH`）**：  
+> - **第一位（Major）**：大規模整改／架構與 UI 重塑（例：`1.x.y` → `2.0.0`）  
+> - **第一個小數點後（Minor）**：新增少數功能（例：`1.0.45` → `1.1.0`）  
+> - **第二個小數點後（Patch）**：修復 Bug 與細部調整（例：`1.0.45` → `1.0.46`）  
+> *(註：`v1.0.13`～`v1.0.45` 為早期自動流水號時期發布，自本規則啟用後改由 `VERSION` 檔與 `./scripts/bump-version.sh` 控制。)*
 
 ---
 

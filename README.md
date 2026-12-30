@@ -50,8 +50,8 @@
 ## 開發環境說明
 
 - 目前工作區為 Linux 環境，適合進行架構設計、規格文件維護、純 Swift 核心套件邏輯與單元測試、以及 Metal Shader 程式碼撰寫與靜態審查。
-- iOS Release 建置與自動打包使用 **Apple Silicon `macos-26`（`arm64` / Xcode 26）**（維持最低部署門檻 **iOS 26.0 / iPadOS 26.0**），並於 GitHub Actions 自動發布**獨立版本號**的未簽章 `.ipa`（`v1.0.<build>`），完整歷史版本與正確發布時間保留於 [GitHub Releases](https://github.com/joey971018yt/MotionFX/releases)（最新版本：[Releases Latest](https://github.com/joey971018yt/MotionFX/releases/latest)）。
-- **BariStore / SideStore / AltStore 自動更新來源（AltSource JSON）**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（每次 `main` 建置成功自動遞增 `1.0.<build>` 版本並同步更新 SHA-256，保留歷史版本清單）。
+- iOS Release 建置與自動打包使用 **Apple Silicon `macos-26`（`arm64` / Xcode 26）**（維持最低部署門檻 **iOS 26.0 / iPadOS 26.0**），並依根目錄 `VERSION` 檔（**SemVer `MAJOR.MINOR.PATCH`**：大改版進第一位、新增少數功能進第二位、修復 Bug 進第三位）發布獨立版本號未簽章 `.ipa`，完整歷史版本與正確發布時間保留於 [GitHub Releases](https://github.com/joey971018yt/MotionFX/releases)（最新版本：[Releases Latest](https://github.com/joey971018yt/MotionFX/releases/latest)）。
+- **BariStore / SideStore / AltStore 自動更新來源（AltSource JSON）**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（採用 SemVer 數值排序與單調遞增 `buildVersion`，保留歷史版本清單）。
 
 ---
 
