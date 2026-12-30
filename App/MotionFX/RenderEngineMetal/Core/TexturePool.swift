@@ -2,7 +2,7 @@ import Foundation
 
 #if canImport(Metal)
 import Metal
-#if canImport(Darwin)
+#if os(iOS)
 import os
 #endif
 
@@ -116,7 +116,7 @@ public final class TexturePool: @unchecked Sendable {
     }
 
     public func availableMemoryBytes() -> UInt64 {
-        #if canImport(Darwin)
+        #if os(iOS)
         return UInt64(os_proc_available_memory())
         #else
         return 2 * 1024 * 1024 * 1024
