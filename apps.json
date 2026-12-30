@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.2.1",
+          "buildVersion": "71",
+          "date": "2026-12-30T13:37:13Z",
+          "localizedDescription": "修正補幀預烘焙後影片被拉寬的問題。分離縮放 X、Y 並重設為 100% 時，影像會依原始素材比例對齊藍色選取框。 修正匯出影片後手動或自動儲存至相簿時可能閃退的問題。（Xcode 26.6 Apple Silicon，build 71，commit 8595355，CI Run 52760404127）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.2.1/MotionFX-unsigned.ipa",
+          "size": 4907653,
+          "sha256": "0954db167fcbb8e125a714028de157d9357cbaf5b933ebaf4f51e6a1361a4662",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.2.0",
           "buildVersion": "68",
           "date": "2026-12-30T12:50:39Z",
@@ -201,13 +211,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.2.0 已發布",
-      "identifier": "motionfx-2.2.0-d24a792",
-      "caption": "新增 RIFE v4.25 Lite 與 v4.26，可分別指定預覽和匯出模型，也能由裝置自動選擇。 支援 HDR 預覽與 HEVC Main 10（BT.2020 HLG）匯出，可在匯出完成後直接儲存到相簿。（commit d24a792）",
-      "date": "2026-12-30T12:50:39Z",
+      "title": "MotionFX v2.2.1 已發布",
+      "identifier": "motionfx-2.2.1-8595355",
+      "caption": "修正補幀預烘焙後影片被拉寬的問題。分離縮放 X、Y 並重設為 100% 時，影像會依原始素材比例對齊藍色選取框。 修正匯出影片後手動或自動儲存至相簿時可能閃退的問題。（commit 8595355）",
+      "date": "2026-12-30T13:37:13Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.1",
       "appID": "com.motionfx.editor",
       "notify": true
     }
