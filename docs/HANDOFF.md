@@ -1,13 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-31 01:37 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.3.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2026-12-31 01:41 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.4.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
-- [MotionFX v2.3.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.3.0)（build 72，iOS / iPadOS 26.0 起），程式碼 `1bb968a`，發布標籤 `21004bf`。新增合成長度與特效非線性滑桿，移除時間軸補幀快捷鍵。
-- 本機 Xcode 27.3、SwiftPM 87/87 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52769458266)及[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52769458122)成功。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.3.0/MotionFX-unsigned.ipa) 共 4,869,917 bytes，SHA-256 為 `f6746b37937379e194a81962a546fe200b1c273d5af62bc87a7957373be31ba8`。
-- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`31a4f93`，保留 19 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [MotionFX v2.4.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.4.0)（build 73，iOS / iPadOS 26.0 起），程式碼 `32ff7ca`，標籤 `483150c`。文字字幕、獨立特效、內建繁中字體與自訂 TTF／OTF。
+- 本機 Xcode 27.3、SwiftPM 91/91 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52804727643)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52804727644)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.4.0/MotionFX-unsigned.ipa) 共 23,059,483 bytes，SHA-256 為 `441e85c4a1c742113b74c92bddbb32b8b12d2ec92a69b6bba1e2926a1329a1f5`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`35b19d8`，保留 20 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [前版 v2.3.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.3.0)（build 72，`21004bf`）新增合成長度與特效非線性滑桿。
 - [前版 v2.2.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.1)（build 71，`8595355`）修正補幀影片比例與相簿寫入閃退。
 - 前版 v2.2.0（build 68，`d24a792`）的[建置](https://github.com/joey971018yt/MotionFX/actions/runs/52750966737)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52753559490)。
 - **相關連結與 CI 紀錄**：
@@ -50,6 +51,11 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2026-12-31 01:41 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.4.0）
+- **狀態**：`7946a3a` → `32ff7ca`（文字字幕、字體、測試、版本與文件）→ `483150c`（發布清單及 v2.4.0 標籤）。下方 01:37 的改動均已發布。
+- **驗證**：SwiftPM 91/91，iOS Release build 73。兩個 TTF 和兩份 OFL 均與原檔一致。GitHub Latest 檔案與 build/local73/MotionFX-unsigned.ipa 逐位元組相同，公開 BariStore 來源的版本、build 與 SHA-256 一致。
+- **待驗收**：實機安裝與多行字幕、匯入 OTF、文字特效匯出。所有 Xcode 操作維持本機執行。
 
 #### 2026-12-31 01:37 (UTC+8) — Codex（本地 macOS / Apple M3）
 - **狀態**：基準 `7946a3a`。文字圖層與字幕已在本機完成，尚未提交或發布，線上仍為 v2.3.0。
@@ -369,7 +375,7 @@ xcodebuild build \
 
 ## 7. 任務狀態
 
-**v2.3.0**（build `72`）已發布。
+**v2.4.0**（build `73`）已發布。
 
 - **前版功能（`v2.2.0`）**：
   - 新增 RIFE v4.25 Lite 與 v4.26 Core ML 模型，保留 RIFE v4 Classic 與 LiquidInbetween，可分別指定預覽與匯出模型或自動選擇，新模型預設開啟快速補幀。
@@ -379,6 +385,7 @@ xcodebuild build \
   - BariStore / AltStore / SideStore 來源已同步至 `v2.2.0`（`altsource` 提交 `d497362`）。
 - **當前待辦**：
   - **M4 iPad Pro 實機驗收**：
+    - `v2.4.0`：字幕輸入、字體匯入、分割與特效匯出。
     - `v2.3.0`：BariStore 安裝與更新、合成長度及特效非線性滑桿。
     - `v2.2.1`：以既有預烘焙快取重設分離縮放，檢查藍框對齊。手動與自動儲存至相簿後確認可播放，另測拒絕授權。
     - `v2.2.0`：RIFE 四組模型補幀速度、快速補幀畫質／耗時、HDR 延伸動態範圍預覽與 Main 10 HLG 匯出顯示、匯出後直接儲存相簿。
