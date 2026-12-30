@@ -13,6 +13,7 @@ import MetalKit
 private struct MetalViewportRepresentable: UIViewRepresentable {
     let sample: CanvasSampleRequest?
     let showTransparency: Bool
+    let playing: Bool
     let snapshot: CompositionSnapshot
     let allCompositions: [Composition]
     let assetURLs: [UUID: URL]
@@ -41,7 +42,11 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         let device = MTLCreateSystemDefaultDevice()
         view.device = device
         view.framebufferOnly = false
-        view.colorPixelFormat = .bgra8Unorm
+        view.colorPixelFormat = .rgba16Float
+        if let surface = view.layer as? CAMetalLayer {
+            surface.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+            surface.wantsExtendedDynamicRangeContent = true
+        }
         view.clearColor = MTLClearColor(
             red: snapshot.composition.backgroundColor.r,
             green: snapshot.composition.backgroundColor.g,
@@ -70,6 +75,10 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         }
         if context.coordinator.checker != showTransparency {
             context.coordinator.checker = showTransparency
+            context.coordinator.pendingReset = true
+        }
+        if context.coordinator.playing != playing {
+            context.coordinator.playing = playing
             context.coordinator.pendingReset = true
         }
         context.coordinator.snapshot = snapshot
@@ -110,6 +119,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         var bakeCache: BakeCacheManager
 
         private var renderActor: RenderActor?
+        var playing = false
         private var isRenderingFrame: Bool = false
         private var lastRenderedSnapshot: CompositionSnapshot?
         private var lastRenderedCompositions: [Composition] = []
@@ -201,6 +211,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
             let decoder = mediaDecoder
             let texGen = textureGenerator
             let cache = bakeCache
+            let playing = self.playing
 
             isRenderingFrame = true
             Task { [weak self] in
@@ -220,7 +231,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                     assetURLs: frameAssetURLs,
                     decoder: decoder,
                     textureGenerator: texGen,
-                    bakeCache: cache,
+                    bakeCache: cache, playing: playing,
                     depth: 0,
                     visited: &visitedComps,
                     sourceTextures: &sourceTextures,
@@ -257,7 +268,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
             assetURLs: [UUID: URL],
             decoder: MediaDecodeActor?,
             textureGenerator: LayerTextureGenerator?,
-            bakeCache: BakeCacheManager,
+            bakeCache: BakeCacheManager, playing: Bool,
             depth: Int,
             visited: inout Set<UUID>,
             sourceTextures: inout [UUID: SendableTextureBox],
@@ -304,7 +315,8 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                         url: url,
                         at: compTime,
                         sourceDuration: sourceDuration,
-                        bakeCache: bakeCache
+                        bakeCache: bakeCache,
+                        playbackFPS: playing ? composition.fps : nil
                     ) {
                         sourceTextures[layer.id] = videoBox
                     }
@@ -333,7 +345,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                         assetURLs: assetURLs,
                         decoder: decoder,
                         textureGenerator: textureGenerator,
-                        bakeCache: bakeCache,
+                        bakeCache: bakeCache, playing: playing,
                         depth: depth + 1,
                         visited: &visited,
                         sourceTextures: &sourceTextures,
@@ -520,6 +532,7 @@ public struct MetalCanvasView: View {
             MetalViewportRepresentable(
                 sample: previewOnly ? nil : store.sampleRequest,
                 showTransparency: store.showsTransparency,
+                playing: store.isPlaying,
                 snapshot: snapshot,
                 allCompositions: compositions,
                 assetURLs: assetURLs,

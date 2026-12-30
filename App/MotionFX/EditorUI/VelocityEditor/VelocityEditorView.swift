@@ -530,7 +530,83 @@ private struct VelocityReadout: View {
 }
 
 @MainActor
-private struct VelocityBakeControls: View {
+private struct RIFESelectionControls: View {
+    let store: EditorStore
+    let layer: Layer
+
+    var body: some View {
+        let config = layer.frameInterpolation
+        let policy = store.rifePolicy
+        VStack(alignment: .leading, spacing: 9) {
+            Toggle("即時 AI 預覽", isOn: Binding(
+                get: { config.previewEnabled },
+                set: { value in store.editSpeed(layer.id) { $0.frameInterpolation.previewEnabled = value } }
+            )).tint(Studio.accent)
+            choice("預覽與預烘焙", .preview, config.rifePreviewVariant ?? config.rifeModelVariant, policy)
+            choice("最終匯出", .export, config.rifeModelVariant, policy)
+            Toggle("快速補幀", isOn: Binding(
+                get: { config.fastRIFE ?? true },
+                set: { value in store.editSpeed(layer.id) { $0.frameInterpolation.fastRIFE = value } }
+            )).tint(Studio.accent)
+            Text("僅適用 v4.25 Lite 和 v4.26。快速模式將推論長邊限制為預覽與預烘焙 640、匯出 896 像素。關閉可保留更多細節。")
+                .font(.caption2).foregroundStyle(.secondary)
+            Text("自動模式從已安裝模型中選擇。預覽逾時會顯示原始影格，匯出會重新補幀。")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .font(.subheadline)
+        .padding(12)
+        .background(Studio.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder
+    private func choice(_ title: String, _ use: RIFEUse, _ id: String, _ policy: RIFEPolicy) -> some View {
+        let actual = policy.selected(id, for: use)
+        let value = id == "auto" ? id : (actual?.rawValue ?? id)
+        let recommended = policy.ranking(for: use).first ?? .lite
+        let target = actual ?? recommended
+        HStack {
+            Text(title)
+            Spacer()
+            Picker(title, selection: Binding(get: { value }, set: { newID in
+                store.editSpeed(layer.id) { clip in
+                    if use == .preview {
+                        clip.frameInterpolation.rifePreviewVariant = newID
+                    } else {
+                        if clip.frameInterpolation.rifePreviewVariant == nil {
+                            clip.frameInterpolation.rifePreviewVariant = clip.frameInterpolation.rifeModelVariant
+                        }
+                        clip.frameInterpolation.rifeModelVariant = newID
+                    }
+                }
+            })) {
+                Text("智慧自動").tag("auto")
+                if id != "auto", actual == nil { Text("未知模型").tag(id) }
+                ForEach(RIFEModelVariant.allCases) { variant in
+                    Text(variant.displayName + (variant == recommended ? " · 推薦" : "")).tag(variant.rawValue)
+                }
+            }.labelsHidden().pickerStyle(.menu)
+        }
+        if value != "auto" && actual == nil {
+            Text("此版本不支援原有模型，請重新選擇。").foregroundStyle(.orange)
+        } else if !policy.installed.contains(target) {
+            if let item = store.rifeModels.first(where: { $0.id == target.rawValue }) {
+                if item.isDownloading {
+                    ProgressView(value: item.downloadProgress)
+                } else {
+                    Button("下載 " + target.displayName + " · " + item.sizeLabel) {
+                        store.downloadRIFEModel(id: item.id)
+                    }.buttonStyle(.bordered).controlSize(.small)
+                }
+                if let error = item.errorMessage { Text(error).font(.caption).foregroundStyle(.orange) }
+            }
+        } else if value == "auto" {
+            Text("目前選用 " + target.displayName).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+@MainActor
+struct VelocityBakeControls: View {
     let store: EditorStore
     let layer: Layer
     var body: some View {
@@ -559,6 +635,10 @@ private struct VelocityBakeControls: View {
                     Text("MetalFX 2x").tag(FrameInterpolationMode.metalFX2x)
                 }
                 .pickerStyle(.menu)
+            }
+
+            if cfg.mode == .rife {
+                RIFESelectionControls(store: store, layer: layer)
             }
 
             VStack(alignment: .leading, spacing: 4) {

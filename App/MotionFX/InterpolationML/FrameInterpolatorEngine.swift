@@ -2,6 +2,9 @@ import Foundation
 import EditorCore
 import CurveMath
 import PresetArchive
+#if canImport(Accelerate)
+import Accelerate
+#endif
 
 #if canImport(CoreVideo)
 @preconcurrency import CoreVideo
@@ -364,6 +367,18 @@ public actor FrameInterpolatorEngine {
 
     #if canImport(CoreML)
     private var loadedModel: MLModel?
+    private var resizedInputs: [(source: CVPixelBuffer, scaled: CVPixelBuffer)] = []
+
+    private func scaledInput(_ frame: CVPixelBuffer, width: Int, height: Int) throws -> CVPixelBuffer {
+        if CVPixelBufferGetWidth(frame) == width && CVPixelBufferGetHeight(frame) == height { return frame }
+        if let hit = resizedInputs.first(where: {
+            $0.source === frame && CVPixelBufferGetWidth($0.scaled) == width && CVPixelBufferGetHeight($0.scaled) == height
+        }) { return hit.scaled }
+        let scaled = try Self.resizeBilinear(frame, toWidth: width, height: height)
+        if resizedInputs.count >= 2 { resizedInputs.removeFirst() }
+        resizedInputs.append((frame, scaled))
+        return scaled
+    }
     private var loadedVariant: RIFEModelVariant?
     private var loadedModelModifiedDate: Date?
     #endif
@@ -476,6 +491,7 @@ public actor FrameInterpolatorEngine {
     /// 釋放記憶體中的 Core ML 模型實例。
     public func unloadModels() {
         #if canImport(CoreML)
+        resizedInputs.removeAll()
         loadedModel = nil
         loadedVariant = nil
         loadedModelModifiedDate = nil
@@ -560,12 +576,17 @@ public actor FrameInterpolatorEngine {
     }
 
     #if canImport(CoreVideo)
-    /// 對相鄰兩張 `CVPixelBuffer` 執行指定模式的任意小數時間戳（`fractionT ∈ (0, 1)`）補幀。
+    public func modelPolicy() async -> RIFEPolicy {
+        await modelManager.policy()
+    }
+
+    /// 對相鄰兩張影格進行插補，匯出失敗時將錯誤傳回呼叫端。
     public func interpolate(
         frame0: CVPixelBuffer,
         frame1: CVPixelBuffer,
         fractionT: Double,
-        config: FrameInterpolationConfig
+        config: FrameInterpolationConfig,
+        use: RIFEUse = .export, previewLongEdge: Int = 896
     ) async throws -> PixelBufferInterpolationResult {
         let t = min(max(fractionT, 0.0), 1.0)
         if t <= 1e-6 {
@@ -581,6 +602,18 @@ public actor FrameInterpolatorEngine {
             )
         }
 
+        if HDRFrames.isLinear(frame0), config.mode != .nearest {
+            if config.mode == .frameBlend {
+                return PixelBufferInterpolationResult(pixelBuffer: try HDRFrames.blend(frame0, frame1, fraction: t),
+                    diagnostics: InterpolationDiagnostics(requestedMode: .frameBlend, effectiveMode: .frameBlend))
+            }
+            let proxy = try await interpolate(frame0: HDRFrames.convert(frame0, proxy: true),
+                frame1: HDRFrames.convert(frame1, proxy: true), fractionT: t, config: config,
+                use: use, previewLongEdge: previewLongEdge)
+            let restored = proxy.diagnostics.effectiveMode == .nearest
+                ? (t < 0.5 ? frame0 : frame1) : try HDRFrames.convert(proxy.pixelBuffer, fromProxy: true)
+            return PixelBufferInterpolationResult(pixelBuffer: restored, diagnostics: proxy.diagnostics)
+        }
         switch config.mode {
         case .nearest:
             return PixelBufferInterpolationResult(
@@ -600,7 +633,7 @@ public actor FrameInterpolatorEngine {
                 frame0: frame0,
                 frame1: frame1,
                 fractionT: t,
-                config: config
+                config: config, use: use, previewLongEdge: previewLongEdge
             )
 
         case .metalFX2x:
@@ -637,7 +670,8 @@ public actor FrameInterpolatorEngine {
         frame0: CVPixelBuffer,
         frame1: CVPixelBuffer,
         fractionT: Double,
-        config: FrameInterpolationConfig
+        config: FrameInterpolationConfig,
+        use: RIFEUse, previewLongEdge: Int
     ) async throws -> PixelBufferInterpolationResult {
         // 推論前必跑場景硬切鏡偵測，跨鏡頭直接回傳原幀以消除果凍鬼影
         let cutResult = SceneCutDetector.detect(
@@ -658,84 +692,42 @@ public actor FrameInterpolatorEngine {
 
         let srcW = CVPixelBufferGetWidth(frame0)
         let srcH = CVPixelBufferGetHeight(frame0)
-        let plan = Self.resolveInferenceSize(width: srcW, height: srcH, tier: hardwareTier)
-
         #if canImport(CoreML)
-        let variant = RIFEModelVariant.from(rawOrFallback: config.rifeModelVariant)
-        // 若散熱嚴重或模型尚未安裝，優雅降級至線性影格混合以維持編輯流暢度
-        guard ProcessInfo.processInfo.thermalState != .critical else {
-            let fallback = try Self.blendPixelBuffers(frame0: frame0, frame1: frame1, fractionT: fractionT)
-            return PixelBufferInterpolationResult(
-                pixelBuffer: fallback,
-                diagnostics: InterpolationDiagnostics(
-                    requestedMode: .rife,
-                    effectiveMode: .frameBlend,
-                    sceneCutResult: cutResult,
-                    inferencePlan: plan
-                )
-            )
+        try Task.checkCancellation()
+        let selection = config.rifeModelVariant
+        let variant: RIFEModelVariant
+        if let pinned = RIFEModelVariant(rawValue: selection) {
+            variant = pinned
+        } else if let resolved = await modelManager.policy().selected(selection, for: use) {
+            variant = resolved
+        } else {
+            throw InterpolationError.modelLoadFailed("請先到模型管理下載 AI 補幀模型，或重新選擇模型。")
         }
-
-        guard let model = try? await ensureModelLoaded(variant) else {
-            let fallback = try Self.blendPixelBuffers(frame0: frame0, frame1: frame1, fractionT: fractionT)
-            return PixelBufferInterpolationResult(
-                pixelBuffer: fallback,
-                diagnostics: InterpolationDiagnostics(
-                    requestedMode: .rife,
-                    effectiveMode: .frameBlend,
-                    sceneCutResult: cutResult,
-                    inferencePlan: plan
-                )
-            )
+        if ProcessInfo.processInfo.thermalState == .critical {
+            throw InterpolationError.inferenceFailed("裝置溫度過高，請待冷卻後再試。")
         }
-
-        do {
-            let inferredBuffer = try await runRIFEInference(
-                model: model,
-                frame0: frame0,
-                frame1: frame1,
-                fractionT: fractionT,
-                fallbackWidth: plan.width,
-                fallbackHeight: plan.height
-            )
-            let inferredW = CVPixelBufferGetWidth(inferredBuffer)
-            let inferredH = CVPixelBufferGetHeight(inferredBuffer)
-            let finalBuffer = (inferredW != srcW || inferredH != srcH)
-                ? try Self.resizeBilinear(inferredBuffer, toWidth: srcW, height: srcH)
-                : inferredBuffer
-
-            return PixelBufferInterpolationResult(
-                pixelBuffer: finalBuffer,
-                diagnostics: InterpolationDiagnostics(
-                    requestedMode: .rife,
-                    effectiveMode: .rife,
-                    sceneCutResult: cutResult,
-                    inferencePlan: plan
-                )
-            )
-        } catch {
-            let fallback = try Self.blendPixelBuffers(frame0: frame0, frame1: frame1, fractionT: fractionT)
-            return PixelBufferInterpolationResult(
-                pixelBuffer: fallback,
-                diagnostics: InterpolationDiagnostics(
-                    requestedMode: .rife,
-                    effectiveMode: .frameBlend,
-                    sceneCutResult: cutResult,
-                    inferencePlan: plan
-                )
-            )
-        }
-        #else
-        let fallback = try Self.blendPixelBuffers(frame0: frame0, frame1: frame1, fractionT: fractionT)
-        return PixelBufferInterpolationResult(
-            pixelBuffer: fallback,
-            diagnostics: InterpolationDiagnostics(
-                requestedMode: .rife,
-                effectiveMode: .frameBlend,
-                sceneCutResult: cutResult,
-                inferencePlan: plan
-            )
+        let fast = config.fastRIFE ?? true
+        let maxEdge = use == .preview ? min(previewLongEdge, fast ? 640 : 1280) : (fast ? 896 : 1920)
+        let size = RIFEPolicy.dimensions(for: variant, width: srcW, height: srcH, maxLongEdge: maxEdge)
+        let plan = size.map {
+            InferenceResolutionPlan(width: $0.width, height: $0.height,
+                                    isDownscaled: $0.width < srcW || $0.height < srcH, tier: hardwareTier)
+        } ?? Self.resolveInferenceSize(width: srcW, height: srcH, tier: hardwareTier)
+        let model = try await ensureModelLoaded(variant)
+        try Task.checkCancellation()
+        let buffer = try await runRIFEInference(
+            model: model, frame0: frame0, frame1: frame1, fractionT: fractionT,
+            fallbackWidth: plan.width, fallbackHeight: plan.height, usePlannedSize: size != nil
         )
+        let resized = CVPixelBufferGetWidth(buffer) != srcW || CVPixelBufferGetHeight(buffer) != srcH
+        let result = resized ? try Self.resizeBilinear(buffer, toWidth: srcW, height: srcH) : buffer
+        return PixelBufferInterpolationResult(
+            pixelBuffer: result,
+            diagnostics: InterpolationDiagnostics(requestedMode: .rife, effectiveMode: .rife,
+                                                  sceneCutResult: cutResult, inferencePlan: plan)
+        )
+        #else
+        throw InterpolationError.modelLoadFailed("此裝置無法使用 Core ML")
         #endif
     }
     #endif
@@ -874,7 +866,8 @@ public actor FrameInterpolatorEngine {
         frame1: CVPixelBuffer,
         fractionT: Double,
         fallbackWidth: Int,
-        fallbackHeight: Int
+        fallbackHeight: Int,
+        usePlannedSize: Bool
     ) async throws -> CVPixelBuffer {
         let descriptions = model.modelDescription.inputDescriptionsByName
         let imageKeys = descriptions
@@ -889,15 +882,11 @@ public actor FrameInterpolatorEngine {
         if imageKeys.count >= 2 {
             let (firstKey, secondKey) = Self.pickFrameKeys(from: imageKeys)
             let constraint = descriptions[firstKey]?.imageConstraint
-            let targetW = (constraint?.pixelsWide ?? 0) > 0 ? constraint!.pixelsWide : fallbackWidth
-            let targetH = (constraint?.pixelsHigh ?? 0) > 0 ? constraint!.pixelsHigh : fallbackHeight
+            let targetW = !usePlannedSize && (constraint?.pixelsWide ?? 0) > 0 ? constraint!.pixelsWide : fallbackWidth
+            let targetH = !usePlannedSize && (constraint?.pixelsHigh ?? 0) > 0 ? constraint!.pixelsHigh : fallbackHeight
 
-            let input0 = (srcW != targetW || srcH != targetH)
-                ? try Self.resizeBilinear(frame0, toWidth: targetW, height: targetH)
-                : frame0
-            let input1 = (srcW != targetW || srcH != targetH)
-                ? try Self.resizeBilinear(frame1, toWidth: targetW, height: targetH)
-                : frame1
+            let input0 = try scaledInput(frame0, width: targetW, height: targetH)
+            let input1 = try scaledInput(frame1, width: targetW, height: targetH)
 
             if let timeEntry = Self.findTimestepInput(in: descriptions, excluding: [firstKey, secondKey]) {
                 var dict: [String: Any] = [
@@ -1410,6 +1399,15 @@ public actor FrameInterpolatorEngine {
 
         let srcStride = CVPixelBufferGetBytesPerRow(source)
         let dstStride = CVPixelBufferGetBytesPerRow(output)
+        #if canImport(Accelerate)
+        var input = vImage_Buffer(data: srcBase, height: vImagePixelCount(srcH),
+                                  width: vImagePixelCount(srcW), rowBytes: srcStride)
+        var destination = vImage_Buffer(data: dstBase, height: vImagePixelCount(targetH),
+                                        width: vImagePixelCount(targetW), rowBytes: dstStride)
+        if vImageScale_ARGB8888(&input, &destination, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError {
+            return output
+        }
+        #endif
         let scaleX = Double(max(1, srcW - 1)) / Double(max(1, targetW - 1))
         let scaleY = Double(max(1, srcH - 1)) / Double(max(1, targetH - 1))
 

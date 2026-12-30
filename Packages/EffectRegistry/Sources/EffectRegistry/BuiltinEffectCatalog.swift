@@ -555,8 +555,8 @@ public enum BuiltinEffectCatalog {
                     key: "modelVariant",
                     displayName: "RIFE 模型版本",
                     type: .enumChoice,
-                    defaultValue: .enumIndex("rife-v4.15-lite-fp16"),
-                    enumOptions: ["rife-v4.15-lite-fp16", "rife-v4.6-fp16"],
+                    defaultValue: .enumIndex("auto"),
+                    enumOptions: ["auto", "rife-v4-classic-fp16", "liquid-inbetween-fp16", "rife-v4.25-lite-fp16", "rife-v4.26-fp16"],
                     isAnimatable: false
                 )
             ]

@@ -23,6 +23,41 @@ final class VideoExportTests: XCTestCase {
         return try XCTUnwrap(ExportBakeActor(renderActor: renderer, device: device))
     }
 
+    func testMain10HLGExportAndDecode() async throws {
+        let actor = try exporter()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let comp = Composition(width: 256, height: 256, fps: 24, duration: .fromSeconds(0.25),
+                               backgroundColor: .init(r: 1, g: 0, b: 0, a: 1), isMotionBlurEnabled: false, layers: [])
+        let settings = ExportSettings(width: 256, height: 256, fps: 24, codec: .hevc, colorSpace: .hdrHLG)
+        let stream = await actor.export(composition: comp, assetsByID: [:], assetURLs: [:],
+                                        settings: settings, outputURL: url)
+        for await _ in stream {}
+        if let failure = await actor.recentError { throw failure }
+        let tracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let formats = try await track.load(.formatDescriptions)
+        let format = try XCTUnwrap(formats.first)
+        XCTAssertEqual(CMFormatDescriptionGetMediaSubType(format), kCMVideoCodecType_HEVC)
+        let atoms = CMFormatDescriptionGetExtension(format,
+            extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any]
+        let config = try XCTUnwrap(atoms?["hvcC"] as? Data)
+        guard config.count > 18 else { return XCTFail("Invalid HEVC decoder configuration") }
+        XCTAssertEqual(config[17] & 7, 2, "HEVC bitDepthLumaMinus8")
+        XCTAssertEqual(config[18] & 7, 2, "HEVC bitDepthChromaMinus8")
+        let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+        XCTAssertEqual(transfer, kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
+        let decoder = try XCTUnwrap(MediaDecodeActor())
+        let box = try await decoder.decodePixelBuffer(assetID: UUID(), url: url, at: .zero)
+        let pixel = box.pixelBuffer
+        XCTAssertTrue(HDRFrames.isLinear(pixel))
+        CVPixelBufferLockBaseAddress(pixel, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
+        let red = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixel)).assumingMemoryBound(to: Float16.self)
+        XCTAssertGreaterThan(Float(red[0]), 0.35)
+        XCTAssertLessThan(Float(red[1]), 0.15)
+    }
+
     func testExportWithLongerAudioTrack() async throws {
         try await verifyMovie(offset: 0, fps: 24, codec: .h264, expectedFrames: 360)
     }

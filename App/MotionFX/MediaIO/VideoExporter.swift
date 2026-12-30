@@ -62,6 +62,7 @@ public enum ExportError: Error, Sendable, LocalizedError {
 }
 
 #if canImport(AVFoundation) && canImport(CoreVideo) && canImport(Metal)
+import Accelerate
 @preconcurrency import AVFoundation
 @preconcurrency import CoreVideo
 @preconcurrency import Metal
@@ -289,6 +290,10 @@ public actor ExportBakeActor {
         lutDomains: [String: LUTDomain],
         continuation: AsyncStream<ExportProgress>.Continuation
     ) async throws {
+        // Keep the export model fixed across all frames, including nested compositions.
+        let policy = await interpolator.modelPolicy()
+        let composition = policy.exportSnapshot(composition)
+        let allCompositions = allCompositions.map { policy.exportSnapshot($0) }
         let width = max(2, (settings.width / 2) * 2)
         let height = max(2, (settings.height / 2) * 2)
         let fps = settings.fps.isFinite && settings.fps > 0 ? settings.fps : 60.0
@@ -304,7 +309,9 @@ public actor ExportBakeActor {
         )
 
         let fileType: AVFileType = .mp4
-        let effectiveCodec = settings.codec.normalizedForMP4
+        let hdr = settings.colorSpace == .hdrHLG
+        let effectiveCodec: VideoCodecPreset = hdr ? .hevc : settings.codec.normalizedForMP4
+        let hdrScratch = hdr ? try HDRFrames.allocate(width, height) : nil
         let effectiveBitrateKbps = settings.effectiveVideoBitrateKbps
 
         let writer = try Self.makeWriter(outputURL: outputURL, fileType: fileType)
@@ -411,7 +418,7 @@ public actor ExportBakeActor {
                 phase = "渲染畫面"
                 let pixelBuffer = try Self.dequeuePixelBuffer(from: adaptor)
                 let (outputCVTexture, destinationTexture) = try makeOutputMetalTexture(
-                    from: pixelBuffer,
+                    from: hdrScratch ?? pixelBuffer,
                     width: width,
                     height: height
                 )
@@ -429,6 +436,7 @@ public actor ExportBakeActor {
                 )
                 withExtendedLifetime(retainedInputTextures) {}
 
+                if let hdrScratch { HDRFrames.writeHLG(hdrScratch, to: pixelBuffer) }
                 phase = "寫入影像"
                 try await waitUntilReady(
                     videoInput: videoInput,
@@ -536,6 +544,8 @@ public actor ExportBakeActor {
             return
         }
 
+        let policy = await interpolator.modelPolicy()
+        let layer = policy.resolved(layer, for: .preview)
         let cacheKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("motionfx-bake-\(cacheKey.prefix(16))-\(UUID().uuidString).mov")
@@ -588,6 +598,7 @@ public actor ExportBakeActor {
         continuation: AsyncStream<ExportProgress>.Continuation
     ) async throws {
         let meta = try await mediaDecoder.videoMetadata(assetID: assetID, url: assetURL)
+        let hdr = await mediaDecoder.isHDR(assetID)
         let resolvedWidth = outputSize.width > 0 ? outputSize.width : meta.width
         let resolvedHeight = outputSize.height > 0 ? outputSize.height : meta.height
         let width = max(2, (resolvedWidth / 2) * 2)
@@ -614,7 +625,7 @@ public actor ExportBakeActor {
             fps: fps,
             codec: .hevc,
             bitrateKbps: bitrateKbps,
-            colorSpace: .rec709
+            colorSpace: hdr ? .hdrHLG : .rec709
         )
 
         let (videoInput, adaptor) = try Self.attachVideoInput(
@@ -666,11 +677,15 @@ public actor ExportBakeActor {
                     assetID: assetID,
                     url: assetURL,
                     sample: sample,
-                    sourceFPS: meta.fps
+                    sourceFPS: meta.fps, use: .preview
                 )
 
                 let destBuffer = try Self.dequeuePixelBuffer(from: adaptor)
-                try Self.copyOrResizePixelBuffer(from: frameBox.pixelBuffer, to: destBuffer)
+                if hdr {
+                    HDRFrames.writeHLG(frameBox.pixelBuffer, to: destBuffer)
+                } else {
+                    try Self.copyOrResizePixelBuffer(from: frameBox.pixelBuffer, to: destBuffer)
+                }
 
                 try await waitUntilReady(videoInput: videoInput, writer: writer)
                 guard adaptor.append(destBuffer, withPresentationTime: pts) else {
@@ -804,7 +819,7 @@ public actor ExportBakeActor {
         compositionFPS: Double
     ) async throws -> (SendableTextureBox, CVMetalTexture?) {
         let derivedKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
-        if await bakeCache.cachedURL(for: derivedKey) != nil {
+        if layer.frameInterpolation.mode != .rife, await bakeCache.cachedURL(for: derivedKey) != nil {
             let bakedTex = try await mediaDecoder.decodeTexture(
                 for: layer,
                 assetID: assetID,
@@ -861,7 +876,8 @@ public actor ExportBakeActor {
         assetID: UUID,
         url: URL,
         sample: FrameSampleRequest,
-        sourceFPS: Double
+        sourceFPS: Double,
+        use: RIFEUse = .export
     ) async throws -> SendablePixelBufferBox {
         let safeFPS = max(1e-3, sourceFPS)
         let t0 = RationalTime.fromSeconds(Double(sample.sourceFrameIndex0) / safeFPS, timescale: RationalTime.defaultTimescale)
@@ -888,7 +904,7 @@ public actor ExportBakeActor {
             frame0: box0.pixelBuffer,
             frame1: box1.pixelBuffer,
             fractionT: Double(sample.fractionT),
-            config: layer.frameInterpolation
+            config: layer.frameInterpolation, use: use
         )
         return SendablePixelBufferBox(result.pixelBuffer)
     }
@@ -952,7 +968,7 @@ public actor ExportBakeActor {
             textureCache,
             pixelBuffer,
             nil,
-            .bgra8Unorm,
+            HDRFrames.isLinear(pixelBuffer) ? .rgba16Float : .bgra8Unorm,
             width,
             height,
             0,
@@ -1095,11 +1111,16 @@ public actor ExportBakeActor {
         width: Int,
         height: Int
     ) throws -> (AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor) {
+        let colors = videoSettings[AVVideoColorPropertiesKey] as? [String: String]
+        let hdr = colors?[AVVideoTransferFunctionKey] == AVVideoTransferFunction_ITU_R_2100_HLG
+        guard writer.canApply(outputSettings: videoSettings, forMediaType: .video) else {
+            throw ExportError.invalidConfiguration("此裝置不支援所選影片格式或尺寸。")
+        }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = false
 
         let pixelBufferAttributes: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: width,
             kCVPixelBufferHeightKey as String: height,
             kCVPixelBufferMetalCompatibilityKey as String: true,
@@ -1178,6 +1199,11 @@ public actor ExportBakeActor {
             return
         }
 
+        if srcFormat == dstFormat {
+            var input = vImage_Buffer(data: srcBase, height: vImagePixelCount(srcH), width: vImagePixelCount(srcW), rowBytes: srcStride)
+            var output = vImage_Buffer(data: dstBase, height: vImagePixelCount(dstH), width: vImagePixelCount(dstW), rowBytes: dstStride)
+            if vImageScale_ARGB8888(&input, &output, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError { return }
+        }
         // 不同尺寸或通道排列時執行雙線性縮放並轉換為 32BGRA。
         let scaleX = Double(max(1, srcW - 1)) / Double(max(1, dstW - 1))
         let scaleY = Double(max(1, srcH - 1)) / Double(max(1, dstH - 1))
@@ -1576,6 +1602,12 @@ public actor ExportBakeActor {
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
             ]
+        case .hdrHLG:
+            colorProperties = [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020
+            ]
         case .displayP3:
             colorProperties = [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_P3_D65,
@@ -1612,6 +1644,11 @@ public actor ExportBakeActor {
             ]
         }
 
+        if colorSpace == .hdrHLG {
+            var compression = settings[AVVideoCompressionPropertiesKey] as? [String: Any] ?? [:]
+            compression[AVVideoProfileLevelKey] = "HEVC_Main10_AutoLevel"
+            settings[AVVideoCompressionPropertiesKey] = compression
+        }
         return settings
     }
 
@@ -1620,7 +1657,7 @@ public actor ExportBakeActor {
         case .critical:
             return (true, 400_000_000)
         case .serious:
-            return (true, 120_000_000)
+            return (true, 30_000_000)
         default:
             return (false, 0)
         }

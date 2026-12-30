@@ -1396,7 +1396,10 @@ private struct ExportSheetView: View {
                     Picker("視訊編碼", selection: Binding(
                         get: { currentCodec },
                         set: { newCodec in
-                            store.updateExportSettings { $0.codec = newCodec }
+                            store.updateExportSettings {
+                                $0.codec = newCodec
+                                if newCodec == .h264 && $0.colorSpace == .hdrHLG { $0.colorSpace = .rec709 }
+                            }
                         }
                     )) {
                         ForEach(VideoCodecPreset.mp4Codecs, id: \.self) { codec in
@@ -1504,12 +1507,22 @@ private struct ExportSheetView: View {
                     Picker("色彩空間", selection: Binding(
                         get: { settings.colorSpace },
                         set: { newCS in
-                            store.updateExportSettings { $0.colorSpace = newCS }
+                            store.updateExportSettings {
+                                $0.colorSpace = newCS
+                                if newCS == .hdrHLG { $0.codec = .hevc }
+                            }
                         }
                     )) {
                         Text("Rec.709").tag(ColorSpacePreset.rec709)
                         Text("Display P3").tag(ColorSpacePreset.displayP3)
+                        Text("HDR · HLG 10-bit").tag(ColorSpacePreset.hdrHLG)
                     }
+                    if settings.colorSpace == .hdrHLG {
+                        Text("HEVC Main 10 · BT.2020 HLG。AI 生成的中間幀使用 8-bit HLG 模型輸入。").font(.caption)
+                    }
+                    Toggle("匯出後自動存入相簿", isOn: Binding(
+                        get: { store.saveExportsToPhotos }, set: { store.saveExportsToPhotos = $0 }
+                    ))
                 }
 
                 Section("音訊編碼") {
@@ -1569,6 +1582,12 @@ private struct ExportSheetView: View {
                         Label("已產生真實影片檔案：\(exportedURL.lastPathComponent)", systemImage: "checkmark.seal.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.green)
+                        if let message = store.photoMessage { Text(message).font(.caption) }
+                        Button {
+                            Task { await store.saveVideoToPhotos(exportedURL) }
+                        } label: {
+                            Label(store.savingPhoto ? "儲存中…" : "儲存到相簿", systemImage: "photo.badge.plus")
+                        }.disabled(store.savingPhoto || store.savedPhotoURL == exportedURL)
                         ShareLink(item: exportedURL) {
                             Label("分享或儲存影片", systemImage: "square.and.arrow.up")
                                 .frame(maxWidth: .infinity)

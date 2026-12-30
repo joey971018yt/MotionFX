@@ -179,8 +179,9 @@ public enum FrameInterpolationMode: String, Codable, Sendable {
 public struct FrameInterpolationConfig: Codable, Sendable, Equatable {
     public var mode: FrameInterpolationMode
     public var sceneCutThreshold: Double  // 0.0...1.0，預設 0.35
-    public var rifeModelVariant: String   // "rife-v4.15-lite-fp16" | "rife-v4.6-fp16"
-    public var previewEnabled: Bool       // 預設 false（保護續航與防過熱）
+    public var rifeModelVariant: String   // 匯出模型，預設 "auto"
+    public var rifePreviewVariant: String? // 預覽與預烘焙模型，新專案預設 "auto"，舊專案缺值時沿用匯出選項
+    public var previewEnabled: Bool       // 只在選擇 AI 補幀時生效，保留舊專案既有設定
     public var prebakeCacheKey: String?   // 對應磁碟預烘焙快取檔雜湊
 }
 ```

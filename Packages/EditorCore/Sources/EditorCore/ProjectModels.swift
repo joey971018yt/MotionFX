@@ -65,19 +65,23 @@ public struct FrameInterpolationConfig: Codable, Sendable, Equatable {
     public var mode: FrameInterpolationMode
     public var sceneCutThreshold: Double
     public var rifeModelVariant: String
+    public var rifePreviewVariant: String?
+    public var fastRIFE: Bool?
     public var previewEnabled: Bool
     public var prebakeCacheKey: String?
 
     public init(
         mode: FrameInterpolationMode = .frameBlend,
         sceneCutThreshold: Double = 0.35,
-        rifeModelVariant: String = "rife-v4.15-lite-fp16",
-        previewEnabled: Bool = false,
+        rifeModelVariant: String = "auto",
+        rifePreviewVariant: String? = "auto",
+        previewEnabled: Bool = true,
         prebakeCacheKey: String? = nil
     ) {
         self.mode = mode
         self.sceneCutThreshold = sceneCutThreshold.clamped(to: 0.0...1.0)
         self.rifeModelVariant = rifeModelVariant
+        self.rifePreviewVariant = rifePreviewVariant
         self.previewEnabled = previewEnabled
         self.prebakeCacheKey = prebakeCacheKey
     }
@@ -86,6 +90,7 @@ public struct FrameInterpolationConfig: Codable, Sendable, Equatable {
 public enum ColorSpacePreset: String, Codable, Sendable {
     case rec709
     case displayP3
+    case hdrHLG
 }
 
 public enum VideoCodecPreset: String, Codable, Sendable {

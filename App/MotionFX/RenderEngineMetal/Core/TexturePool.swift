@@ -10,7 +10,10 @@ import os
 public struct SendableTextureBox: @unchecked Sendable {
     public let texture: any MTLTexture
 
-    public init(_ texture: any MTLTexture) {
+    // Retain the backing CVMetalTexture and pixel buffer for uncached previews.
+    private let backing: AnyObject?
+    public init(_ texture: any MTLTexture, retaining backing: AnyObject? = nil) {
+        self.backing = backing
         self.texture = texture
     }
 }
