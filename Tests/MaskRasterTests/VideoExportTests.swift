@@ -28,7 +28,7 @@ final class VideoExportTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
         defer { try? FileManager.default.removeItem(at: url) }
         let comp = Composition(width: 256, height: 256, fps: 24, duration: .fromSeconds(0.25),
-                               backgroundColor: RGBA(r: 1, g: 0, b: 0, a: 1), isMotionBlurEnabled: false, layers: [])
+                               backgroundColor: .init(r: 1, g: 0, b: 0, a: 1), isMotionBlurEnabled: false, layers: [])
         let settings = ExportSettings(width: 256, height: 256, fps: 24, codec: .hevc, colorSpace: .hdrHLG)
         let stream = await actor.export(composition: comp, assetsByID: [:], assetURLs: [:],
                                         settings: settings, outputURL: url)
