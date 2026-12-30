@@ -16,12 +16,14 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "MaskRaster", dependencies: ["CurveMath", "EditorCore"],
-            path: "App/MotionFX/RenderEngineMetal/Core",
-            exclude: ["EffectKernelProtocol.swift", "RenderActor.swift"]
+            name: "MotionFXRender", dependencies: ["CurveMath", "EditorCore", "EffectRegistry", "PresetArchive"],
+            path: "App/MotionFX",
+            exclude: ["EditorUI", "Resources", "App/EditorStore.swift", "App/MotionFXApp.swift",
+                      "MediaIO/MovieImport.swift", "MediaIO/ProjectStorage.swift", "MediaIO/AudioWaveformAnalyzer.swift",
+                      "RenderEngineMetal/Shaders"]
         ),
-        .testTarget(name: "MaskRasterTests", dependencies: ["MaskRaster", "EditorCore"],
-                    path: "Tests/MaskRasterTests"),
+        .testTarget(name: "MaskRasterTests", dependencies: ["MotionFXRender", "EditorCore"],
+                    path: "Tests/MaskRasterTests", resources: [.copy("Fixtures")]),
         // Exercise the app's actual picker staging and AVFoundation export on macOS CI.
         .target(
             name: "MediaImport",

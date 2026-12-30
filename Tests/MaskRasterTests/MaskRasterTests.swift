@@ -2,7 +2,7 @@
 import XCTest
 import EditorCore
 @preconcurrency import Metal
-@testable import MaskRaster
+@testable import MotionFXRender
 
 final class MaskRasterTests: XCTestCase {
     private func raster(_ masks: [MaskPath], scale: Double = 1) throws -> [UInt8] {

@@ -52,10 +52,11 @@ public actor RenderActor {
         var lineWidthPx: Float
     }
 
-    public init?(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice()) {
+    public init?(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice(),
+                 library suppliedLibrary: (any MTLLibrary)? = nil) {
         guard let device,
               let queue = device.makeCommandQueue(),
-              let library = device.makeDefaultLibrary() else {
+              let library = suppliedLibrary ?? device.makeDefaultLibrary() else {
             return nil
         }
         self.device = device
