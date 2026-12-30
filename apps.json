@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.15",
+          "buildVersion": "15",
+          "date": "2026-12-30T03:47:26Z",
+          "localizedDescription": "修復匯入影片泛白問題（sRGB 輸入紋理與 HDR-only 壓縮）及 `1/2`、`1/4` 預覽縮小問題（雙線性取樣鋪滿輸出）。 新增畫布單指拖曳移動與 6 線吸附、Transform 重置按鈕、四邊裁切、水平／垂直反轉、片段倒放與刪除。（Xcode 26 Apple Silicon，build 15，commit 8be19c1，CI Run 52437389101）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v1.0.15/MotionFX-unsigned.ipa",
+          "size": 4043346,
+          "sha256": "4f9e686cb4a7aeb544806dfe96c0ad631aa65d61fd60a26de371acb447989071",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.13",
           "buildVersion": "13",
           "date": "2026-12-30T03:42:04Z",
@@ -39,13 +49,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.13 已發布",
-      "identifier": "motionfx-1.0.13-786e017",
-      "caption": "支援自訂畫布像素長寬與長寬比（不再限制固定 16:9 / 9:16），補齊 `2560×1080` (`21:9`) 比例標籤並修復調整畫布大小時的快取清除。 修復特效目錄於直版與橫版頁面的文字與圖示溢出重疊問題。（commit 786e017）",
-      "date": "2026-12-30T03:42:04Z",
+      "title": "MotionFX v1.0.15 已發布",
+      "identifier": "motionfx-1.0.15-8be19c1",
+      "caption": "修復匯入影片泛白問題（sRGB 輸入紋理與 HDR-only 壓縮）及 `1/2`、`1/4` 預覽縮小問題（雙線性取樣鋪滿輸出）。 新增畫布單指拖曳移動與 6 線吸附、Transform 重置按鈕、四邊裁切、水平／垂直反轉、片段倒放與刪除。（commit 8be19c1）",
+      "date": "2026-12-30T03:47:26Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.13",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.15",
       "appID": "com.motionfx.editor",
       "notify": true
     }
