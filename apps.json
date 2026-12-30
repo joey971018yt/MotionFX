@@ -21,13 +21,13 @@
       "category": "utilities",
       "versions": [
         {
-          "version": "1.0.41",
-          "buildVersion": "41",
-          "date": "2026-12-29T23:25:56Z",
-          "localizedDescription": "新增線性與雙模式曲線變速、裁切區間倒放和複合片段。Xcode 26 (Apple Silicon) 自動建置更新 v1.0.41（build 41，commit f221849，CI Run 52634067561）。",
+          "version": "1.0.43",
+          "buildVersion": "43",
+          "date": "2026-12-30T00:31:50Z",
+          "localizedDescription": "修正專業曲線負倍率倒放及切換方向時的定格問題。Xcode 26 (Apple Silicon) 自動建置更新 v1.0.43（build 43，commit 042a04b，CI Run 52644320500）。",
           "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/latest/MotionFX-unsigned.ipa",
-          "size": 5053398,
-          "sha256": "ddda19ea34620fe30ae57119372e07088bf454514a43c66db5bea62914d9a603",
+          "size": 5056719,
+          "sha256": "f843f4504c33ea2de87791b4b74669bf6aa5dfbad520f0e48ead226985fba06c",
           "minOSVersion": "26.0"
         }
       ],
@@ -39,10 +39,10 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.41 已發布",
-      "identifier": "motionfx-1.0.41-f221849",
-      "caption": "Xcode 26 (Apple Silicon) 自動建置（commit f221849），支援 BariStore 一鍵更新。",
-      "date": "2026-12-29T23:25:56Z",
+      "title": "MotionFX v1.0.43 已發布",
+      "identifier": "motionfx-1.0.43-042a04b",
+      "caption": "Xcode 26 (Apple Silicon) 自動建置（commit 042a04b），支援 BariStore 一鍵更新。",
+      "date": "2026-12-30T00:31:50Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
       "url": "https://github.com/joey971018yt/MotionFX/releases/tag/latest",
