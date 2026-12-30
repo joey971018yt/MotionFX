@@ -2,7 +2,7 @@
   "name": "MotionFX Official Source",
   "identifier": "com.motionfx.editor.source",
   "subtitle": "MotionFX iOS 26/27 動效剪輯自動更新來源",
-  "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode (Apple Silicon) CI 建置成功後建立獨立版本 Release 並保留完整歷史版本，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
+  "description": "MotionFX 官方 GitHub 自動更新來源，使用本機 Xcode (Apple Silicon) 建置的 IPA 建立獨立版本 Release 並保留完整歷史版本，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
   "iconURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
   "website": "https://github.com/joey971018yt/MotionFX",
   "tintColor": "#00D4FF",
@@ -20,6 +20,16 @@
       "tintColor": "#00D4FF",
       "category": "utilities",
       "versions": [
+        {
+          "version": "2.3.0",
+          "buildVersion": "72",
+          "date": "2026-12-30T14:25:08Z",
+          "localizedDescription": "時間軸新增「合成長度」。可輸入 1–600 秒、設為播放頭位置，或拖動尺規上的橘色終點。縮短合成會限制播放與匯出範圍，仍保留範圍外的片段及關鍵幀。 特效滑桿改用非線性刻度。0–1、1–10、10–100 各占相同距離，負值左右對稱。從目前數值開始拖曳，也可點按數值直接輸入。（Xcode 27.3 Apple Silicon，build 72，commit 1bb968a，發布 Run 52769458122）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.3.0/MotionFX-unsigned.ipa",
+          "size": 4869917,
+          "sha256": "f6746b37937379e194a81962a546fe200b1c273d5af62bc87a7957373be31ba8",
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.2.1",
           "buildVersion": "71",
@@ -211,13 +221,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.2.1 已發布",
-      "identifier": "motionfx-2.2.1-8595355",
-      "caption": "修正補幀預烘焙後影片被拉寬的問題。分離縮放 X、Y 並重設為 100% 時，影像會依原始素材比例對齊藍色選取框。 修正匯出影片後手動或自動儲存至相簿時可能閃退的問題。（commit 8595355）",
-      "date": "2026-12-30T13:37:13Z",
+      "title": "MotionFX v2.3.0 已發布",
+      "identifier": "motionfx-2.3.0-1bb968a",
+      "caption": "時間軸新增「合成長度」。可輸入 1–600 秒、設為播放頭位置，或拖動尺規上的橘色終點。縮短合成會限制播放與匯出範圍，仍保留範圍外的片段及關鍵幀。 特效滑桿改用非線性刻度。0–1、1–10、10–100 各占相同距離，負值左右對稱。從目前數值開始拖曳，也可點按數值直接輸入。（commit 1bb968a）",
+      "date": "2026-12-30T14:25:08Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.1",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.3.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
