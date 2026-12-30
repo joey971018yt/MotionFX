@@ -765,16 +765,27 @@ private struct TimelineNormalBar: View {
     let haptic: () -> Void
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                TimelineQuickRow(store: store, haptic: haptic).frame(minWidth: 210)
-                TimelineFixedActions(store: store, haptic: haptic)
-                TimelineZoomControl(pixelsPerSecond: $pixelsPerSecond)
-            }
-            VStack(spacing: 4) {
-                TimelineQuickRow(store: store, haptic: haptic)
-                HStack(spacing: 4) {
+        Group {
+            if store.selectedLayer != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        TimelineQuickRow(store: store, haptic: haptic).frame(minWidth: 210)
+                        TimelineFixedActions(store: store, haptic: haptic)
+                        TimelineZoomControl(pixelsPerSecond: $pixelsPerSecond)
+                    }
+                    VStack(spacing: 4) {
+                        TimelineQuickRow(store: store, haptic: haptic)
+                        HStack(spacing: 4) {
+                            TimelineFixedActions(store: store, haptic: haptic)
+                            Spacer(minLength: 4)
+                            TimelineZoomControl(pixelsPerSecond: $pixelsPerSecond, compact: true)
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: 6) {
                     TimelineFixedActions(store: store, haptic: haptic)
+                    Spacer(minLength: 4)
                     TimelineZoomControl(pixelsPerSecond: $pixelsPerSecond, compact: true)
                 }
             }

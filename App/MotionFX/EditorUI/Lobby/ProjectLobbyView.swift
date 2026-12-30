@@ -405,9 +405,22 @@ public struct ProjectLobbyView: View {
                             }
                         } else if model.isDownloading {
                             HStack(spacing: 6) {
-                                Text("\(Int((model.downloadProgress * 100).rounded()))%")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(Studio.accent)
+                                if model.isVerifying {
+                                    Text("校驗安裝中…")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(Studio.accent)
+                                } else if model.downloadedBytes <= 0 && model.downloadProgress < 0.01 {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(Studio.accent)
+                                    Text("連線中…")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(Studio.accent)
+                                } else {
+                                    Text("\(Int((model.downloadProgress * 100).rounded()))%")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(Studio.accent)
+                                }
                                 Button("取消", role: .cancel) {
                                     store.cancelRIFEModelDownload(id: model.id)
                                 }
@@ -415,7 +428,7 @@ public struct ProjectLobbyView: View {
                                 .controlSize(.mini)
                             }
                         } else {
-                            Button("下載 \(model.sizeLabel)") {
+                            Button(model.errorMessage != nil ? "重試下載 \(model.sizeLabel)" : "下載 \(model.sizeLabel)") {
                                 store.downloadRIFEModel(id: model.id)
                             }
                             .buttonStyle(.borderedProminent)
@@ -424,8 +437,20 @@ public struct ProjectLobbyView: View {
                     }
 
                     if model.isDownloading {
-                        ProgressView(value: model.downloadProgress)
-                            .tint(Studio.accent)
+                        if model.isVerifying || model.downloadedBytes > 0 || model.downloadProgress >= 0.01 {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ProgressView(value: model.downloadProgress)
+                                    .tint(Studio.accent)
+                                if !model.isVerifying && model.downloadedBytes > 0 {
+                                    Text("\(EditorStore.formatByteCount(model.downloadedBytes)) / \(EditorStore.formatByteCount(max(model.totalBytes, model.downloadedBytes)))")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(Color.secondary)
+                                }
+                            }
+                        } else {
+                            ProgressView()
+                                .tint(Studio.accent)
+                        }
                     }
 
                     if let errorMessage = model.errorMessage {
