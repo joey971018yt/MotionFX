@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.32",
+          "buildVersion": "32",
+          "date": "2026-12-30T03:50:24Z",
+          "localizedDescription": "直式模式（`iPadNarrowLayout` / `iPhonePortraitLayout`）檢視器改為 內嵌於時間軸下方（`DockedPortraitInspectorContainer`），不再彈出覆蓋預覽與時間軸的視窗，支援拖曳調整高度、雙擊重置與收合。 修復時間軸右側尺規與軌道頂部留白偏移問題，確保與左側「圖層」標題切齊 `y = 0`。（Xcode 26 Apple Silicon，build 32，commit af940b6，CI Run 52523671156）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v1.0.32/MotionFX-unsigned.ipa",
+          "size": 4750551,
+          "sha256": "ea723791cad245976bcec30718607c58c5a5ea6602d5da58edaf5775b8ef6e17",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.29",
           "buildVersion": "29",
           "date": "2026-12-30T03:50:01Z",
@@ -99,13 +109,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.29 已發布",
-      "identifier": "motionfx-1.0.29-7378fd4",
-      "caption": "修復 iPadOS 27.3.1 點進舊專案／新建專案時因 `TypeDecoder` 遞迴溢位導致的立即閃退問題（將 `InspectorPanelView`、`GraphEditorView`、`TimelineView` 拆解為非泛型具體 `@MainActor private struct` 防火牆）。 CI Runner 切換為官方 Appl…（commit 7378fd4）",
-      "date": "2026-12-30T03:50:01Z",
+      "title": "MotionFX v1.0.32 已發布",
+      "identifier": "motionfx-1.0.32-af940b6",
+      "caption": "直式模式（`iPadNarrowLayout` / `iPhonePortraitLayout`）檢視器改為 內嵌於時間軸下方（`DockedPortraitInspectorContainer`），不再彈出覆蓋預覽與時間軸的視窗，支援拖曳調整高度、雙擊重置與收合。 修復時間軸右側尺規與軌道頂部留白偏移問題，確保與左側「圖層」標題切齊 `y = 0`。（commit af940b6）",
+      "date": "2026-12-30T03:50:24Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.29",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.32",
       "appID": "com.motionfx.editor",
       "notify": true
     }
