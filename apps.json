@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.4.0",
+          "buildVersion": "73",
+          "date": "2026-12-30T17:41:04Z",
+          "localizedDescription": "「＋」→「文字（字幕）」可從播放頭加入多行字幕，預設 3 秒。選取後可在「屬性」修改文字、字體、字級、顏色、黑色描邊及位置。 文字圖層可單獨套用特效、蒙版和關鍵幀。分割片段時保留字體與樣式。（Xcode 27.3 Apple Silicon，build 73，commit 32ff7ca，發布 Run 52804727644）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.4.0/MotionFX-unsigned.ipa",
+          "size": 23059483,
+          "sha256": "441e85c4a1c742113b74c92bddbb32b8b12d2ec92a69b6bba1e2926a1329a1f5",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.3.0",
           "buildVersion": "72",
           "date": "2026-12-30T14:25:08Z",
@@ -221,13 +231,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.3.0 已發布",
-      "identifier": "motionfx-2.3.0-1bb968a",
-      "caption": "時間軸新增「合成長度」。可輸入 1–600 秒、設為播放頭位置，或拖動尺規上的橘色終點。縮短合成會限制播放與匯出範圍，仍保留範圍外的片段及關鍵幀。 特效滑桿改用非線性刻度。0–1、1–10、10–100 各占相同距離，負值左右對稱。從目前數值開始拖曳，也可點按數值直接輸入。（commit 1bb968a）",
-      "date": "2026-12-30T14:25:08Z",
+      "title": "MotionFX v2.4.0 已發布",
+      "identifier": "motionfx-2.4.0-32ff7ca",
+      "caption": "「＋」→「文字（字幕）」可從播放頭加入多行字幕，預設 3 秒。選取後可在「屬性」修改文字、字體、字級、顏色、黑色描邊及位置。 文字圖層可單獨套用特效、蒙版和關鍵幀。分割片段時保留字體與樣式。（commit 32ff7ca）",
+      "date": "2026-12-30T17:41:04Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.3.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.4.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
