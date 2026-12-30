@@ -3,6 +3,43 @@ import XCTest
 import EditorCore
 
 final class EffectRegistryTests: XCTestCase {
+    func testEffectSliderEqualDecades() {
+        let scale = EffectSliderScale(0...1000)
+        let stops = [0.0, 1, 10, 100, 1000]
+        XCTAssertEqual(scale.tickPositions, [0, 0.25, 0.5, 0.75, 1])
+        for (index, value) in stops.enumerated() {
+            let fraction = Double(index) / 4
+            XCTAssertEqual(scale.position(of: value), fraction, accuracy: 1e-10)
+            XCTAssertEqual(scale.value(at: fraction), value, accuracy: 1e-10)
+            XCTAssertEqual(scale.adjusted(value, by: 0.25), stops[min(4, index + 1)], accuracy: 1e-10)
+        }
+        XCTAssertEqual(scale.value(at: 0.125), 0.5)
+        XCTAssertEqual(scale.adjusted(10, by: -0.5), 0)
+    }
+
+    func testEffectSliderNegativeAndPartialRanges() {
+        let angle = EffectSliderScale(-36000...36000)
+        XCTAssertEqual(angle.position(of: 0), 0.5)
+        XCTAssertEqual(angle.value(at: 0.5), 0)
+        XCTAssertEqual(angle.value(at: 0.2), -angle.value(at: 0.8), accuracy: 1e-9)
+        XCTAssertEqual(angle.adjusted(-35000, by: -0.5), -36000)
+        XCTAssertEqual(angle.adjusted(35000, by: 0.5), 36000)
+        XCTAssertEqual(EffectSliderScale(0...1).value(at: 0.42), 0.42)
+        XCTAssertEqual(EffectSliderScale(10...1000).value(at: 0.5), 100, accuracy: 1e-10)
+        for parameter in BuiltinEffectCatalog.all.flatMap({ $0.parameters }) {
+            guard let lo = parameter.minValue, let hi = parameter.maxValue, hi > lo else { continue }
+            let scale = EffectSliderScale(lo...hi)
+            var previous = -Double.infinity
+            for i in 0...100 {
+                let position = Double(i) / 100
+                let value = scale.value(at: position)
+                XCTAssertGreaterThan(value, previous)
+                XCTAssertEqual(scale.position(of: value), position, accuracy: 1e-9)
+                previous = value
+            }
+        }
+    }
+
     func testUniqueIDsAndDefaultParameterConsistency() {
         let catalog = BuiltinEffectCatalog.all
         XCTAssertGreaterThanOrEqual(catalog.count, 25)

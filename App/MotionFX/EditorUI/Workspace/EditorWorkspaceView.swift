@@ -1187,7 +1187,7 @@ private struct CanvasSettingsSheetView: View {
     @State private var scaleMatchingSolids: Bool = true
     @FocusState private var isDurationFocused: Bool
 
-    private static let durationRange: ClosedRange<Double> = 1.0...600.0
+    private static let durationRange = TimelineSnapEngine.durationRange
     private static let quickDurationPresets: [Double] = [5, 10, 15, 30, 60]
 
     init(store: EditorStore) {

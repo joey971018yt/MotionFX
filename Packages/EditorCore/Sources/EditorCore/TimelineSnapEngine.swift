@@ -65,6 +65,19 @@ public struct TimelineClipMoveSnapResult: Sendable, Equatable {
 
 /// 時間軸全域磁吸引擎（純 Swift、無 UI 框架依賴，支援單點磁吸與片段雙邊磁吸）。
 public enum TimelineSnapEngine {
+    public static let durationRange = 1.0...600.0
+
+    /// Drag in frame increments but preserve exact timing when snapping to existing edits.
+    public static func compositionEnd(rawTime: Double, fps: Double, targets: [TimelineSnapTarget],
+                                      threshold: Double) -> Double {
+        let result = snap(rawTime: rawTime, targets: targets.filter { $0.kind != .compositionEnd },
+                          threshold: threshold, minTime: durationRange.lowerBound, maxTime: durationRange.upperBound)
+        if result.didSnap { return result.snappedTime }
+        let rate = fps.isFinite && fps > 0 ? fps : 30
+        let seconds = (result.snappedTime * rate).rounded() / rate
+        return min(durationRange.upperBound, max(durationRange.lowerBound, seconds))
+    }
+
     /// 單時間點磁吸（播放頭、Trim 邊緣、關鍵幀拖曳、迷你時間軸）。
     public static func snap(
         rawTime: Double,

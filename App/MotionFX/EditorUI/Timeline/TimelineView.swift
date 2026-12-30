@@ -50,11 +50,13 @@ public struct TimelineView: View {
     }
 
     private var compositionDuration: Double {
-        max(1.0, store.activeComposition.duration.seconds)
+        max(0, store.activeComposition.duration.seconds)
     }
 
-    private var contentWidth: CGFloat {
-        max(420, CGFloat(compositionDuration) * pixelsPerSecond + max(120, pixelsPerSecond * 2.0))
+    private var timelineWidth: CGFloat {
+        // Keep out-of-range clips reachable when the composition is shortened.
+        let lastOut = store.activeComposition.layers.map { $0.outPoint.seconds }.max() ?? 0
+        return max(420, CGFloat(max(compositionDuration, lastOut)) * pixelsPerSecond + max(120, pixelsPerSecond * 2.0))
     }
 
     private var sortedBeats: [BeatMarker] {
@@ -156,6 +158,7 @@ public struct TimelineView: View {
 
             // 右側可水平捲動時間軸區域（GeometryReader + topLeading 固定對齊頂部尺規）
             GeometryReader { scrollGeo in
+                let contentWidth = timelineWidth
                 let trackCanvasWidth = max(contentWidth, scrollGeo.size.width)
                 let trackCanvasHeight = max(timelineTotalHeight, scrollGeo.size.height)
 
@@ -163,7 +166,7 @@ public struct TimelineView: View {
                     ZStack(alignment: .topLeading) {
                         VStack(spacing: 0) {
                             TimelineRulerView(
-                                duration: compositionDuration,
+                                duration: Double(contentWidth / pixelsPerSecond),
                                 pixelsPerSecond: pixelsPerSecond,
                                 beats: sortedBeats,
                                 height: rulerHeight
@@ -290,6 +293,12 @@ public struct TimelineView: View {
                                 .zIndex(30)
                                 .allowsHitTesting(false)
                         }
+
+                        TimelineEndHandle(store: store, pixelsPerSecond: pixelsPerSecond,
+                                          width: trackCanvasWidth, height: trackCanvasHeight,
+                                          rulerHeight: rulerHeight, threshold: snapThresholdSeconds)
+                            .id(store.activeComposition.id)
+                            .zIndex(24)
 
                         // 播放頭指針
                         playheadIndicator(lineHeight: max(80, trackCanvasHeight))
@@ -770,6 +779,115 @@ public struct TimelineView: View {
 // MARK: - 子元件：時間軸磁吸開關與縮放控制（非泛型獨立 View 防火牆）
 
 @MainActor
+private struct TimelineDurationButton: View {
+    let store: EditorStore
+    @State private var editing = false
+    @State private var text = ""
+
+    private var seconds: Double? {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(input), TimelineSnapEngine.durationRange.contains(value) else { return nil }
+        return value
+    }
+
+    var body: some View {
+        Button {
+            store.pause()
+            text = String(format: "%.5f", store.activeComposition.duration.seconds)
+                .replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
+            editing = true
+        } label: {
+            Label("合成長度", systemImage: "arrow.left.and.right")
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 8).frame(height: 26)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .alert("合成長度", isPresented: $editing) {
+            TextField("秒", text: $text)
+                #if canImport(UIKit)
+                .keyboardType(.decimalPad)
+                #endif
+            Button("套用") {
+                if let seconds { store.updateCompositionDuration(seconds) }
+            }.disabled(seconds == nil)
+            if TimelineSnapEngine.durationRange.contains(store.playheadTime.seconds) {
+                Button("設為播放頭位置") { store.updateCompositionDuration(store.playheadTime.seconds) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("輸入 1–600 秒，可使用小數。縮短只會限制播放與匯出範圍，保留原有片段和關鍵幀。")
+        }
+    }
+}
+
+@MainActor
+private struct TimelineEndHandle: View {
+    let store: EditorStore
+    let pixelsPerSecond: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    let rulerHeight: CGFloat
+    let threshold: Double
+    @GestureState private var draft: Double?
+
+    private func proposedEnd(_ translation: CGFloat) -> Double {
+        let comp = store.activeComposition
+        return TimelineSnapEngine.compositionEnd(
+            rawTime: comp.duration.seconds + Double(translation / pixelsPerSecond),
+            fps: comp.fps, targets: store.isTimelineSnapEnabled ? store.timelineSnapTargets() : [],
+            threshold: threshold)
+    }
+
+    var body: some View {
+        let duration = draft ?? store.activeComposition.duration.seconds
+        let x = CGFloat(duration) * pixelsPerSecond
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.42)
+                .frame(width: max(0, width - x), height: height)
+                .allowsHitTesting(false)
+            Rectangle().fill(Color.orange)
+                .frame(width: 1.5, height: height)
+                .allowsHitTesting(false)
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.left.and.right")
+                Text(formatTimelineTimecode(duration)).monospacedDigit()
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.orange)
+            .padding(.horizontal, 8)
+            .frame(height: rulerHeight)
+            .background(Color.orange.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
+            .background(Studio.base)
+            .fixedSize()
+            .contentShape(Rectangle())
+            .accessibilityLabel("合成長度")
+            .accessibilityValue("\(duration) 秒")
+            .accessibilityAdjustableAction { direction in
+                let step = 1 / max(1, store.activeComposition.fps)
+                store.updateCompositionDuration(duration + (direction == .increment ? step : -step))
+            }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .named("timelineTracks"))
+                    .updating($draft) { value, state, _ in
+                        state = proposedEnd(value.translation.width)
+                    }
+                    .onChanged { _ in
+                        if store.isPlaying { store.pause() }
+                    }
+                    .onEnded { value in
+                        // Commit once. A cancelled gesture leaves the original duration intact.
+                        store.updateCompositionDuration(proposedEnd(value.translation.width))
+                    }
+            )
+        }
+        .offset(x: x)
+    }
+}
+
+@MainActor
 private struct TimelineNormalBar: View {
     let store: EditorStore
     @Binding var pixelsPerSecond: CGFloat
@@ -795,6 +913,7 @@ private struct TimelineNormalBar: View {
                 }
             } else {
                 HStack(spacing: 6) {
+                    TimelineDurationButton(store: store)
                     TimelineFixedActions(store: store, haptic: haptic)
                     Spacer(minLength: 4)
                     TimelineZoomControl(pixelsPerSecond: $pixelsPerSecond, compact: true)
@@ -967,6 +1086,7 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
     private func selectedLayerQuickActionsBar(for layer: Layer) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                TimelineDurationButton(store: store)
                 if layer.supportsSpeed {
                     TimelineSpeedActions(store: store, layer: layer)
                 }
@@ -1035,7 +1155,6 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
     @ViewBuilder
     private func nonAudioQuickActions(for layer: Layer) -> some View {
         let supportsCropAndUpscale = (layer.type == .video || layer.type == .image)
-        let supportsVideoTemporal = (layer.type == .video)
         let supportsVisualFlipAndMB = (
             layer.type == .video ||
             layer.type == .image ||
@@ -1047,10 +1166,6 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
 
         if supportsCropAndUpscale {
             cropAndUpscaleQuickActions(for: layer)
-        }
-
-        if supportsVideoTemporal {
-            videoTemporalQuickActions(for: layer)
         }
 
         Button {
@@ -1152,39 +1267,6 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                 isActive: store.upscalerConfig.engine != .none
             )
         }
-    }
-
-    @ViewBuilder
-    private func videoTemporalQuickActions(for layer: Layer) -> some View {
-        Menu {
-            ForEach(FrameInterpolationMode.allCases, id: \.self) { mode in
-                Button {
-                    var next = layer.frameInterpolation
-                    next.mode = mode
-                    store.updateInterpolation(layerID: layer.id, config: next)
-                } label: {
-                    if layer.frameInterpolation.mode == mode {
-                        Label(interpolationLabel(mode), systemImage: "checkmark")
-                    } else {
-                        Text(interpolationLabel(mode))
-                    }
-                }
-            }
-            Divider()
-            Button {
-                store.triggerPrebake(layerID: layer.id)
-            } label: {
-                Label("立即預烘焙此片段", systemImage: "flame.fill")
-            }
-        } label: {
-            quickBarPill(
-                title: "補幀",
-                icon: "waveform",
-                tint: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x ? .green : .white.opacity(0.88),
-                isActive: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x
-            )
-        }
-
     }
 
     @ViewBuilder
@@ -1295,15 +1377,6 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
         )
     }
 
-
-    private func interpolationLabel(_ mode: FrameInterpolationMode) -> String {
-        switch mode {
-        case .nearest: return "無插補 (Nearest)"
-        case .frameBlend: return "影格混合 (Frame Blend)"
-        case .rife: return "RIFE AI 補幀"
-        case .metalFX2x: return "MetalFX 2x"
-        }
-    }
 
     private func upscalerMenuLabel(_ engine: UpscalerEngineType) -> String {
         switch engine {

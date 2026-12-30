@@ -119,3 +119,51 @@ public struct EvaluatedEffectParams: Sendable, Equatable {
         values[key]?.enumValue ?? fallback
     }
 }
+
+/// One track interval for 0…1, then one per power of ten. Mirror around zero.
+public struct EffectSliderScale: Sendable {
+    private let range: ClosedRange<Double>
+    private let lower: Double
+    private let upper: Double
+
+    public init(_ range: ClosedRange<Double>) {
+        self.range = range
+        lower = Self.coordinate(range.lowerBound)
+        upper = Self.coordinate(range.upperBound)
+    }
+
+    private static func coordinate(_ value: Double) -> Double {
+        guard abs(value) > 1 else { return value }
+        let magnitude = 1 + log10(abs(value))
+        return value < 0 ? -magnitude : magnitude
+    }
+
+    public func position(of value: Double) -> Double {
+        guard upper > lower else { return 0 }
+        let clamped = min(range.upperBound, max(range.lowerBound, value))
+        return (Self.coordinate(clamped) - lower) / (upper - lower)
+    }
+
+    public func value(at position: Double) -> Double {
+        if position <= 0 { return range.lowerBound }
+        if position >= 1 { return range.upperBound }
+        let coordinate = lower + position * (upper - lower)
+        if abs(coordinate) <= 1 { return coordinate }
+        let magnitude = pow(10.0, abs(coordinate) - 1)
+        return coordinate < 0 ? -magnitude : magnitude
+    }
+
+    public func adjusted(_ origin: Double, by fraction: Double) -> Double {
+        if fraction == 0 { return min(range.upperBound, max(range.lowerBound, origin)) }
+        return value(at: position(of: origin) + fraction)
+    }
+
+    /// Include partial outer intervals when bounds are not powers of ten.
+    public var tickPositions: [Double] {
+        guard upper > lower else { return [0] }
+        let interior = stride(from: floor(lower) + 1, to: upper, by: 1).map {
+            ($0 - lower) / (upper - lower)
+        }
+        return [0] + interior + [1]
+    }
+}

@@ -28,6 +28,7 @@ public struct InspectorPanelView: View {
                         InspectorPropertiesTabView(store: store)
                     case .effects:
                         InspectorEffectsTabView(store: store)
+                            .environment(\.preciseEffectDrag, true)
                     case .speed:
                         InspectorSpeedTabView(store: store)
                     case .upscaler:
@@ -1986,7 +1987,7 @@ private struct InspectorEffectParameterRow: View {
         let defVal = descriptor.defaultValue.doubleValue ?? 0.0
         let unit = descriptor.unitLabel ?? ""
         let isEditingText = isEditingNumericText
-        let readout = String(format: unit.isEmpty ? "%.2f" : "%.1f%@", val, unit)
+        let readout = String(format: maxV - minV <= 10 ? "%.3f" : "%.2f", val) + unit
 
         VStack(alignment: .leading, spacing: 3) {
             InspectorParameterKeyframeHeader(store: store, 
@@ -2237,7 +2238,8 @@ private struct InspectorEffectParameterRow: View {
                     }
                 )
                 .controlSize(.mini)
-                Text(String(format: "%.2f", vec.x))
+                Text(String(format: range.upperBound - range.lowerBound <= 10 ? "%.3f" : "%.2f", vec.x))
+                    .lineLimit(1).minimumScaleFactor(0.75)
                     .font(.system(size: 10, design: .monospaced))
                     .frame(width: 44, alignment: .trailing)
                 InspectorCurvePillButton(
@@ -2278,7 +2280,8 @@ private struct InspectorEffectParameterRow: View {
                     }
                 )
                 .controlSize(.mini)
-                Text(String(format: "%.2f", vec.y))
+                Text(String(format: range.upperBound - range.lowerBound <= 10 ? "%.3f" : "%.2f", vec.y))
+                    .lineLimit(1).minimumScaleFactor(0.75)
                     .font(.system(size: 10, design: .monospaced))
                     .frame(width: 44, alignment: .trailing)
                 InspectorCurvePillButton(
@@ -2481,7 +2484,7 @@ private struct InspectorVec3ChannelSlider: View {
         )
         .tint(tint)
         .controlSize(.mini)
-        Text(String(format: "%.2f", value))
+        Text(String(format: "%.3f", value))
             .font(.system(size: 10, design: .monospaced))
             .frame(width: 40, alignment: .trailing)
         InspectorCurvePillButton(

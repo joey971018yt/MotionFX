@@ -1,6 +1,6 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 21:37 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.2.1**。
+> 最後更新於 2026-12-30 22:04 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.2.1**。
 
 ## 1. 當前最新狀態
 
@@ -49,6 +49,25 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2026-12-30 22:04 (UTC+8) — Codex（本地 macOS / Apple M3）
+- **狀態**：以 `858294d` 為基準，整合下方時間軸改動，準備 v2.3.0。此筆取代 21:58 的拖曳加速方案。
+- **完成內容**：`EffectDescriptor.swift` 的 `EffectSliderScale` 讓 0–1 線性，絕對值大於 1 使用以 10 為底的對數，負值鏡射。`StudioMicroSlider.swift` 和 `StudioScrubField.swift` 在特效面板共用刻度換算，保留精確輸入與原始參數範圍。
+- **驗證**：SwiftPM 87/87，含等距刻度、正負對稱及內建參數範圍雙向換算。Xcode 27.3 iOS Release 未簽名編譯成功。
+- **待驗收**：iPad 檢查大角度與小數拖曳、指示器位置及時間軸終點操作。
+
+#### 2026-12-30 21:58 (UTC+8) — Codex（本地 macOS / Apple M3）
+- **狀態**：基準 `858294d`，保留前一筆時間軸修改，均未提交、未發布。
+- **完成內容**：`InspectorPanelView.swift` 僅在特效分頁啟用精細拖曳，涵蓋特效參數與特效蒙版。`StudioMicroSlider.swift`、`StudioScrubField.swift` 共用 `EffectDescriptor.swift` 中的相對位移計算。前 32 pt 每點變動為全距的千分之一，上限 0.25，拉遠逐步加速。參數範圍及舊專案值不變。
+- **驗證**：`EffectRegistryTests.testRelativeEffectDrag` 覆蓋大角度、小數、長短距離及上下限。SwiftPM 86/86 通過，iOS Release 未簽名編譯成功。
+- **待驗收**：iPad 實測湍流置換的數量、演化、偏移與特效蒙版，確認微調、長距離拖曳及復原手感。
+
+#### 2026-12-30 21:54 (UTC+8) — Codex（本地 macOS / Apple M3）
+- **狀態**：基準 `858294d`，本地未提交、未發布。
+- **完成內容**：`TimelineView.swift` 移除工具列「補幀」，保留變速面板功能。新增「合成長度」秒數輸入、設為播放頭位置及橘色尺規終點拖曳。拖曳只預覽，放開時寫入一次，超出合成範圍的片段保留並暗化。
+- **主要異動**：`TimelineSnapEngine.swift` 與 `EditorWorkspaceView.swift` 共用 1–600 秒範圍；終點支援按影格調整及時間軸磁吸。`EditorStore.swift` 在調整時長及復原／重做時暫停播放並限制播放頭位置。
+- **驗證**：新增 `EditorCoreTests.testCompositionEndDrag`，SwiftPM 85/85 通過，Xcode 27.3 iOS Release 未簽名建置成功。
+- **待驗收**：iPhone／iPad 實測拖曳終點與播放頭重疊時的操作、縮短後再延長、復原／重做及匯出時長。
 
 #### 2026-12-30 21:37 (UTC+8) — Codex（發布 v2.2.1）
 - **狀態**：`263715a` → `8595355`，已將下列兩筆修正、測試、VERSION、project.yml、CHANGELOG.md 與交接紀錄發布至 main，標籤 v2.2.1。此後只更新交接文件。

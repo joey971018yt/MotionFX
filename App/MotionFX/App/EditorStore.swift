@@ -663,8 +663,13 @@ public final class EditorStore {
         isLayerTimelineDragging = false
         lastScalarSnapKey = nil
         clearActiveSnapGuides()
+        let previousDuration = activeComposition.duration
         if document.undo() {
             if activeComposition.id != previous { restoreNavigation() }
+            else if activeComposition.duration != previousDuration {
+                pause()
+                seek(to: playheadTime)
+            }
             documentRevision &+= 1
             syncSelectionAfterMutation()
             syncAudioWaveformStateAfterStateChange()
@@ -682,8 +687,13 @@ public final class EditorStore {
         isLayerTimelineDragging = false
         lastScalarSnapKey = nil
         clearActiveSnapGuides()
+        let previousDuration = activeComposition.duration
         if document.redo() {
             if activeComposition.id != previous { restoreNavigation() }
+            else if activeComposition.duration != previousDuration {
+                pause()
+                seek(to: playheadTime)
+            }
             documentRevision &+= 1
             syncSelectionAfterMutation()
             syncAudioWaveformStateAfterStateChange()
@@ -2056,8 +2066,10 @@ public final class EditorStore {
 
     public func updateCompositionDuration(_ seconds: Double) {
         guard seconds.isFinite else { return }
-        let clamped = seconds.clamped(to: 1.0...600.0)
+        let clamped = seconds.clamped(to: TimelineSnapEngine.durationRange)
         let newDuration = RationalTime.fromSeconds(clamped)
+        guard newDuration != activeComposition.duration else { return }
+        pause()
         let didChange = document.mutate(label: "調整合成時長") { proj in
             guard let cIdx = Self.activeCompositionIndex(in: proj) else { return }
             proj.compositions[cIdx].duration = newDuration

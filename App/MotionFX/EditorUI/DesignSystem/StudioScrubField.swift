@@ -1,4 +1,5 @@
 import SwiftUI
+import EffectRegistry
 
 @MainActor
 struct StudioScrubField: View {
@@ -8,20 +9,26 @@ struct StudioScrubField: View {
     var reset: (() -> Void)?
     let editing: (Bool) -> Void
 
+    @Environment(\.preciseEffectDrag) private var precise
     @State private var origin: Double?
     @State private var typing = false
     @State private var draft = ""
 
     var body: some View {
         HStack(spacing: 2) {
-            Text(String(format: "%.2f", value.wrappedValue) + unit)
+            Text(String(format: precise && range.upperBound - range.lowerBound <= 10 ? "%.3f" : "%.2f", value.wrappedValue) + unit)
                 .font(Studio.number).lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(Studio.primary).frame(minWidth: 48, minHeight: 28)
                 .background(Studio.control, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                 .gesture(DragGesture(minimumDistance: 4).onChanged { event in
                     if origin == nil { origin = value.wrappedValue; editing(true) }
-                    let span = range.upperBound - range.lowerBound
-                    set((origin ?? 0) + Double(event.translation.width) * span / 600)
+                    guard let origin else { return }
+                    let dx = Double(event.translation.width)
+                    if precise {
+                        set(EffectSliderScale(range).adjusted(origin, by: dx / 600))
+                    } else {
+                        set(origin + dx * (range.upperBound - range.lowerBound) / 600)
+                    }
                 }.onEnded { _ in finish() })
                 .onTapGesture { draft = String(value.wrappedValue); typing = true }
                 .onDisappear { finish() }

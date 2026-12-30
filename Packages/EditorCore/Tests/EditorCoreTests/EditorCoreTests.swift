@@ -3,6 +3,21 @@ import XCTest
 import CurveMath
 
 final class EditorCoreTests: XCTestCase {
+    func testCompositionEndDrag() {
+        let targets = [TimelineSnapTarget(time: 10, kind: .compositionEnd),
+                       TimelineSnapTarget(time: 7.125, kind: .clipOut),
+                       TimelineSnapTarget(time: 12, kind: .playhead)]
+        func end(_ time: Double, threshold: Double = 0.1) -> Double {
+            TimelineSnapEngine.compositionEnd(rawTime: time, fps: 30, targets: targets, threshold: threshold)
+        }
+        XCTAssertEqual(end(7.1), 7.125)
+        XCTAssertEqual(end(7.1, threshold: 0), 7.1)
+        XCTAssertEqual(end(12.07), 12)
+        XCTAssertEqual(end(10.04), 301.0 / 30)
+        XCTAssertEqual(end(-1), 1)
+        XCTAssertEqual(end(750), 600)
+    }
+
     func testRationalTimeArithmeticAndEquality() {
         let t1 = RationalTime.fromSeconds(0.5)
         let t2 = RationalTime(value: 15, timescale: 30)
