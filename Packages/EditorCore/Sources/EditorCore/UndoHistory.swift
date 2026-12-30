@@ -141,7 +141,7 @@ public final class EditorDocument {
         mutate(label: "新增圖層") { proj in
             let targetID = compositionID ?? proj.activeCompositionID
             guard let idx = proj.compositions.firstIndex(where: { $0.id == targetID }) else { return }
-            proj.compositions[idx].layers.append(layer)
+            proj.compositions[idx].layers.insert(layer, at: 0)
         }
     }
 

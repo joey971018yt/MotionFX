@@ -242,7 +242,9 @@ public actor RenderActor {
 
         let hasSolo = comp.layers.contains { $0.isSolo && $0.isEnabled }
 
-        for layer in comp.layers {
+        // 由底層（陣列尾端）畫至頂層（index 0），使時間軸最上方圖層永遠位於畫面最前景，
+        // 且置頂的調整圖層可正確作用於其下方所有圖層。
+        for layer in comp.layers.reversed() {
             guard layer.isActive(at: evaluationTime) else { continue }
             if hasSolo && !layer.isSolo { continue }
             if layer.type == .audio || layer.type == .null { continue }

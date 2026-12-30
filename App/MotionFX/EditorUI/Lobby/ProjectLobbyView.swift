@@ -21,10 +21,17 @@ public struct ProjectLobbyView: View {
         var id: String { rawValue }
     }
 
+    private struct PendingBuiltinPreset: Identifiable {
+        let manifest: ArchiveManifest
+        let payload: PresetPayload
+        var id: UUID { manifest.id }
+    }
+
     @State private var activeSection: LobbySection = .projects
     @State private var showingNewProjectSheet: Bool = false
     @State private var showingModelSheet: Bool = false
     @State private var showingFileImporter: Bool = false
+    @State private var pendingPresetToApply: PendingBuiltinPreset? = nil
 
     @State private var newProjectName: String = ""
     @State private var newProjectWidth: Int = 1080
@@ -130,6 +137,15 @@ public struct ProjectLobbyView: View {
             .sheet(isPresented: importSheetBinding) {
                 if let report = store.pendingImportReport {
                     zipImportConfirmSheet(report: report)
+                }
+            }
+            .sheet(item: $pendingPresetToApply) { preset in
+                PresetApplyTargetSheet(
+                    store: store,
+                    manifest: preset.manifest,
+                    payload: preset.payload
+                ) {
+                    pendingPresetToApply = nil
                 }
             }
             .alert("匯入 ZIP 驗證失敗", isPresented: importErrorBinding) {
@@ -332,7 +348,11 @@ public struct ProjectLobbyView: View {
                                     height: 1920,
                                     fps: 60.0
                                 )
-                                store.applyBuiltinPreset(payload: item.payload, name: item.manifest.name)
+                                store.applyBuiltinPreset(
+                                    payload: item.payload,
+                                    name: item.manifest.name,
+                                    createNewAdjustmentLayer: true
+                                )
                             } label: {
                                 Label("以此新建", systemImage: "plus.rectangle.on.rectangle")
                                     .frame(maxWidth: .infinity)
@@ -341,7 +361,10 @@ public struct ProjectLobbyView: View {
                             .controlSize(.small)
 
                             Button {
-                                store.applyBuiltinPreset(payload: item.payload, name: item.manifest.name)
+                                pendingPresetToApply = PendingBuiltinPreset(
+                                    manifest: item.manifest,
+                                    payload: item.payload
+                                )
                             } label: {
                                 Label("套用", systemImage: "wand.and.stars")
                                     .frame(maxWidth: .infinity)
@@ -684,6 +707,218 @@ public struct ProjectLobbyView: View {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
+    }
+}
+
+@MainActor
+private struct PresetApplyTargetSheet: View {
+    let store: EditorStore
+    let manifest: ArchiveManifest
+    let payload: PresetPayload
+    let onDismiss: () -> Void
+
+    @State private var selectedProjectID: UUID?
+    @State private var selectedLayerID: UUID?
+
+    private var selectedProject: Project? {
+        guard let selectedProjectID else { return nil }
+        return store.projects.first(where: { $0.id == selectedProjectID })
+    }
+
+    private var selectedComposition: Composition? {
+        guard let project = selectedProject else { return nil }
+        return project.compositions.first(where: { $0.id == project.activeCompositionID })
+            ?? project.compositions.first
+    }
+
+    private var selectableLayers: [Layer] {
+        selectedComposition?.layers.filter { $0.type != .audio } ?? []
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("範本資訊") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(manifest.name)
+                            .font(.headline)
+                            .foregroundStyle(Color.white)
+                        if !manifest.description.isEmpty {
+                            Text(manifest.description)
+                                .font(.caption)
+                                .foregroundStyle(Color.secondary)
+                        }
+                        Text("\(payload.effects.count) 個特效")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(Studio.accent)
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                Section("目標專案") {
+                    if store.projects.isEmpty {
+                        Text("尚無專案，確認後將自動建立新專案並套用。")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                    } else {
+                        ForEach(store.projects) { project in
+                            let comp = project.compositions.first(where: { $0.id == project.activeCompositionID })
+                                ?? project.compositions.first
+                            let isChosen = (selectedProjectID == project.id)
+                            Button {
+                                selectedProjectID = project.id
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(isChosen ? Studio.accent : Color.secondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(project.name)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(Color.white)
+                                        if let comp {
+                                            Text("\(comp.width)×\(comp.height) · \(comp.layers.count) 個圖層")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(Color.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if selectedProject != nil {
+                    Section("目標圖層（依時間軸由上而下）") {
+                        let isNewAdjustment = (selectedLayerID == nil)
+                        Button {
+                            selectedLayerID = nil
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: isNewAdjustment ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(isNewAdjustment ? Studio.accent : Color.secondary)
+                                Image(systemName: "plus.square.on.square")
+                                    .foregroundStyle(Studio.accent)
+                                    .frame(width: 18)
+                                Text("新增調整圖層（置頂套用）")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(Color.white)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if selectableLayers.isEmpty {
+                            Text("此專案尚無畫面圖層，將建立置頂調整圖層套用特效。")
+                                .font(.caption2)
+                                .foregroundStyle(Color.secondary)
+                        } else {
+                            ForEach(selectableLayers) { layer in
+                                let isChosen = (selectedLayerID == layer.id)
+                                Button {
+                                    selectedLayerID = layer.id
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(isChosen ? Studio.accent : Color.secondary)
+                                        Image(systemName: layerIcon(layer.type))
+                                            .foregroundStyle(isChosen ? Studio.accent : Color.secondary)
+                                            .frame(width: 18)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(layer.name)
+                                                .font(.subheadline)
+                                                .foregroundStyle(Color.white)
+                                                .lineLimit(1)
+                                            Text("目前 \(layer.effects.count) 個特效")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(Color.secondary)
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("選擇套用目標")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { onDismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("確認套用") {
+                        confirmApply()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .onAppear {
+                let initialProjectID = store.projects.first(where: { $0.id == store.project.id })?.id
+                    ?? store.projects.first?.id
+                selectedProjectID = initialProjectID
+                if let initialProjectID,
+                   initialProjectID == store.project.id,
+                   let currentLayer = store.selectedLayer,
+                   currentLayer.type != .audio {
+                    selectedLayerID = currentLayer.id
+                } else {
+                    selectedLayerID = defaultLayerID(forProjectID: initialProjectID)
+                }
+            }
+            .onChange(of: selectedProjectID) { _, newProjectID in
+                selectedLayerID = defaultLayerID(forProjectID: newProjectID)
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func defaultLayerID(forProjectID projectID: UUID?) -> UUID? {
+        guard let projectID,
+              let project = store.projects.first(where: { $0.id == projectID }),
+              let comp = project.compositions.first(where: { $0.id == project.activeCompositionID }) ?? project.compositions.first else {
+            return nil
+        }
+        return comp.layers.first(where: { $0.type != .audio })?.id
+    }
+
+    private func confirmApply() {
+        if store.projects.isEmpty {
+            store.createProject(name: manifest.name, width: 1080, height: 1920, fps: 60.0)
+            store.applyBuiltinPreset(
+                payload: payload,
+                name: manifest.name,
+                createNewAdjustmentLayer: true
+            )
+        } else {
+            store.applyBuiltinPreset(
+                payload: payload,
+                name: manifest.name,
+                toProjectID: selectedProjectID,
+                targetLayerID: selectedLayerID,
+                createNewAdjustmentLayer: (selectedLayerID == nil)
+            )
+        }
+        onDismiss()
+    }
+
+    private func layerIcon(_ type: LayerType) -> String {
+        switch type {
+        case .video: return "film"
+        case .image: return "photo"
+        case .solid: return "square.fill"
+        case .shape: return "circle.square"
+        case .text: return "textformat"
+        case .audio: return "waveform"
+        case .null: return "scope"
+        case .adjustment: return "slider.horizontal.below.square.and.square.filled"
+        case .precomp: return "rectangle.stack"
+        }
     }
 }
 #endif

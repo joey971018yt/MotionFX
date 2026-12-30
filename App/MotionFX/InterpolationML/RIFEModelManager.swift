@@ -46,9 +46,9 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
     public var displayName: String {
         switch self {
         case .lite:
-            return "RIFE Lite · 任意時間點 (FP16)"
+            return "RIFE v4 輕量高解析 (FP16)"
         case .standard:
-            return "RIFE v4 HD · 高畫質 (FP16)"
+            return "RIFE 進階變速 · 任意時間點 (FP16)"
         }
     }
 
@@ -56,28 +56,6 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
     public var packageFiles: [RIFEModelFileSpec] {
         switch self {
         case .lite:
-            let base = "https://huggingface.co/jc-builds/LiquidInbetween/resolve/0fb23af370a696afc505e3443cc69cd3ee63cf10/LiquidInbetweenNet.mlpackage"
-            return [
-                RIFEModelFileSpec(
-                    relativePath: "Manifest.json",
-                    url: URL(string: "\(base)/Manifest.json")!,
-                    expectedBytes: 617,
-                    sha256: "96ec596a79f9e1ef1c3df32a053173afbd0ec3bf0297339b55d2a5e6df7eb17a"
-                ),
-                RIFEModelFileSpec(
-                    relativePath: "Data/com.apple.CoreML/model.mlmodel",
-                    url: URL(string: "\(base)/Data/com.apple.CoreML/model.mlmodel")!,
-                    expectedBytes: 191_434,
-                    sha256: "3e5b28063b63c4a923d7f0aba90a154a32e5876dd6e61018d3ab745e555b07f6"
-                ),
-                RIFEModelFileSpec(
-                    relativePath: "Data/com.apple.CoreML/weights/weight.bin",
-                    url: URL(string: "\(base)/Data/com.apple.CoreML/weights/weight.bin")!,
-                    expectedBytes: 8_782_644,
-                    sha256: "0a9e61af9ce4ffba98235445b31d9ba552bfa20ae217c281c0982112ead31720"
-                )
-            ]
-        case .standard:
             let base = "https://huggingface.co/singletonstudio/RIFE-CoreML/resolve/da0950e975f962a56c84fdc45eb0c0dbe9e99dc0/RIFE.mlpackage"
             return [
                 RIFEModelFileSpec(
@@ -99,6 +77,28 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
                     sha256: "4847c4c54157488f95624570034a1e28fb9e0aa76a802ea13e536ae399220ff0"
                 )
             ]
+        case .standard:
+            let base = "https://huggingface.co/jc-builds/LiquidInbetween/resolve/0fb23af370a696afc505e3443cc69cd3ee63cf10/LiquidInbetweenNet.mlpackage"
+            return [
+                RIFEModelFileSpec(
+                    relativePath: "Manifest.json",
+                    url: URL(string: "\(base)/Manifest.json")!,
+                    expectedBytes: 617,
+                    sha256: "96ec596a79f9e1ef1c3df32a053173afbd0ec3bf0297339b55d2a5e6df7eb17a"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/model.mlmodel",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/model.mlmodel")!,
+                    expectedBytes: 191_434,
+                    sha256: "3e5b28063b63c4a923d7f0aba90a154a32e5876dd6e61018d3ab745e555b07f6"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/weights/weight.bin",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/weights/weight.bin")!,
+                    expectedBytes: 8_782_644,
+                    sha256: "0a9e61af9ce4ffba98235445b31d9ba552bfa20ae217c281c0982112ead31720"
+                )
+            ]
         }
     }
 
@@ -112,14 +112,14 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
         switch self {
         case .lite:
             return RIFEModelChecksumConfig(
-                sha256: "595b9ec4cb53f2a24d2e5c912fab9e7b384d1531f39b80196d6ba0c5107c9fe1",
-                sourceDescription: "jc-builds/LiquidInbetween @ 0fb23af3 (MIT, Core ML FP16)",
+                sha256: "e6c929a596f579bb6b3bc21e6b78eb11c8d1c03cfc75479bf56af3fdf0b5b713",
+                sourceDescription: "singletonstudio/RIFE-CoreML @ da0950e9 (MIT, Core ML FP16)",
                 isPlaceholder: false
             )
         case .standard:
             return RIFEModelChecksumConfig(
-                sha256: "e6c929a596f579bb6b3bc21e6b78eb11c8d1c03cfc75479bf56af3fdf0b5b713",
-                sourceDescription: "singletonstudio/RIFE-CoreML @ da0950e9 (MIT, Core ML FP16)",
+                sha256: "595b9ec4cb53f2a24d2e5c912fab9e7b384d1531f39b80196d6ba0c5107c9fe1",
+                sourceDescription: "jc-builds/LiquidInbetween @ 0fb23af3 (MIT, Core ML FP16)",
                 isPlaceholder: false
             )
         }
@@ -129,9 +129,9 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
     public var approximateSizeBytes: Int64 {
         switch self {
         case .lite:
-            return 8_974_695
-        case .standard:
             return 4_797_697
+        case .standard:
+            return 8_974_695
         }
     }
 

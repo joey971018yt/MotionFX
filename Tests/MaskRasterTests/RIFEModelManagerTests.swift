@@ -76,6 +76,9 @@ final class RIFEModelManagerTests: XCTestCase {
             let summed = variant.packageFiles.reduce(Int64(0)) { $0 + $1.expectedBytes }
             XCTAssertEqual(variant.approximateSizeBytes, summed)
         }
+        XCTAssertEqual(RIFEModelVariant.lite.approximateSizeBytes, 4_797_697)
+        XCTAssertEqual(RIFEModelVariant.standard.approximateSizeBytes, 8_974_695)
+        XCTAssertLessThan(RIFEModelVariant.lite.approximateSizeBytes, RIFEModelVariant.standard.approximateSizeBytes)
     }
 
     func testInstallLocalMLPackageDirectoryAndVerifyIntegrity() async throws {
