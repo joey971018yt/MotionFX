@@ -22,6 +22,11 @@ on:
         required: false
         default: ""
         type: string
+      mark_latest:
+        description: "Mark this release as GitHub Latest (false when backfilling older versions)"
+        required: false
+        default: true
+        type: boolean
   workflow_run:
     workflows: ["iOS Build & Test (Xcode 26)"]
     types: [completed]
@@ -229,10 +234,18 @@ jobs:
       - name: Create or update versioned GitHub Release with direct .ipa file
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MARK_LATEST: ${{ inputs.mark_latest }}
           RELEASE_TAG: ${{ steps.ipa.outputs.release_tag }}
           TARGET: ${{ steps.meta.outputs.target }}
           APP_VERSION: ${{ steps.ipa.outputs.version }}
         run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_MARK_LATEST" = "false" ]; then
+            LATEST_FLAG="--latest=false"
+          else
+            LATEST_FLAG="--latest"
+          fi
+          TITLE="MotionFX v${APP_VERSION} (Unsigned IPA)"
           if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             EXISTING_IPAS="$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep '\.ipa$' || true)"
             if [ -n "$EXISTING_IPAS" ]; then
@@ -245,16 +258,16 @@ jobs:
             fi
             gh release upload "$RELEASE_TAG" release_assets/*.ipa --clobber -R "$GITHUB_REPOSITORY"
             gh release edit "$RELEASE_TAG" \
-              --latest \
-              --title "MotionFX v${APP_VERSION} (Xcode 26 · Unsigned IPA)" \
+              "$LATEST_FLAG" \
+              --title "$TITLE" \
               --notes-file release_notes.md \
               -R "$GITHUB_REPOSITORY"
           else
             gh release create "$RELEASE_TAG" release_assets/*.ipa \
               -R "$GITHUB_REPOSITORY" \
               --target "$TARGET" \
-              --latest \
-              --title "MotionFX v${APP_VERSION} (Xcode 26 · Unsigned IPA)" \
+              "$LATEST_FLAG" \
+              --title "$TITLE" \
               --notes-file release_notes.md
           fi
 
