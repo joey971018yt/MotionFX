@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.0",
+          "buildVersion": "51",
+          "date": "2026-12-30T05:38:20Z",
+          "localizedDescription": "PR：[#13](https://github.com/joey971018yt/MotionFX/pull/13) · 建置：Xcode 26 (Apple Silicon `arm64`) Studio Cobalt 全介面美術大改版：新增集中式 `DesignTokens.swift`、`StudioMicroSlider.swift` 與 `S…（Xcode 26 Apple Silicon，build 51，commit 5e8ede4，CI Run 52686807743）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.0.0/MotionFX-unsigned.ipa",
+          "size": 5371674,
+          "sha256": "c5433d6d65b27ea60b5721a5ed26cdacb6b80d76aa3350b1bf9a9fadc467d8e6",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.45",
           "buildVersion": "45",
           "date": "2026-12-30T03:53:30Z",
@@ -159,13 +169,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.45 已發布",
-      "identifier": "motionfx-1.0.45-f199af9",
-      "caption": "在 iPhone 與 iPad 的「＋」選單新增 「匯入影片」：支援從「照片圖庫」（`PhotosPicker` 單選，不需完整圖庫權限）或「檔案」匯入。 新增 「從影片提取音訊」：提供相同兩種來源，透過 `AVFoundation` 產生獨立 M4A 音軌並沿用波形分析與手動節拍偵測。（commit f199af9）",
-      "date": "2026-12-30T03:53:30Z",
+      "title": "MotionFX v2.0.0 已發布",
+      "identifier": "motionfx-2.0.0-5e8ede4",
+      "caption": "PR：[#13](https://github.com/joey971018yt/MotionFX/pull/13) · 建置：Xcode 26 (Apple Silicon `arm64`) Studio Cobalt 全介面美術大改版：新增集中式 `DesignTokens.swift`、`StudioMicroSlider.swift` 與 `S…（commit 5e8ede4）",
+      "date": "2026-12-30T05:38:20Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.45",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
