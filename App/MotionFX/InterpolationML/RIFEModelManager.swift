@@ -37,8 +37,19 @@ public struct RIFEModelFileSpec: Codable, Sendable, Equatable {
 
 /// 支援按需下載的 RIFE Core ML（FP16）模型版本。
 public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifiable {
-    case lite = "rife-v4.15-lite-fp16"
-    case standard = "rife-v4.6-fp16"
+    case lite = "rife-v4-classic-fp16"
+    case standard = "liquid-inbetween-fp16"
+    case lite425 = "rife-v4.25-lite-fp16"
+    case v426 = "rife-v4.26-fp16"
+
+    static let legacyIDs: [String: Self] = [
+        "rife-v4.15-lite-fp16": .lite,
+        "rife-v4.6-fp16": .standard
+    ]
+
+    public static func resolve(_ id: String) -> Self? {
+        Self(rawValue: id) ?? legacyIDs[id]
+    }
 
     public var id: String { rawValue }
 
@@ -46,9 +57,11 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
     public var displayName: String {
         switch self {
         case .lite:
-            return "RIFE v4 輕量高解析 (FP16)"
+            return "RIFE v4 Classic"
         case .standard:
-            return "RIFE 進階變速 · 任意時間點 (FP16)"
+            return "LiquidInbetween"
+        case .lite425: return "RIFE v4.25 Lite"
+        case .v426: return "RIFE v4.26"
         }
     }
 
@@ -99,6 +112,50 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
                     sha256: "0a9e61af9ce4ffba98235445b31d9ba552bfa20ae217c281c0982112ead31720"
                 )
             ]
+        case .lite425:
+            let base = "https://raw.githubusercontent.com/joey971018yt/MotionFX/4fddb741792c28b531ea65c205bcfb549f9d94df/Models/RIFE425.mlpackage"
+            return [
+                RIFEModelFileSpec(
+                    relativePath: "Manifest.json",
+                    url: URL(string: "\(base)/Manifest.json")!,
+                    expectedBytes: 617,
+                    sha256: "d259fba3fa59b9d3cbf538159add08e4614f1614fae509926cca8d130a2659b4"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/model.mlmodel",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/model.mlmodel")!,
+                    expectedBytes: 211734,
+                    sha256: "6d0f0c7017b9035baf6e62f7841924cceb400e6e9519e4155a5755575c1e1b02"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/weights/weight.bin",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/weights/weight.bin")!,
+                    expectedBytes: 11245352,
+                    sha256: "091b3d978643e3013507a774149769adc116694001a5b147cca5f628285929cc"
+                ),
+            ]
+        case .v426:
+            let base = "https://raw.githubusercontent.com/joey971018yt/MotionFX/4fddb741792c28b531ea65c205bcfb549f9d94df/Models/RIFE426.mlpackage"
+            return [
+                RIFEModelFileSpec(
+                    relativePath: "Manifest.json",
+                    url: URL(string: "\(base)/Manifest.json")!,
+                    expectedBytes: 617,
+                    sha256: "f9cf653820dae0f846a2109a73890dd42e6dcf71e4380ed24834f289af4b751a"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/model.mlmodel",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/model.mlmodel")!,
+                    expectedBytes: 211761,
+                    sha256: "476e914c8bc0279b63443500ab699f0896da85e0d1abdb7e39aaaa45d0f0221f"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/weights/weight.bin",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/weights/weight.bin")!,
+                    expectedBytes: 11329192,
+                    sha256: "1ada1f142eac3d2961820374b31a4b815bd38c37315559cdc5d5c13f68190e87"
+                ),
+            ]
         }
     }
 
@@ -122,26 +179,31 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
                 sourceDescription: "jc-builds/LiquidInbetween @ 0fb23af3 (MIT, Core ML FP16)",
                 isPlaceholder: false
             )
+        case .lite425:
+            return RIFEModelChecksumConfig(
+                sha256: "f3ad4671cc7bc4e7e20903757ff65aa2ae6a6263c6178437c6f1c0c8c7926947",
+                sourceDescription: "hzwer/Practical-RIFE · \(displayName) · MIT · 4fddb741",
+                isPlaceholder: false
+            )
+        case .v426:
+            return RIFEModelChecksumConfig(
+                sha256: "ed1f2b6a5c05827ef258e435222d3f230a9f25c42b69bd1dc77591adab8245a6",
+                sourceDescription: "hzwer/Practical-RIFE · \(displayName) · MIT · 4fddb741",
+                isPlaceholder: false
+            )
         }
     }
 
     /// 預估佔用磁碟空間（bytes）。
     public var approximateSizeBytes: Int64 {
-        switch self {
-        case .lite:
-            return 4_797_697
-        case .standard:
-            return 8_974_695
-        }
+        packageFiles.reduce(0) { $0 + $1.expectedBytes }
     }
 
-    /// 建議執行的最低硬體等級。
     public var recommendedTier: HardwareTier {
         switch self {
-        case .lite:
-            return .tierB
-        case .standard:
-            return .tierA
+        case .lite: return .tierC
+        case .standard, .lite425: return .tierB
+        case .v426: return .tierA
         }
     }
 
@@ -152,7 +214,7 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
 
     /// 由字串安全解析模型變體，若無匹配則回退 `.lite`。
     public static func from(rawOrFallback value: String) -> RIFEModelVariant {
-        RIFEModelVariant(rawValue: value) ?? .lite
+        resolve(value) ?? .lite
     }
 }
 
@@ -365,6 +427,50 @@ public actor RIFEModelManager {
         modelsDirectory
     }
 
+    private var migratedIDs: [String: String]?
+    private var trustedPackages: Set<RIFEModelVariant> = []
+
+    // 2.0.1 and 2.1.0 assigned opposite networks to the same filenames.
+    // Identify each package independently. Save aliases before moving anything
+    // so an interrupted upgrade can resume without losing project selections.
+    public func legacySelections() -> [String: String] {
+        if let migratedIDs { return migratedIDs }
+        let fm = FileManager.default
+        let index = modelsDirectory.appendingPathComponent("legacy-models.json")
+        var aliases = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: index))) ?? [:]
+        var pending: [(URL, RIFEModelVariant)] = []
+        for (id, _) in RIFEModelVariant.legacyIDs {
+            let old = modelsDirectory.appendingPathComponent(id + ".mlpackage")
+            guard Self.isValidMLPackageDirectory(at: old),
+                  let hash = try? Self.computeSHA256(at: old),
+                  let actual = [RIFEModelVariant.lite, .standard].first(where: {
+                      resolveExpectedSHA256(for: $0, override: nil) == hash
+                  }) else { continue }
+            aliases[id] = actual.rawValue
+            pending.append((old, actual))
+        }
+        if !pending.isEmpty {
+            do {
+                try JSONEncoder().encode(aliases).write(to: index, options: .atomic)
+                for (old, actual) in pending {
+                    let destination = modelsDirectory.appendingPathComponent(actual.packageFilename)
+                    if !fm.fileExists(atPath: destination.path) {
+                        try fm.moveItem(at: old, to: destination)
+                        removeCompiledCache(for: actual)
+                    }
+                }
+            } catch {
+                for (_, variant) in pending { lastErrors[variant] = .fileSystemError(error.localizedDescription) }
+            }
+        }
+        migratedIDs = aliases
+        return aliases
+    }
+
+    public func availableVariants() -> Set<RIFEModelVariant> {
+        Set(RIFEModelVariant.allCases.filter { isInstalled($0) })
+    }
+
     /// 檢查指定變體是否已完整安裝於本機（必須為包含 `Manifest.json` 的有效 `.mlpackage` 目錄）。
     public func isInstalled(_ variant: RIFEModelVariant) -> Bool {
         modelURL(for: variant) != nil
@@ -372,9 +478,17 @@ public actor RIFEModelManager {
 
     /// 回傳已安裝模型的本機路徑；未安裝或結構損毀時回傳 `nil`。
     public func modelURL(for variant: RIFEModelVariant) -> URL? {
+        _ = legacySelections()
         let url = modelsDirectory.appendingPathComponent(variant.packageFilename, isDirectory: true)
-        guard Self.isValidMLPackageDirectory(at: url) else {
-            return nil
+        guard Self.isValidMLPackageDirectory(at: url) else { return nil }
+        if !trustedPackages.contains(variant) {
+            guard let expected = resolveExpectedSHA256(for: variant, override: nil),
+                  let actual = try? Self.computeSHA256(at: url) else { return nil }
+            guard actual == expected else {
+                lastErrors[variant] = .checksumMismatch(expected: expected, actual: actual)
+                return nil
+            }
+            trustedPackages.insert(variant)
         }
         return url
     }
@@ -410,6 +524,8 @@ public actor RIFEModelManager {
 
     /// 刪除已安裝的模型、編譯快取與暫存殘檔。
     public func deleteModel(_ variant: RIFEModelVariant) throws {
+        _ = legacySelections()
+        trustedPackages.remove(variant)
         cancelDownload(variant)
         let fm = FileManager.default
         let targetURL = modelsDirectory.appendingPathComponent(variant.packageFilename, isDirectory: true)
@@ -1006,6 +1122,7 @@ public actor RIFEModelManager {
             throw RIFEModelError.fileSystemError(error.localizedDescription)
         }
 
+        _ = legacySelections()
         let destinationURL = modelsDirectory.appendingPathComponent(variant.packageFilename, isDirectory: true)
         let stagedInstallURL = stagingDirectory.appendingPathComponent("\(variant.rawValue)-install-\(UUID().uuidString)")
         let backupURL = stagingDirectory.appendingPathComponent("\(variant.rawValue)-backup-\(UUID().uuidString)")
@@ -1044,6 +1161,7 @@ public actor RIFEModelManager {
                 try fm.moveItem(at: stagedInstallURL, to: destinationURL)
             }
             removeCompiledCache(for: variant)
+            trustedPackages.insert(variant)
             return destinationURL
         } catch let modelError as RIFEModelError {
             throw modelError

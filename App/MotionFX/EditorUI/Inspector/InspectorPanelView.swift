@@ -1786,10 +1786,12 @@ private struct InspectorEffectStackCard: View {
         if isExpanded, let desc = descriptor {
             Divider().overlay(Color.white.opacity(0.08))
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(desc.parameters, id: \.key) { param in
-                    InspectorEffectParameterRow(store: store, layer: layer, effect: effect, descriptor: param)
-                }
-                if effect.effectID != "time.optical_flow_retime" {
+                if effect.effectID == "time.optical_flow_retime", layer.type == .video {
+                    VelocityBakeControls(store: store, layer: layer)
+                } else {
+                    ForEach(desc.parameters, id: \.key) { param in
+                        InspectorEffectParameterRow(store: store, layer: layer, effect: effect, descriptor: param)
+                    }
                     InspectorMaskSection(store: store, layer: layer, effect: effect)
                 }
             }
@@ -2522,6 +2524,8 @@ private struct InspectorSpeedTabView: View {
             InspectorCurveSwitch(store: store, layer: layer)
             if layer.usesCurve {
                 VelocityEditorView(store: store, compact: true)
+            } else if layer.type == .video {
+                VelocityBakeControls(store: store, layer: layer)
             }
         } else {
             Label("請選取影片、音訊或複合片段。只有這三種圖層支援變速。", systemImage: "speedometer")

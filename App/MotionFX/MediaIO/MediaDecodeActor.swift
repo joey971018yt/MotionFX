@@ -160,6 +160,8 @@ public actor MediaDecodeActor {
     private let maxCachedFrames: Int
     private let maxCachedBytes: Int64
 
+    private var previewBusy = false
+    private var previewBudget = PreviewBudget()
     private var frameCache: [FrameCacheKey: CachedFrame] = [:]
     private var lruOrder: [FrameCacheKey] = []
     private var cachedBytes: Int64 = 0
@@ -250,12 +252,15 @@ public actor MediaDecodeActor {
         url: URL,
         at compositionTime: RationalTime,
         sourceDuration: RationalTime,
-        bakeCache: BakeCacheManager? = nil
+        bakeCache: BakeCacheManager? = nil,
+        playbackFPS: Double? = nil
     ) async throws -> SendableTextureBox {
         let token = generations[assetID, default: 0]
         try ensureActive(assetID: assetID, token: token)
 
-        if let bakeCache {
+        let policy = layer.frameInterpolation.mode == .rife ? await RIFEModelManager.shared.policy() : nil
+        let layer = policy?.resolved(layer, for: .preview) ?? layer
+        if let bakeCache, policy == nil || RIFEModelVariant(rawValue: layer.frameInterpolation.rifeModelVariant) != nil {
             // A stored key from an older project may predate trim and stretch hashing.
             let key = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
             let bakedLocalSeconds = max(0.0, (compositionTime - layer.inPoint).seconds)
@@ -287,8 +292,68 @@ public actor MediaDecodeActor {
             sourceFPS: sourceFPS,
             sourceDuration: resolvedDuration
         )
+        if let policy, layer.frameInterpolation.previewEnabled,
+           let variant = RIFEModelVariant(rawValue: layer.frameInterpolation.rifeModelVariant),
+           policy.installed.contains(variant), !previewBusy,
+           ProcessInfo.processInfo.thermalState != .critical,
+           sample.sourceFrameIndex0 != sample.sourceFrameIndex1,
+           sample.fractionT > 0.0001, sample.fractionT < 0.9999 {
+            let budget = 1000 / max(1, playbackFPS ?? 30)
+            let edge = policy.constrained || policy.tier == .tierC ? 640 : previewBudget.longEdge
+            if let texture = await livePreview(assetID: assetID, url: url, sample: sample,
+                                               fps: sourceFPS, config: layer.frameInterpolation,
+                                               edge: edge, budget: budget, playing: playbackFPS != nil) {
+                try ensureActive(assetID: assetID, token: token)
+                return texture
+            }
+        }
+        try ensureActive(assetID: assetID, token: token)
         let sourceTime = RationalTime.fromSeconds(sample.nearestSourceTime(fps: sourceFPS))
         return try await decodeTexture(assetID: assetID, url: url, at: sourceTime)
+    }
+
+    /// At most one prediction in flight. The playback deadline releases the
+    /// canvas without waiting for an uninterruptible Core ML prediction.
+    private func livePreview(assetID: UUID, url: URL, sample: FrameSampleRequest,
+                             fps: Double, config: FrameInterpolationConfig,
+                             edge: Int, budget: Double, playing: Bool) async -> SendableTextureBox? {
+        previewBusy = true
+        let (stream, sink) = AsyncStream<SendableTextureBox>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let token = generations[assetID, default: 0]
+        let worker = Task {
+            let start = ProcessInfo.processInfo.systemUptime
+            defer {
+                previewBusy = false
+                sink.finish()
+            }
+            do {
+                let first = try await decodePixelBuffer(assetID: assetID, url: url,
+                    at: .fromSeconds(Double(sample.sourceFrameIndex0) / fps))
+                let second = try await decodePixelBuffer(assetID: assetID, url: url,
+                    at: .fromSeconds(Double(sample.sourceFrameIndex1) / fps))
+                try ensureActive(assetID: assetID, token: token)
+                let output = try await FrameInterpolatorEngine.shared.interpolate(
+                    frame0: first.pixelBuffer, frame1: second.pixelBuffer,
+                    fractionT: Double(sample.fractionT), config: config,
+                    use: .preview, previewLongEdge: edge)
+                let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                previewBudget.record(milliseconds: elapsed, budget: budget)
+                try ensureActive(assetID: assetID, token: token)
+                let key = FrameCacheKey(assetID: assetID, bucket: Self.quantize(seconds: sample.sourceTime))
+                let frame = try makeZeroCopyTexture(from: output.pixelBuffer, key: key)
+                sink.yield(SendableTextureBox(frame.texture, retaining: frame))
+            } catch {
+                // A failed preview falls back to the source. Exports propagate errors.
+                previewBudget.record(milliseconds: budget * 2, budget: budget)
+            }
+        }
+        let deadline = Task {
+            try await Task.sleep(for: .milliseconds(playing ? min(40, budget) : 1500))
+            sink.finish()
+        }
+        defer { deadline.cancel(); worker.cancel() }
+        for await texture in stream { return texture }
+        return nil
     }
 
     /// 解碼指定時間點的視訊影格，並以 CVMetalTextureCache 零拷貝方式回傳 MTLTexture。

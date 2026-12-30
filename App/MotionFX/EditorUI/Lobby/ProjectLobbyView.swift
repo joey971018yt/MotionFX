@@ -9,6 +9,23 @@ import SwiftUI
 import UniformTypeIdentifiers
 #endif
 
+private struct RIFERecommendationCard: View {
+    let policy: RIFEPolicy
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("裝置推薦", systemImage: "cpu").font(.headline).foregroundStyle(Studio.accent)
+            Text(policy.constrained ? "低耗電或高溫狀態，預覽優先節省資源。" : "依裝置記憶體與 GPU 能力估算。")
+                .font(.caption).foregroundStyle(.secondary)
+            LabeledContent("即時預覽", value: policy.ranking(for: .preview).first?.displayName ?? "—")
+            LabeledContent("最終匯出", value: policy.ranking(for: .export).first?.displayName ?? "—")
+            Text("可在影片圖層的「變速」中分別指定模型。").font(.caption).foregroundStyle(.secondary)
+        }
+        .font(.subheadline)
+        .padding(14)
+        .background(Studio.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
 /// 專案大廳：顯示持久化專案、真實 `sample-presets.json` 範本預設與真實 RIFE 模型管理（含狀態刷新與刪除）。
 public struct ProjectLobbyView: View {
     @Bindable private var store: EditorStore
@@ -399,6 +416,7 @@ public struct ProjectLobbyView: View {
 
     private var rifeModelManagementContent: some View {
         VStack(alignment: .leading, spacing: 14) {
+            RIFERecommendationCard(policy: store.rifePolicy)
             ForEach(store.rifeModels) { model in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: 10) {

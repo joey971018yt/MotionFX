@@ -22,7 +22,7 @@ final class RIFEConversionTests: XCTestCase {
                 CVPixelBufferLockBaseAddress(frame, [])
                 memset(try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)), 96, CVPixelBufferGetBytesPerRow(frame) * height)
                 CVPixelBufferUnlockBaseAddress(frame, [])
-                let t = try MLMultiArray(shape: [1,1,1,1], dataType: .float32)
+                let t = try MLMultiArray(shape: [1,1,1,1], dataType: .float16)
                 t[0] = 0.35
                 let features = try MLDictionaryFeatureProvider(dictionary: [
                     "first": MLFeatureValue(pixelBuffer: frame), "second": MLFeatureValue(pixelBuffer: frame),

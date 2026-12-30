@@ -65,7 +65,8 @@ final class RIFEModelManagerTests: XCTestCase {
             XCTAssertEqual(variant.packageFiles.count, 3)
             XCTAssertEqual(Set(variant.packageFiles.map(\.relativePath)), expectedPaths)
             for file in variant.packageFiles {
-                XCTAssertEqual(file.url.host, "huggingface.co")
+                let newModel = variant == .lite425 || variant == .v426
+                XCTAssertEqual(file.url.host, newModel ? "raw.githubusercontent.com" : "huggingface.co")
                 XCTAssertNotEqual(file.url.host, "models.motionfx.app")
                 XCTAssertEqual(file.sha256.count, 64)
                 XCTAssertNotEqual(file.sha256, allZeros)
@@ -261,4 +262,76 @@ final class RIFEModelManagerTests: XCTestCase {
         }
     }
     #endif
+}
+
+extension RIFEModelManagerTests {
+    func testPinnedPackagesMatchAppDigests() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        for (variant, folder) in [(RIFEModelVariant.lite425, "RIFE425"), (.v426, "RIFE426")] {
+            let package = root.appendingPathComponent("Models/\(folder).mlpackage")
+            XCTAssertEqual(try RIFEModelManager.computeSHA256(at: package), variant.expectedSHA256.sha256)
+            for spec in variant.packageFiles {
+                let file = package.appendingPathComponent(spec.relativePath)
+                XCTAssertEqual(try RIFEModelManager.computeSHA256(at: file), spec.sha256)
+                XCTAssertEqual(Int64(try Data(contentsOf: file).count), spec.expectedBytes)
+            }
+        }
+    }
+
+    func testOppositeLegacyFilenamesMigrateByContentAcrossRelaunch() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = "rife-v4.15-lite-fp16", b = "rife-v4.6-fp16"
+        let first = root.appendingPathComponent(a + ".mlpackage")
+        let second = root.appendingPathComponent(b + ".mlpackage")
+        try writeMockMLPackage(to: first)
+        try writeMockMLPackage(to: second)
+        try Data("other".utf8).write(to: second.appendingPathComponent("Data/com.apple.CoreML/weights/weight.bin"))
+        let checksums: [RIFEModelVariant: String] = [
+            .standard: try RIFEModelManager.computeSHA256(at: first),
+            .lite: try RIFEModelManager.computeSHA256(at: second)
+        ]
+        for _ in 0..<2 {
+            let manager = RIFEModelManager(baseDirectory: root, checksumOverrides: checksums)
+            let policy = await manager.policy()
+            XCTAssertEqual(policy.installed, [.lite, .standard])
+            XCTAssertEqual(policy.selected(a, for: .export), .standard)
+            XCTAssertEqual(policy.selected(b, for: .preview), .lite)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
+    }
+
+    func testPreviewAndExportAreIndependentAndManualPinsNeverFallBack() throws {
+        let installed = Set(RIFEModelVariant.allCases)
+        let fast = RIFEPolicy(tier: .tierA, constrained: false, installed: installed)
+        let hot = RIFEPolicy(tier: .tierA, constrained: true, installed: installed)
+        let clip = Layer(name: "clip", type: .video, frameInterpolation: .init(mode: .rife),
+                         payload: .video(assetID: UUID(), sourceDuration: .fromSeconds(5)))
+        XCTAssertEqual(fast.resolved(clip, for: .preview).frameInterpolation.rifeModelVariant, RIFEModelVariant.lite425.rawValue)
+        XCTAssertEqual(hot.resolved(clip, for: .preview).frameInterpolation.rifeModelVariant, RIFEModelVariant.lite.rawValue)
+        XCTAssertEqual(hot.resolved(clip, for: .export).frameInterpolation.rifeModelVariant, RIFEModelVariant.v426.rawValue)
+        let partial = RIFEPolicy(tier: .tierC, constrained: false, installed: [.lite])
+        XCTAssertEqual(partial.selected("auto", for: .export), .lite)
+        XCTAssertEqual(partial.selected(RIFEModelVariant.v426.rawValue, for: .export), .v426)
+        XCTAssertNil(partial.selected("missing", for: .preview))
+        let old = Data(#"{"mode":"rife","rifeModelVariant":"rife-v4.6-fp16","previewEnabled":false,"sceneCutThreshold":0.35}"#.utf8)
+        let config = try JSONDecoder().decode(FrameInterpolationConfig.self, from: old)
+        XCTAssertNil(config.rifePreviewVariant)
+        XCTAssertEqual(fast.selected(config.rifeModelVariant, for: .export), .standard)
+    }
+
+    func testPreviewHysteresisAndEnumeratedSizes() {
+        var budget = PreviewBudget()
+        budget.record(milliseconds: 50, budget: 16)
+        XCTAssertEqual(budget.longEdge, 896)
+        budget.record(milliseconds: 50, budget: 16)
+        XCTAssertEqual(budget.longEdge, 640)
+        for _ in 0..<24 { budget.record(milliseconds: 6, budget: 16) }
+        XCTAssertEqual(budget.longEdge, 896)
+        let size = RIFEPolicy.dimensions(for: .v426, width: 1080, height: 1920, maxLongEdge: 1920)
+        XCTAssertEqual(size?.width, 1088)
+        XCTAssertEqual(size?.height, 1920)
+    }
 }

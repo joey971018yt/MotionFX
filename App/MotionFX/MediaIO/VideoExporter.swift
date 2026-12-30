@@ -289,6 +289,10 @@ public actor ExportBakeActor {
         lutDomains: [String: LUTDomain],
         continuation: AsyncStream<ExportProgress>.Continuation
     ) async throws {
+        // Keep the export model fixed across all frames, including nested compositions.
+        let policy = await interpolator.modelPolicy()
+        let composition = policy.exportSnapshot(composition)
+        let allCompositions = allCompositions.map { policy.exportSnapshot($0) }
         let width = max(2, (settings.width / 2) * 2)
         let height = max(2, (settings.height / 2) * 2)
         let fps = settings.fps.isFinite && settings.fps > 0 ? settings.fps : 60.0
@@ -536,6 +540,8 @@ public actor ExportBakeActor {
             return
         }
 
+        let policy = await interpolator.modelPolicy()
+        let layer = policy.resolved(layer, for: .preview)
         let cacheKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("motionfx-bake-\(cacheKey.prefix(16))-\(UUID().uuidString).mov")
@@ -666,7 +672,7 @@ public actor ExportBakeActor {
                     assetID: assetID,
                     url: assetURL,
                     sample: sample,
-                    sourceFPS: meta.fps
+                    sourceFPS: meta.fps, use: .preview
                 )
 
                 let destBuffer = try Self.dequeuePixelBuffer(from: adaptor)
@@ -804,7 +810,7 @@ public actor ExportBakeActor {
         compositionFPS: Double
     ) async throws -> (SendableTextureBox, CVMetalTexture?) {
         let derivedKey = TimeRemapResolver.cacheKey(for: layer, assetID: assetID)
-        if await bakeCache.cachedURL(for: derivedKey) != nil {
+        if layer.frameInterpolation.mode != .rife, await bakeCache.cachedURL(for: derivedKey) != nil {
             let bakedTex = try await mediaDecoder.decodeTexture(
                 for: layer,
                 assetID: assetID,
@@ -861,7 +867,8 @@ public actor ExportBakeActor {
         assetID: UUID,
         url: URL,
         sample: FrameSampleRequest,
-        sourceFPS: Double
+        sourceFPS: Double,
+        use: RIFEUse = .export
     ) async throws -> SendablePixelBufferBox {
         let safeFPS = max(1e-3, sourceFPS)
         let t0 = RationalTime.fromSeconds(Double(sample.sourceFrameIndex0) / safeFPS, timescale: RationalTime.defaultTimescale)
@@ -888,7 +895,7 @@ public actor ExportBakeActor {
             frame0: box0.pixelBuffer,
             frame1: box1.pixelBuffer,
             fractionT: Double(sample.fractionT),
-            config: layer.frameInterpolation
+            config: layer.frameInterpolation, use: use
         )
         return SendablePixelBufferBox(result.pixelBuffer)
     }
