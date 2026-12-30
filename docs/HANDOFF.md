@@ -5,11 +5,11 @@
 ## 1. 當前最新狀態
 
 - [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`f199af9`](https://github.com/joey971018yt/MotionFX/commit/f199af92e909c343bfef3acc41edfacd5ce97051)。
-- [MotionFX v1.0.45（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/latest) 使用 `latest` 標籤，build `45`，最低支援 iOS / iPadOS 26.0。
+- [MotionFX v1.0.45（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.45) 使用獨立版本標籤 `v1.0.45`（build `45`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
 - 建置環境為 Apple Silicon `macos-26` / `arm64`，Xcode 26.6（`17F113`）。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/latest/MotionFX-unsigned.ipa) 共 5,092,785 bytes。已檢查 ZIP 完整性、Info.plist、檔案大小和 SHA-256。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v1.0.45/MotionFX-unsigned.ipa) 共 5,092,785 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
 - SHA-256 為 `a5f8659c7ce803915c4ea101ee266d5ab69eb742341fbe111e6dd228bef4ff83`。
-- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v1.0.45`（`altsource` 提交 `0c0013a`）。
+- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v1.0.45`（並保留歷史版本清單）。
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
@@ -188,12 +188,14 @@
   - Step 1 會執行靜態特效覆蓋與 MSL 語法檢查（45 款目錄、44 個效果分支、43 個 Metal 核心對齊、0 HLSL 關鍵字）。
   - 接著執行 `uname -m == arm64` 檢查與 Xcode 26 選取、`swift build --build-tests`、`swift test --skip-build`、`xcodegen generate`、`xcodebuild build`（Release iOS unsigned）並上傳 `MotionFX-unsigned-ipa` artifact。
 - **Release 發布流程**（`.github/workflows/release-ipa.yml`）：
-  - PR 合併至 `main` 後會自動觸發 `ios-build.yml`；成功後自動觸發 `release-ipa.yml` 更新 GitHub Release `latest` 與 BariStore `altsource/apps.json`。
+  - 每次成功建置後會自動建立獨立版本標籤 **`v<APP_VERSION>`**（並標記 `--latest`），保留所有歷史 GitHub Release 與正確的 `published_at` 發布時間（不再覆寫同一個 `latest` tag）。
+  - Release Notes 會優先從根目錄 `CHANGELOG.md` 擷取對應 `## [v<APP_VERSION>]` 區段（發布前建議先補上更新說明），否則自動退回 `$TARGET` 的 commit 標題。
+  - `altsource/apps.json` 會將新版本插入 `versions` 最上方並保留最多 30 筆歷史版本。
   - 若欲直接複用已通過驗證的 PR 建置產物（確認 PR 驗證過的 commit 與 `main` merge commit git tree SHA 完全相同），可手動觸發並取消重複的 `main` push 建置：
     ```bash
     gh workflow run release-ipa.yml -R joey971018yt/MotionFX --ref main \
       -f run_id=<已通過的_ios-build_run_id> \
-      -f tag=latest
+      -f target_commit=<main_merge_commit_sha>
     ```
   - **純文件更新推送 `main` 時**，commit message 請加上 `[skip ci]`，避免觸發不必要的雲端建置。
 

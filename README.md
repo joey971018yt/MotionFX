@@ -43,13 +43,15 @@
 | [03-UI-UX-iPhone-iPad-Wireframes.md](docs/03-UI-UX-iPhone-iPad-Wireframes.md) | iOS 26 / iPadOS 26 Liquid Glass 自適應佈局、iPhone 直/橫式與 iPad 橫式 ASCII 線框圖、曲線編輯器與變速互動手勢、分割對比滑桿與鍵盤快捷鍵對照表 | UI/UX、SwiftUI/UIKit |
 | [04-Xcode-Project-Structure-and-Engineering-Plan.md](docs/04-Xcode-Project-Structure-and-Engineering-Plan.md) | 模組化 Swift Package + Xcode 目錄樹、Swift 6 嚴格並發模型、測試與壓測策略、M1～M5 開發衝刺（Sprint）與 Definition of Done | 技術負責人、iOS 工程師 |
 
+| [CHANGELOG.md](CHANGELOG.md) | 完整版本更新紀錄（`v0.1.0` 至今）、對應 PR、發布時間與 [GitHub Releases](https://github.com/joey971018yt/MotionFX/releases) 下載連結 | 所有使用者與開發者 |
+
 ---
 
 ## 開發環境說明
 
 - 目前工作區為 Linux 環境，適合進行架構設計、規格文件維護、純 Swift 核心套件邏輯與單元測試、以及 Metal Shader 程式碼撰寫與靜態審查。
-- 最終的 Xcode 編譯與自動打包以 **Xcode 27** 為單一建置與發布目標（維持最低部署門檻 **iOS 26.0 / iPadOS 26.0**），並於 GitHub Actions 自動發布未簽章 `.ipa` 至 Release `latest`；實機 Metal 4 / MetalFX / Core ML ANE 調校建議搭配 iPhone / iPad 實機進行。
-- **BariStore / SideStore / AltStore 自動更新來源（AltSource JSON）**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（每次 `main` 建置成功自動遞增 `1.0.<build>` 版本並同步更新 SHA-256）。
+- iOS Release 建置與自動打包使用 **Apple Silicon `macos-26`（`arm64` / Xcode 26）**（維持最低部署門檻 **iOS 26.0 / iPadOS 26.0**），並於 GitHub Actions 自動發布**獨立版本號**的未簽章 `.ipa`（`v1.0.<build>`），完整歷史版本與正確發布時間保留於 [GitHub Releases](https://github.com/joey971018yt/MotionFX/releases)（最新版本：[Releases Latest](https://github.com/joey971018yt/MotionFX/releases/latest)）。
+- **BariStore / SideStore / AltStore 自動更新來源（AltSource JSON）**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（每次 `main` 建置成功自動遞增 `1.0.<build>` 版本並同步更新 SHA-256，保留歷史版本清單）。
 
 ---
 

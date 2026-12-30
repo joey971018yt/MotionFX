@@ -8,12 +8,17 @@ on:
         required: true
         type: string
       tag:
-        description: "GitHub Release tag"
-        required: true
-        default: "latest"
+        description: "Optional versioned tag (leave empty or 'auto' for v<APP_VERSION>; never 'latest')"
+        required: false
+        default: ""
         type: string
       target_commit:
         description: "Optional target commit SHA for the release tag"
+        required: false
+        default: ""
+        type: string
+      notes:
+        description: "Optional summary override for release notes & AltSource"
         required: false
         default: ""
         type: string
@@ -35,35 +40,46 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
 
     steps:
-      - name: Determine source run and tag
+      - name: Checkout repository (for CHANGELOG.md)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: |
+            CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
+      - name: Determine source run and target commit
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_RUN_ID: ${{ inputs.run_id }}
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_TARGET: ${{ inputs.target_commit }}
+          INPUT_NOTES: ${{ inputs.notes }}
           WR_RUN_ID: ${{ github.event.workflow_run.id }}
           WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             RUN_ID="$INPUT_RUN_ID"
-            TAG="$INPUT_TAG"
+            REQ_TAG="$INPUT_TAG"
             TARGET="${INPUT_TARGET:-$GITHUB_SHA}"
           else
             RUN_ID="$WR_RUN_ID"
-            TAG="latest"
+            REQ_TAG=""
             TARGET="$WR_HEAD_SHA"
           fi
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "req_tag=$REQ_TAG" >> "$GITHUB_OUTPUT"
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
-          echo "Source run_id=$RUN_ID tag=$TAG target=$TARGET"
+          echo "Source run_id=$RUN_ID req_tag='$REQ_TAG' target=$TARGET"
 
       - name: Download and inspect IPA artifact
         id: ipa
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.meta.outputs.run_id }}
+          REQ_TAG: ${{ steps.meta.outputs.req_tag }}
         run: |
           rm -rf downloaded release_assets
           mkdir -p downloaded release_assets
@@ -77,7 +93,6 @@ jobs:
             exit 1
           fi
 
-          # Normalize filename to MotionFX-unsigned.ipa for stable Release & AltSource URL
           if [ "$(basename "$IPA_PATH")" != "MotionFX-unsigned.ipa" ]; then
             mv "$IPA_PATH" release_assets/MotionFX-unsigned.ipa
             IPA_PATH="release_assets/MotionFX-unsigned.ipa"
@@ -86,11 +101,12 @@ jobs:
           unzip -l "$IPA_PATH" | grep -E 'Payload/MotionFX\.app/MotionFX$'
           unzip -l "$IPA_PATH" | grep -E 'Payload/MotionFX\.app/default\.metallib$'
 
-          python3 - "$IPA_PATH" "$GITHUB_OUTPUT" <<'PY'
+          python3 - "$IPA_PATH" "$GITHUB_OUTPUT" "$REQ_TAG" <<'PY'
           import hashlib, pathlib, plistlib, sys, zipfile
 
           ipa_path = pathlib.Path(sys.argv[1])
           out_path = pathlib.Path(sys.argv[2])
+          req_tag = sys.argv[3].strip()
 
           data = ipa_path.read_bytes()
           size = len(data)
@@ -105,6 +121,13 @@ jobs:
           bundle_id = str(info.get("CFBundleIdentifier") or "com.motionfx.editor")
           min_os = str(info.get("MinimumOSVersion") or "26.0")
 
+          # Always use a unique versioned tag so prior Releases are preserved
+          # and GitHub records the accurate publish timestamp for every version.
+          if req_tag and req_tag.lower() not in ("auto", "latest"):
+              release_tag = req_tag
+          else:
+              release_tag = f"v{version}"
+
           with out_path.open("a", encoding="utf-8") as fh:
               fh.write(f"filename={ipa_path.name}\n")
               fh.write(f"version={version}\n")
@@ -113,48 +136,124 @@ jobs:
               fh.write(f"min_os={min_os}\n")
               fh.write(f"size={size}\n")
               fh.write(f"sha256={sha256}\n")
+              fh.write(f"release_tag={release_tag}\n")
 
-          print(f"Inspected IPA: {bundle_id} v{version} (build {build}), minOS {min_os}, {size} bytes, sha256={sha256}")
+          print(f"Inspected IPA: {bundle_id} v{version} (build {build}) -> tag {release_tag}, minOS {min_os}, {size} bytes, sha256={sha256}")
           PY
 
-      - name: Create or update GitHub Release with direct .ipa file
+      - name: Build release notes from CHANGELOG.md
+        id: notes
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.meta.outputs.run_id }}
-          TAG: ${{ steps.meta.outputs.tag }}
           TARGET: ${{ steps.meta.outputs.target }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          RELEASE_TAG: ${{ steps.ipa.outputs.release_tag }}
           APP_VERSION: ${{ steps.ipa.outputs.version }}
           APP_BUILD: ${{ steps.ipa.outputs.build }}
           IPA_SHA256: ${{ steps.ipa.outputs.sha256 }}
         run: |
           SHORT_SHA="$(echo "$TARGET" | cut -c1-7)"
-          printf '%s\n' \
-            "Direct unsigned \`.ipa\` build **v${APP_VERSION}** (build \`${APP_BUILD}\`) from verified Xcode 26 (Apple Silicon) CI Run ${RUN_ID} (commit \`${SHORT_SHA}\`)." \
-            "" \
-            "- \`MotionFX-unsigned.ipa\`: built with Xcode 26 on Apple Silicon arm64 (compatible with iOS/iPadOS 26.0+ and 27)" \
-            "- 影片可從照片圖庫或檔案匯入，也可只提取音訊，建立獨立 M4A 音軌。" \
-            "- SHA-256: \`${IPA_SHA256}\`" \
-            "- BariStore / AltStore / SideStore auto-update source: \`https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/altsource/apps.json\`" \
-            "" \
-            "Unsigned \`.ipa\`: sign with your Apple ID via BariStore, Xcode, AltStore, or SideStore." \
-            > release_notes.md
+          COMMIT_SUBJECT="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TARGET}" --jq '.commit.message | split("\n")[0]' 2>/dev/null || echo "")"
+          python3 - "$GITHUB_OUTPUT" "$COMMIT_SUBJECT" <<'PY'
+          import datetime, os, pathlib, re, sys
 
-          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            EXISTING_IPAS="$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep '\.ipa$' || true)"
+          out_path = pathlib.Path(sys.argv[1])
+          commit_subject = sys.argv[2].strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version = os.environ["APP_VERSION"]
+          build = os.environ["APP_BUILD"]
+          release_tag = os.environ["RELEASE_TAG"]
+          run_id = os.environ["RUN_ID"]
+          short_sha = os.environ["TARGET"][:7]
+          sha256 = os.environ["IPA_SHA256"]
+          input_notes = os.environ.get("INPUT_NOTES", "").strip()
+
+          tw_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+          tw_str = tw_now.strftime("%Y-%m-%d %H:%M (UTC+8)")
+
+          changelog_section = ""
+          cl_path = pathlib.Path("CHANGELOG.md")
+          if cl_path.exists():
+              text = cl_path.read_text(encoding="utf-8")
+              pattern = rf"(?ms)^##\s+\[v{re.escape(version)}\][^\n]*\n(.*?)(?=^##\s+|\Z)"
+              m = re.search(pattern, text)
+              if m:
+                  body = m.group(1).strip()
+                  body = re.sub(r"\n---\s*$", "", body).strip()
+                  changelog_section = body
+
+          if input_notes:
+              summary_text = input_notes
+              details_md = f"### 更新內容\n{input_notes}"
+          elif changelog_section:
+              bullets = [
+                  re.sub(r"\*\*([^*]+)\*\*", r"\1", line.lstrip("- ").strip())
+                  for line in changelog_section.splitlines()
+                  if line.startswith("- ") and not line.startswith("- **發布時間**") and not line.startswith("- **Release**")
+              ]
+              summary_text = " ".join(bullets[:2]) if bullets else (commit_subject or f"MotionFX v{version} 更新")
+              details_md = changelog_section
+          else:
+              summary_text = commit_subject or f"MotionFX v{version} 自動建置更新"
+              details_md = f"### 更新內容\n- {summary_text}"
+
+          # Keep summary concise for AltSource / BariStore
+          summary_text = summary_text.replace("\n", " ").strip()
+          if len(summary_text) > 180:
+              summary_text = summary_text[:177] + "…"
+
+          notes_md = "\n".join([
+              f"MotionFX **v{version}**（build `{build}`）未簽章 `.ipa`，由 Apple Silicon `macos-26` / Xcode 26 CI 建置（Run `{run_id}`，commit `{short_sha}`）。",
+              "",
+              f"- **發布時間**：{tw_str}",
+              f"- **檔案**：`MotionFX-unsigned.ipa`（支援 iOS / iPadOS 26.0+）",
+              f"- **SHA-256**：`{sha256}`",
+              f"- **完整更新紀錄**：[CHANGELOG.md](https://github.com/{repo}/blob/main/CHANGELOG.md)",
+              f"- **BariStore / AltStore / SideStore 自動更新來源**：`https://raw.githubusercontent.com/{repo}/altsource/apps.json`",
+              "",
+              details_md,
+              "",
+              "未簽章 `.ipa`：請透過 BariStore、Xcode、AltStore 或 SideStore 使用個人 Apple ID 簽署安裝。",
+              "",
+          ])
+
+          pathlib.Path("release_notes.md").write_text(notes_md, encoding="utf-8")
+          with out_path.open("a", encoding="utf-8") as fh:
+              fh.write("summary<<EOF\n")
+              fh.write(summary_text + "\n")
+              fh.write("EOF\n")
+          print(f"Prepared release notes for {release_tag}: {summary_text}")
+          PY
+
+      - name: Create or update versioned GitHub Release with direct .ipa file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.ipa.outputs.release_tag }}
+          TARGET: ${{ steps.meta.outputs.target }}
+          APP_VERSION: ${{ steps.ipa.outputs.version }}
+        run: |
+          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            EXISTING_IPAS="$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep '\.ipa$' || true)"
             if [ -n "$EXISTING_IPAS" ]; then
               while IFS= read -r asset_name; do
                 if [ -n "$asset_name" ] && [ ! -f "release_assets/$asset_name" ]; then
                   echo "Removing stale release asset: $asset_name"
-                  gh release delete-asset "$TAG" "$asset_name" --yes -R "$GITHUB_REPOSITORY"
+                  gh release delete-asset "$RELEASE_TAG" "$asset_name" --yes -R "$GITHUB_REPOSITORY"
                 fi
               done <<< "$EXISTING_IPAS"
             fi
-            gh release upload "$TAG" release_assets/*.ipa --clobber -R "$GITHUB_REPOSITORY"
-            gh release edit "$TAG" --title "MotionFX v${APP_VERSION} (Xcode 26 · Unsigned IPA)" --notes-file release_notes.md -R "$GITHUB_REPOSITORY"
+            gh release upload "$RELEASE_TAG" release_assets/*.ipa --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" \
+              --latest \
+              --title "MotionFX v${APP_VERSION} (Xcode 26 · Unsigned IPA)" \
+              --notes-file release_notes.md \
+              -R "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" release_assets/*.ipa \
+            gh release create "$RELEASE_TAG" release_assets/*.ipa \
               -R "$GITHUB_REPOSITORY" \
               --target "$TARGET" \
+              --latest \
               --title "MotionFX v${APP_VERSION} (Xcode 26 · Unsigned IPA)" \
               --notes-file release_notes.md
           fi
@@ -163,7 +262,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.meta.outputs.run_id }}
-          TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_TAG: ${{ steps.ipa.outputs.release_tag }}
           TARGET: ${{ steps.meta.outputs.target }}
           IPA_FILENAME: ${{ steps.ipa.outputs.filename }}
           APP_VERSION: ${{ steps.ipa.outputs.version }}
@@ -172,6 +271,7 @@ jobs:
           MIN_OS: ${{ steps.ipa.outputs.min_os }}
           IPA_SIZE: ${{ steps.ipa.outputs.size }}
           IPA_SHA256: ${{ steps.ipa.outputs.sha256 }}
+          SUMMARY: ${{ steps.notes.outputs.summary }}
         run: |
           rm -rf altsource-repo
           mkdir -p altsource-repo
@@ -194,7 +294,7 @@ jobs:
 
           repo = os.environ["GITHUB_REPOSITORY"]
           owner = repo.split("/")[0]
-          tag = os.environ["TAG"]
+          release_tag = os.environ["RELEASE_TAG"]
           target = os.environ["TARGET"]
           short_sha = target[:7]
           run_id = os.environ["RUN_ID"]
@@ -205,10 +305,12 @@ jobs:
           min_os = os.environ["MIN_OS"]
           size = int(os.environ["IPA_SIZE"])
           sha256 = os.environ["IPA_SHA256"]
+          summary = os.environ["SUMMARY"].strip()
           now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-          # Generate a clean 256x256 PNG icon (dark navy gradient with cyan play-curve emblem)
           def make_icon_png(path: pathlib.Path, w: int = 256, h: int = 256) -> None:
+              if path.exists() and path.stat().st_size > 1000:
+                  return
               rows = bytearray()
               cx, cy = w * 0.5, h * 0.5
               for y in range(h):
@@ -216,19 +318,14 @@ jobs:
                   fy = y / (h - 1)
                   for x in range(w):
                       fx = x / (w - 1)
-                      # Dark gradient background
                       r = int(12 + fx * 18 + (1.0 - fy) * 14)
                       g = int(16 + fx * 28 + (1.0 - fy) * 20)
                       b = int(34 + fx * 42 + (1.0 - fy) * 32)
-
                       dx = (x - cx) / (w * 0.5)
                       dy = (y - cy) / (h * 0.5)
                       dist = (dx * dx + dy * dy) ** 0.5
-
-                      # Cyan outer ring
                       if 0.64 <= dist <= 0.74:
                           r, g, b = 0, 212, 255
-                      # Inner play triangle
                       elif -0.26 <= dx <= 0.36:
                           t = (dx + 0.26) / 0.62
                           half_h = 0.34 * (1.0 - t)
@@ -252,14 +349,50 @@ jobs:
           make_icon_png(pathlib.Path("icon.png"))
 
           icon_url = f"https://raw.githubusercontent.com/{repo}/altsource/icon.png"
-          download_url = f"https://github.com/{repo}/releases/download/{tag}/{filename}"
-          release_url = f"https://github.com/{repo}/releases/tag/{tag}"
+          download_url = f"https://github.com/{repo}/releases/download/{release_tag}/{filename}"
+          release_url = f"https://github.com/{repo}/releases/tag/{release_tag}"
+
+          new_entry = {
+              "version": version,
+              "buildVersion": build,
+              "date": now_iso,
+              "localizedDescription": f"{summary}（Xcode 26 Apple Silicon，build {build}，commit {short_sha}，CI Run {run_id}）",
+              "downloadURL": download_url,
+              "size": size,
+              "sha256": sha256,
+              "minOSVersion": min_os,
+          }
+
+          # Preserve historical versions (up to 30), dropping legacy rolling /latest/ links
+          existing_versions = []
+          apps_path = pathlib.Path("apps.json")
+          if apps_path.exists():
+              try:
+                  old_data = json.loads(apps_path.read_text(encoding="utf-8"))
+                  old_versions = old_data.get("apps", [{}])[0].get("versions", [])
+                  for item in old_versions:
+                      if item.get("version") == version:
+                          continue
+                      if "/releases/download/latest/" in str(item.get("downloadURL", "")):
+                          continue
+                      existing_versions.append(item)
+              except Exception:
+                  existing_versions = []
+
+          versions = [new_entry] + existing_versions
+          def sort_key(item):
+              try:
+                  return (int(item.get("buildVersion", 0)), str(item.get("date", "")))
+              except Exception:
+                  return (0, str(item.get("date", "")))
+          versions.sort(key=sort_key, reverse=True)
+          versions = versions[:30]
 
           source = {
               "name": "MotionFX Official Source",
               "identifier": f"{bundle_id}.source",
               "subtitle": "MotionFX iOS 26/27 動效剪輯自動更新來源（Xcode 26）",
-              "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode 26 (Apple Silicon) CI 建置成功後自動更新，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
+              "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode 26 (Apple Silicon) CI 建置成功後建立獨立版本 Release 並保留完整歷史版本，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
               "iconURL": icon_url,
               "website": f"https://github.com/{repo}",
               "tintColor": "#00D4FF",
@@ -270,22 +403,11 @@ jobs:
                       "bundleIdentifier": bundle_id,
                       "developerName": owner,
                       "subtitle": "iOS 26/27 AE 級短影音曲線動效與超分剪輯軟體",
-                      "localizedDescription": "專為 iPhone 與 iPad 打造的 AE 級短影音剪輯與動態圖形軟體：支援任意畫布像素長寬與比例、Value/Speed 貝茲曲線、曲線變速、AMD FSR 1.0 與 Apple MetalFX 雙超分對比、可選 RIFE 光流補幀、45 款特效與 .mfxpreset.zip 分享。",
+                      "localizedDescription": "專為 iPhone 與 iPad 打造的 AE 級短影音剪輯與動態圖形軟體：支援任意畫布像素長寬與比例、線性／簡易／專業雙模式曲線變速、裁切區間倒放、複合片段、AMD FSR 1.0 與 Apple MetalFX 雙超分對比、可選 RIFE 光流補幀、45 款特效與 .mfxpreset.zip 分享。",
                       "iconURL": icon_url,
                       "tintColor": "#00D4FF",
                       "category": "utilities",
-                      "versions": [
-                          {
-                              "version": version,
-                              "buildVersion": build,
-                              "date": now_iso,
-                              "localizedDescription": f"新增照片圖庫影片匯入及從影片提取音訊。Xcode 26 (Apple Silicon) 自動建置更新 v{version}（build {build}，commit {short_sha}，CI Run {run_id}）。",
-                              "downloadURL": download_url,
-                              "size": size,
-                              "sha256": sha256,
-                              "minOSVersion": min_os,
-                          }
-                      ],
+                      "versions": versions,
                       "appPermissions": {
                           "entitlements": [],
                           "privacy": {},
@@ -296,7 +418,7 @@ jobs:
                   {
                       "title": f"MotionFX v{version} 已發布",
                       "identifier": f"motionfx-{version}-{short_sha}",
-                      "caption": f"Xcode 26 (Apple Silicon) 自動建置（commit {short_sha}），支援 BariStore 一鍵更新。",
+                      "caption": f"{summary}（commit {short_sha}）",
                       "date": now_iso,
                       "tintColor": "#00D4FF",
                       "imageURL": icon_url,
@@ -307,11 +429,11 @@ jobs:
               ],
           }
 
-          pathlib.Path("apps.json").write_text(
+          apps_path.write_text(
               json.dumps(source, ensure_ascii=False, indent=2) + "\n",
               encoding="utf-8",
           )
-          print(f"Generated apps.json for {bundle_id} v{version} ({size} bytes)")
+          print(f"Generated apps.json for {bundle_id} v{version} ({len(versions)} versions kept, {size} bytes)")
           PY
 
           git add apps.json icon.png
