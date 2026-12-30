@@ -80,6 +80,10 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           swift --version
           xcodebuild -showsdks
+          if ! xcrun metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun metal --version
+          fi
 
       - name: Build Swift packages and tests
         run: swift build --build-tests
