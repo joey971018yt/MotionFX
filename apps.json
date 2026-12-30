@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.45",
+          "buildVersion": "45",
+          "date": "2026-12-30T03:53:30Z",
+          "localizedDescription": "在 iPhone 與 iPad 的「＋」選單新增 「匯入影片」：支援從「照片圖庫」（`PhotosPicker` 單選，不需完整圖庫權限）或「檔案」匯入。 新增 「從影片提取音訊」：提供相同兩種來源，透過 `AVFoundation` 產生獨立 M4A 音軌並沿用波形分析與手動節拍偵測。（Xcode 26 Apple Silicon，build 45，commit f199af9，CI Run 52662880819）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v1.0.45/MotionFX-unsigned.ipa",
+          "size": 5092785,
+          "sha256": "a5f8659c7ce803915c4ea101ee266d5ab69eb742341fbe111e6dd228bef4ff83",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.43",
           "buildVersion": "43",
           "date": "2026-12-30T03:52:36Z",
@@ -149,13 +159,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.43 已發布",
-      "identifier": "motionfx-1.0.43-042a04b",
-      "caption": "修正專業速度曲線（Speed Graph）負倍率倒放時定格與越界後換向延遲問題：依裁切範圍內首個非零倍率決定起點（負速由尾端開始、正速由頭端開始、起始為 `0x` 時先定格）。 `VelocityIntegrator.BoundedPlayback` 於換向處扣除越界位移，支援預覽拖曳、匯出與音訊取樣非順序查詢。（commit 042a04b）",
-      "date": "2026-12-30T03:52:36Z",
+      "title": "MotionFX v1.0.45 已發布",
+      "identifier": "motionfx-1.0.45-f199af9",
+      "caption": "在 iPhone 與 iPad 的「＋」選單新增 「匯入影片」：支援從「照片圖庫」（`PhotosPicker` 單選，不需完整圖庫權限）或「檔案」匯入。 新增 「從影片提取音訊」：提供相同兩種來源，透過 `AVFoundation` 產生獨立 M4A 音軌並沿用波形分析與手動節拍偵測。（commit f199af9）",
+      "date": "2026-12-30T03:53:30Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.43",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.45",
       "appID": "com.motionfx.editor",
       "notify": true
     }
