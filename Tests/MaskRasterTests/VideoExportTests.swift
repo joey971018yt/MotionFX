@@ -39,6 +39,12 @@ final class VideoExportTests: XCTestCase {
         let formats = try await track.load(.formatDescriptions)
         let format = try XCTUnwrap(formats.first)
         XCTAssertEqual(CMFormatDescriptionGetMediaSubType(format), kCMVideoCodecType_HEVC)
+        let atoms = CMFormatDescriptionGetExtension(format,
+            extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any]
+        let config = try XCTUnwrap(atoms?["hvcC"] as? Data)
+        guard config.count > 18 else { return XCTFail("Invalid HEVC decoder configuration") }
+        XCTAssertEqual(config[17] & 7, 2, "HEVC bitDepthLumaMinus8")
+        XCTAssertEqual(config[18] & 7, 2, "HEVC bitDepthChromaMinus8")
         let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
         XCTAssertEqual(transfer, kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
         let decoder = try XCTUnwrap(MediaDecodeActor())
