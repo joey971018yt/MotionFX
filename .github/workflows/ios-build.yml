@@ -1,4 +1,4 @@
-name: iOS Build & Test (Xcode 26)
+name: iOS Build & Test (Xcode 27)
 
 on:
   push:
@@ -17,8 +17,8 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build (Xcode 26 · Apple Silicon)
-    runs-on: macos-26
+    name: Build (Xcode 27 · Apple Silicon)
+    runs-on: xcode-27
     timeout-minutes: 30
 
     steps:
@@ -63,7 +63,7 @@ jobs:
           print(f"OK: {len(expected_ids)}/{len(catalog_ids)} effects covered, {len(metal_kernels)} Metal kernels aligned, 0 HLSL hits.")
           PY
 
-      - name: Verify Apple Silicon & Select Xcode 26
+      - name: Verify Apple Silicon & Select Xcode 27
         run: |
           ARCH="$(uname -m)"
           echo "Runner architecture: $ARCH"
@@ -71,12 +71,12 @@ jobs:
             echo "ERROR: Expected Apple Silicon (arm64) runner, got $ARCH" >&2
             exit 1
           fi
-          FOUND_XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          FOUND_XCODE="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -n "$FOUND_XCODE" ] && [ -d "$FOUND_XCODE" ]; then
             sudo xcode-select -s "$FOUND_XCODE"
           fi
           xcodebuild -version
-          xcodebuild -version | grep -Eq '^Xcode 26([.]|$)'
+          xcodebuild -version | grep -Eq '^Xcode 27([.]|$)'
           xcrun --sdk iphoneos --show-sdk-version
           swift --version
           xcodebuild -showsdks
