@@ -42,10 +42,10 @@ baristore open sourceapp https://raw.githubusercontent.com/joey971018yt/MotionFX
 
 ## 文字圖層與字幕
 
-1. 將播放頭移到字幕起點，選「＋」→「文字（字幕）」。輸入文字，可換行。預設為下方白字、黑色描邊，長度 3 秒，到合成終點為止。
-2. 選擇字體、字級、顏色及位置後點「加入」。拖曳時間軸片段兩端調整時長，選「屬性」→「編輯文字與字體」可再次修改。
+1. 將播放頭移到字幕起點，點「＋」→「文字」。畫布立即顯示「文字」，時間軸自動選取新圖層並開啟「屬性」。預設為下方白字、黑色描邊，長度 3 秒，到合成終點為止。
+2. 在「屬性」→「文字」直接輸入多行字幕，調整字體、字級、顏色、描邊、左右對齊與上下位置。畫布即時更新。拖曳時間軸片段兩端調整時長。
 3. 選取文字圖層，打開「特效」面板套用效果。若只想讓字幕變色或模糊，請確認選取的是文字片段。可用「屬性」的變形與關鍵幀控制位置、縮放及旋轉。
-4. 在文字編輯器點「匯入字體檔案」，從「檔案」選擇 TTF 或 OTF。字體會複製到目前專案，其他文字圖層可從「專案字體」選用。請確認自訂字體的使用授權。
+4. 在「屬性」→「文字」點「匯入字體」，從「檔案」選擇 TTF 或 OTF。字體會複製到目前專案，其他文字圖層可從「專案字體」選用。請確認自訂字體的使用授權。
 
 內建 [Noto Sans TC](https://github.com/google/fonts/tree/main/ofl/notosanstc) 和 [Noto Serif TC](https://github.com/google/fonts/tree/main/ofl/notoseriftc)，來自 Google Fonts，隨 App 附上 SIL Open Font License 1.1 授權文件（[黑體](App/MotionFX/Resources/Fonts/NotoSansTC-OFL.txt)、[明體](App/MotionFX/Resources/Fonts/NotoSerifTC-OFL.txt)）。
 

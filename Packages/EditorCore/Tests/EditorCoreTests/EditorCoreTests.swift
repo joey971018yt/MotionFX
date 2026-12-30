@@ -3,6 +3,43 @@ import XCTest
 import CurveMath
 
 final class EditorCoreTests: XCTestCase {
+    func testInstantSubtitleAndLiveEdits() throws {
+        let comp = Composition(width: 1920, height: 1080, duration: .fromSeconds(10))
+        var layer = Layer.subtitle(in: comp, at: .fromSeconds(2))
+        XCTAssertTrue(layer.isActive(at: .fromSeconds(2)))
+        XCTAssertEqual(layer.outPoint, .fromSeconds(5))
+        XCTAssertEqual(layer.textStyle?.placement, .bottom)
+        XCTAssertEqual(TextLayerValues(layer)?.content, "文字")
+        XCTAssertEqual(Layer.subtitle(in: comp, at: .fromSeconds(9)).outPoint, comp.duration)
+        XCTAssertEqual(Layer.subtitle(in: comp, at: comp.duration).inPoint, .fromSeconds(7))
+        let original = layer
+        layer.effects = [EffectInstance(effectID: "stylize.invert")]
+        let effects = layer.effects
+        var values = try XCTUnwrap(TextLayerValues(layer))
+        values.content = ""
+        values.apply(to: &layer)
+        XCTAssertEqual(TextLayerValues(layer)?.content, "")
+        values.content = "  Hello\n世界  "
+        values.style.alignment = .right
+        values.size = 96
+        values.apply(to: &layer)
+        XCTAssertEqual(TextLayerValues(layer), values)
+        XCTAssertEqual(layer.effects, effects)
+        XCTAssertEqual(layer.id, original.id)
+        XCTAssertEqual(layer.inPoint, original.inPoint)
+        XCTAssertEqual(layer.transform, original.transform)
+        layer.isLocked = true
+        values.content = "Should not overwrite"
+        values.apply(to: &layer)
+        XCTAssertEqual(TextLayerValues(layer)?.content, "  Hello\n世界  ")
+    }
+
+    func testV240TextAlignmentMigration() throws {
+        let legacy = Data(#"{"placement":"bottom","outlined":true}"#.utf8)
+        let style = try JSONDecoder().decode(TextLayerStyle.self, from: legacy)
+        XCTAssertEqual(style, .init(placement: .bottom, outlined: true, alignment: .center))
+    }
+
     func testTextLayerStyleAndLegacyDecoding() throws {
         let payload = LayerPayload.text(content: "字幕\n第二行", fontName: "PingFangTC-Semibold",
                                         fontSize: 60, color: .white)

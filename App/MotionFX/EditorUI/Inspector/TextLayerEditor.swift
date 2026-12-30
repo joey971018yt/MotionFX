@@ -7,127 +7,76 @@ import CurveMath
 struct TextLayerInspector: View {
     let store: EditorStore
     let layer: Layer
-    @State private var editing = false
-
-    var body: some View {
-        if case let .text(content, _, _, _) = layer.payload {
-            Button {
-                store.pause()
-                editing = true
-            } label: {
-                HStack {
-                    Image(systemName: "textformat")
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("編輯文字與字體").font(.subheadline.bold())
-                        Text(content).lineLimit(2).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                }
-                .padding(10)
-                .background(Studio.control, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
-            }
-            .buttonStyle(.plain)
-            .disabled(layer.isLocked)
-            .sheet(isPresented: $editing) { TextLayerEditor(store: store, layer: layer) }
-        }
-    }
-}
-
-@MainActor
-struct TextLayerEditor: View {
-    let store: EditorStore
-    private let layerID: UUID?
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.self) private var environment
-    @State private var content = ""
-    @State private var fontName = "NotoSansTC"
-    @State private var size: Double
-    @State private var color = RGBA.white
-    @State private var style = TextLayerStyle(placement: .bottom, outlined: true)
+    @State private var expanded = true
     @State private var choosingFile = false
     @State private var importing = false
     @State private var failure: String?
+    @FocusState private var typing: Bool
 
-    init(store: EditorStore, layer: Layer? = nil) {
-        self.store = store
-        layerID = layer?.id
-        if let layer, case let .text(text, name, pixels, rgba) = layer.payload {
-            _content = State(initialValue: text)
-            _fontName = State(initialValue: name)
-            _size = State(initialValue: pixels)
-            _color = State(initialValue: rgba)
-            _style = State(initialValue: layer.textStyle ?? .init())
-        } else {
-            let comp = store.activeComposition
-            _size = State(initialValue: max(12, (Double(min(comp.width, comp.height)) * 0.06).rounded()))
-        }
-    }
-
-    private var fonts: [AssetReference] { store.project.assets.filter { $0.kind == .font } }
-    private var fontURL: URL? { style.fontAssetID.flatMap { store.resolvedAssetURL(for: $0) } }
-    private var title: String {
-        if let id = style.fontAssetID {
-            return fonts.first { $0.id == id }?.originalFilename ?? "字體遺失"
-        }
-        switch fontName {
-        case "NotoSansTC": return "Noto Sans TC · 黑體"
-        case "NotoSerifTC": return "Noto Serif TC · 明體"
-        case "PingFangTC-Semibold": return "蘋方繁體"
-        default: return fontName
-        }
+    // Read the current layer on each edit so a delayed picker callback cannot
+    // replace newer text, keyframes or effects with an old view snapshot.
+    private func binding<T>(_ path: WritableKeyPath<TextLayerValues, T>, _ values: TextLayerValues) -> Binding<T> {
+        Binding(get: { values[keyPath: path] },
+                set: { next in store.editTextLayer(id: layer.id) { $0[keyPath: path] = next } })
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    SubtitlePreview(text: content, fontName: fontName, fontURL: fontURL, size: size,
-                                    color: color, style: style, width: store.activeComposition.width,
-                                    height: store.activeComposition.height)
-                    TextField("輸入字幕，可換行", text: $content, axis: .vertical)
-                        .lineLimit(2...6)
-                } footer: {
-                    Text(layerID == nil ? "從播放頭加入，預設 3 秒，最長至合成終點。可在時間軸拖曳片段兩端調整。"
-                                        : "此處預覽文字排版。套用後可在畫布查看圖層特效。")
-                }
-                fontSection
-                Section("樣式") {
-                    HStack {
-                        Text("字級")
-                        Slider(value: Binding(get: { sqrt(min(800, max(4, size))) },
-                                              set: { size = ($0 * $0).rounded() }), in: 2...sqrt(800.0))
-                        StudioScrubField(value: $size, range: 4...800, unit: " px", editing: { _ in })
-                    }
-                    ColorPicker("文字顏色", selection: Binding(
-                        get: { Color(.sRGB, red: color.r, green: color.g, blue: color.b, opacity: color.a) },
-                        set: {
-                            let c = $0.resolve(in: environment)
-                            color = RGBA(r: Double(c.red), g: Double(c.green), b: Double(c.blue), a: Double(c.opacity))
+        VStack(alignment: .leading, spacing: 10) {
+            StudioSectionHeader(title: "文字", expanded: $expanded)
+            if expanded, let values = TextLayerValues(layer) {
+                TextField("輸入字幕，可換行", text: binding(\.content, values), axis: .vertical)
+                    .lineLimit(2...6)
+                    .font(.body)
+                    .focused($typing)
+                    .padding(9)
+                    .background(Studio.control, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl)
+                        .stroke(typing ? Studio.accent : Studio.subtle))
+                fontControls(values)
+                sizeControls(values)
+                HStack(spacing: 10) {
+                    ColorPicker("顏色", selection: Binding(
+                        get: { Color(.sRGB, red: values.color.r, green: values.color.g,
+                                     blue: values.color.b, opacity: values.color.a) },
+                        set: { next in
+                            let c = next.resolve(in: environment)
+                            store.editTextLayer(id: layer.id) {
+                                $0.color = RGBA(r: Double(c.red), g: Double(c.green),
+                                                b: Double(c.blue), a: Double(c.opacity))
+                            }
                         }))
-                    Toggle("黑色描邊", isOn: $style.outlined)
-                    Picker("位置", selection: $style.placement) {
+                    Divider().frame(height: 20)
+                    Toggle("黑色描邊", isOn: binding(\.style.outlined, values))
+                }
+                HStack {
+                    Text("對齊")
+                    Picker("對齊", selection: binding(\.style.alignment, values)) {
+                        Image(systemName: "text.alignleft").accessibilityLabel("靠左").tag(TextLayerStyle.Alignment.left)
+                        Image(systemName: "text.aligncenter").accessibilityLabel("置中").tag(TextLayerStyle.Alignment.center)
+                        Image(systemName: "text.alignright").accessibilityLabel("靠右").tag(TextLayerStyle.Alignment.right)
+                    }.pickerStyle(.segmented)
+                }
+                HStack {
+                    Text("位置")
+                    Picker("位置", selection: binding(\.style.placement, values)) {
                         Text("上方").tag(TextLayerStyle.Placement.top)
                         Text("中央").tag(TextLayerStyle.Placement.center)
                         Text("下方").tag(TextLayerStyle.Placement.bottom)
                     }.pickerStyle(.segmented)
                 }
             }
-            .navigationTitle(layerID == nil ? "新增文字" : "編輯文字")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(importing) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(layerID == nil ? "加入" : "套用") {
-                        store.saveTextLayer(id: layerID, content: content, fontName: fontName,
-                                            fontSize: size, color: color, style: style)
-                        dismiss()
-                    }
-                    .disabled(importing || content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
         }
-        .interactiveDismissDisabled(importing)
+        .font(Studio.label)
+        .controlSize(.small)
+        .disabled(layer.isLocked)
+        .onChange(of: typing) { _, focused in
+            if focused {
+                store.pause()
+                store.editingTextLayerID = layer.id
+            } else { clearFocus() }
+        }
+        .onDisappear { clearFocus() }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.font]) { result in
             switch result {
             case .failure(let error): failure = error.localizedDescription
@@ -147,13 +96,48 @@ struct TextLayerEditor: View {
         } message: { Text(failure ?? "") }
     }
 
-    private func select(_ name: String, id: UUID? = nil) {
-        fontName = name
-        style.fontAssetID = id
+    private func clearFocus() {
+        if store.editingTextLayerID == layer.id { store.editingTextLayerID = nil }
     }
 
-    private var fontSection: some View {
-        Section {
+    private func sizeControls(_ values: TextLayerValues) -> some View {
+        HStack(spacing: 8) {
+            Text("字級")
+            StudioMicroSlider(value: Binding(
+                get: { sqrt(min(800, max(4, values.size))) },
+                set: { next in store.editTextLayer(id: layer.id) { $0.size = (next * next).rounded() } }
+            ), in: 2...sqrt(800.0)) { active in
+                if active {
+                    typing = false
+                    store.beginTransformSliderEdit(label: "調整字級")
+                } else { store.endTransformSliderEdit() }
+            }
+            .accessibilityLabel("字級")
+            TextField("字級", value: binding(\.size, values), format: .number.precision(.fractionLength(0...2)))
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .font(Studio.number)
+                .frame(width: 54)
+                .padding(5)
+                .background(Studio.control, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+            Text("px").foregroundStyle(.secondary)
+        }
+    }
+
+    private func select(_ name: String, id: UUID? = nil) {
+        store.editTextLayer(id: layer.id) {
+            $0.fontName = name
+            $0.style.fontAssetID = id
+        }
+    }
+
+    private func fontControls(_ values: TextLayerValues) -> some View {
+        let fonts = store.project.assets.filter { $0.kind == .font }
+        let id = values.style.fontAssetID
+        let title = fonts.first { $0.id == id }?.originalFilename
+            ?? ["NotoSansTC": "Noto Sans TC · 黑體", "NotoSerifTC": "Noto Serif TC · 明體",
+                "PingFangTC-Semibold": "蘋方繁體"][values.fontName] ?? values.fontName
+        return VStack(alignment: .leading, spacing: 6) {
             Menu {
                 Button("Noto Sans TC · 黑體") { select("NotoSansTC") }
                 Button("Noto Serif TC · 明體") { select("NotoSerifTC") }
@@ -171,47 +155,18 @@ struct TextLayerEditor: View {
                     Spacer()
                     Text(title).lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down").font(.caption)
-                }
+                }.frame(minHeight: 28)
             }
             Button {
+                typing = false
                 choosingFile = true
             } label: {
-                Label(importing ? "正在匯入…" : "匯入字體檔案", systemImage: "plus.circle")
+                Label(importing ? "正在匯入…" : "匯入字體（TTF、OTF）", systemImage: "plus.circle")
+                    .frame(minHeight: 28)
             }.disabled(importing)
-            if style.fontAssetID != nil && !(fontURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false) {
+            if let id, store.resolvedAssetURL(for: id).map({ FileManager.default.fileExists(atPath: $0.path) }) != true {
                 Text("找不到原字體，請重新匯入或選擇內建字體。").foregroundStyle(.orange)
             }
-        } footer: {
-            Text("支援 TTF、OTF。匯入後會保存在此專案，請確認擁有使用授權。")
         }
-    }
-}
-
-private struct SubtitlePreview: View {
-    let text: String
-    let fontName: String
-    let fontURL: URL?
-    let size: Double
-    let color: RGBA
-    let style: TextLayerStyle
-    let width: Int
-    let height: Int
-
-    var body: some View {
-        let scale = min(1, 720 / Double(max(1, width)), 440 / Double(max(1, height)))
-        let bitmap = try? LayerTextureGenerator.textBitmap(
-            content: text.isEmpty ? "字幕預覽" : text, fontName: fontName, fontSize: size * scale, color: color,
-            width: max(1, Int(Double(width) * scale)), height: max(1, Int(Double(height) * scale)),
-            style: style, fontURL: fontURL)
-        ZStack {
-            LinearGradient(colors: [Color(white: 0.12), Color(white: 0.38)], startPoint: .top, endPoint: .bottom)
-            if let image = bitmap?.makeImage() {
-                Image(decorative: image, scale: 1).resizable()
-            }
-        }
-        .aspectRatio(CGFloat(width) / CGFloat(max(1, height)), contentMode: .fit)
-        .frame(maxHeight: 190)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .frame(maxWidth: .infinity)
     }
 }

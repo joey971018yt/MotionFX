@@ -712,34 +712,25 @@ public final class EditorStore {
         scheduleAutoSave()
     }
 
-    public func saveTextLayer(id: UUID?, content: String, fontName: String, fontSize: Double,
-                              color: RGBA, style: TextLayerStyle) {
-        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        let title = "文字：" + text.prefix(32).replacingOccurrences(of: "\n", with: " ")
-        let payload = LayerPayload.text(content: text, fontName: fontName, fontSize: fontSize, color: color)
-        if let id {
-            let changed = document.mutate(label: "編輯文字") { project in
-                guard let c = Self.activeCompositionIndex(in: project),
-                      let i = project.compositions[c].layers.firstIndex(where: {
-                          $0.id == id && $0.type == .text && !$0.isLocked
-                      }) else { return }
-                project.compositions[c].layers[i].name = title
-                project.compositions[c].layers[i].payload = payload
-                project.compositions[c].layers[i].textStyle = style
-            }
-            guard changed else { return }
-            documentRevision &+= 1
-            syncCurrentProjectInLobby()
-            scheduleAutoSave()
-        } else {
-            let end = activeComposition.duration
-            let start = playheadTime < end ? playheadTime : max(.zero, end - .fromSeconds(3))
-            let layer = Layer(name: title, type: .text, inPoint: start, outPoint: min(end, start + .fromSeconds(3)),
-                              startTime: start, payload: payload, textStyle: style)
-            addLayer(layer)
-            seek(to: start)
-            inspectorTab = .properties
+    public var editingTextLayerID: UUID?
+
+    public func addTextLayer() {
+        pause()
+        let layer = Layer.subtitle(in: activeComposition, at: playheadTime)
+        addLayer(layer)
+        seek(to: layer.inPoint)
+        openInspector(tab: .properties)
+    }
+
+    public func editTextLayer(id: UUID, _ edit: (inout TextLayerValues) -> Void) {
+        guard selectedLayerID == id else { return }
+        if isPlaying { pause() }
+        applyTransformSliderMutation(label: "編輯文字") { project in
+            guard let c = Self.activeCompositionIndex(in: project),
+                  let i = project.compositions[c].layers.firstIndex(where: { $0.id == id && !$0.isLocked }),
+                  var values = TextLayerValues(project.compositions[c].layers[i]) else { return }
+            edit(&values)
+            values.apply(to: &project.compositions[c].layers[i])
         }
     }
 

@@ -38,6 +38,8 @@ public struct InspectorPanelView: View {
                 .padding(14)
             }
 
+            .id(store.selectedLayerID)
+            .scrollDismissesKeyboard(.interactively)
             Divider().overlay(Color.white.opacity(0.08))
             InspectorExportFooterView(store: store)
         }

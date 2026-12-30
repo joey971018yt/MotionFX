@@ -61,6 +61,24 @@ final class VideoExportTests: XCTestCase {
         XCTAssertGreaterThan(changed.count, 100)
     }
 
+    func testSubtitleHorizontalAlignmentChangesCachedTexture() async throws {
+        let generator = try XCTUnwrap(LayerTextureGenerator())
+        var centers = [Double]()
+        for alignment in [TextLayerStyle.Alignment.left, .center, .right] {
+            let box = try await generator.textTexture(content: "Hi", fontName: "Helvetica", fontSize: 30,
+                                                      color: .white, width: 320, height: 120,
+                                                      style: .init(alignment: alignment))
+            var pixels = [Float16](repeating: 0, count: 320 * 120 * 4)
+            box.texture.getBytes(&pixels, bytesPerRow: 320 * 8, from: MTLRegionMake2D(0, 0, 320, 120), mipmapLevel: 0)
+            let columns = stride(from: 3, to: pixels.count, by: 4).filter { pixels[$0] > 0.3 }.map { ($0 / 4) % 320 }
+            XCTAssertFalse(columns.isEmpty)
+            centers.append(Double(columns.reduce(0, +)) / Double(max(1, columns.count)))
+        }
+        XCTAssertLessThan(centers[0], 60)
+        XCTAssertEqual(centers[1], 160, accuracy: 10)
+        XCTAssertGreaterThan(centers[2], 260)
+    }
+
     func testSubtitleTexturesAndProjectFont() async throws {
         let generator = try XCTUnwrap(LayerTextureGenerator())
         let fonts = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

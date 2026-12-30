@@ -32,7 +32,7 @@ public struct EditorWorkspaceView: View {
     @State private var exportPresetError: String?
 
     @State private var mediaPicker = MediaPickerState()
-    @State private var showingNewTextSheet: Bool = false
+    @State private var landscapeTextPanel = false
     private var inlineGraph: Bool {
         store.activeSheet == .graphEditor || store.activeSheet == .velocityEditor
     }
@@ -75,7 +75,14 @@ public struct EditorWorkspaceView: View {
                 if inlineGraph {
                     GraphWorkspace(store: store)
                 } else if isCompactHeight {
-                    iPhoneLandscapeLayout
+                    HStack(spacing: 0) {
+                        iPhoneLandscapeLayout
+                        if landscapeTextPanel && store.selectedLayer?.type == .text {
+                            InspectorPanelView(store: store)
+                                .disabled(store.isTimelineMultiSelectMode)
+                                .frame(width: min(330, geo.size.width * 0.41))
+                        }
+                    }
                 } else if isWidePad {
                     iPadWideLayout(isNarrowToolbar: false, totalSize: geo.size)
                 } else if horizontalSizeClass == .regular {
@@ -84,11 +91,15 @@ public struct EditorWorkspaceView: View {
                     iPhonePortraitLayout(totalSize: geo.size)
                 }
 
-                if !inlineGraph && !store.isTimelineMultiSelectMode { keyboardShortcutLayer }
+                if !inlineGraph && !store.isTimelineMultiSelectMode && store.editingTextLayerID == nil { keyboardShortcutLayer }
             }
             .onChange(of: store.inspectorOpenNonce) { _, _ in
                 if isCompactHeight {
-                    showLandscapeInspectorSheet = true
+                    if store.selectedLayer?.type == .text {
+                        landscapeTextPanel = true
+                    } else {
+                        showLandscapeInspectorSheet = true
+                    }
                 } else if !isWidePad {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
                         showNarrowInspectorDrawer = true
@@ -123,9 +134,6 @@ public struct EditorWorkspaceView: View {
                     }
             }
             .presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $showingNewTextSheet) {
-            TextLayerEditor(store: store)
         }
         .alert("素材匯入失敗", isPresented: mediaImportErrorBinding) {
             Button("確定", role: .cancel) {
@@ -378,10 +386,9 @@ public struct EditorWorkspaceView: View {
                 }
             }
             Button {
-                store.pause()
-                showingNewTextSheet = true
+                store.addTextLayer()
             } label: {
-                Label("文字（字幕）", systemImage: "textformat")
+                Label("文字", systemImage: "textformat")
             }
             Button {
                 addAdjustmentLayer()
@@ -691,6 +698,12 @@ public struct EditorWorkspaceView: View {
                 }
 
                 HStack(spacing: 16) {
+                    if store.selectedLayer?.type == .text {
+                        Button { landscapeTextPanel.toggle() } label: {
+                            Image(systemName: "sidebar.right")
+                        }
+                        .accessibilityLabel("文字屬性面板")
+                    }
                     Button { store.togglePlay() } label: {
                         Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
                             .font(.headline)

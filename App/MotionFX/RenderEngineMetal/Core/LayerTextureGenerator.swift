@@ -225,7 +225,7 @@ public actor LayerTextureGenerator {
         let safeW = max(1, min(width, 4096))
         let safeH = max(1, min(height, 4096))
         let safeFontSize = max(4.0, min(fontSize, 800.0))
-        let key = "text_\(safeW)x\(safeH)_\(style.placement.rawValue)_\(style.outlined)_"
+        let key = "text_\(safeW)x\(safeH)_\(style.placement.rawValue)_\(style.alignment.rawValue)_\(style.outlined)_"
             + "\(fontURL?.absoluteString ?? "")_\(safeFontSize)_\(color.r)_\(color.g)_\(color.b)_\(color.a)_"
             + "\(fontName.utf8.count):\(fontName)\(content)"
         if let cached = fetchCache(for: key) {
@@ -260,7 +260,12 @@ public actor LayerTextureGenerator {
             let ctFont = Self.resolveCTFont(name: fontName, size: CGFloat(safeFontSize), url: fontURL)
             let cgColor = Self.makeCGColor(color)
 
-            var alignment: CTTextAlignment = .center
+            var alignment: CTTextAlignment
+            switch style.alignment {
+            case .left: alignment = .left
+            case .center: alignment = .center
+            case .right: alignment = .right
+            }
             let paragraphStyle = withUnsafePointer(to: &alignment) { alignPtr -> CTParagraphStyle in
                 var setting = CTParagraphStyleSetting(
                     spec: .alignment,

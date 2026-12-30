@@ -494,14 +494,65 @@ public enum LayerPayload: Codable, Sendable, Equatable {
 /// Optional layout for text layers. Older projects keep their centered, unoutlined layout.
 public struct TextLayerStyle: Codable, Sendable, Equatable {
     public enum Placement: String, Codable, Sendable { case top, center, bottom }
+    public enum Alignment: String, Codable, Sendable { case left, center, right }
+    public var alignment: Alignment
     public var placement: Placement
     public var outlined: Bool
     public var fontAssetID: UUID?
 
-    public init(placement: Placement = .center, outlined: Bool = false, fontAssetID: UUID? = nil) {
+    public init(placement: Placement = .center, outlined: Bool = false, fontAssetID: UUID? = nil,
+                alignment: Alignment = .center) {
+        self.alignment = alignment
         self.placement = placement
         self.outlined = outlined
         self.fontAssetID = fontAssetID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        alignment = try c.decodeIfPresent(Alignment.self, forKey: .alignment) ?? .center
+        placement = try c.decodeIfPresent(Placement.self, forKey: .placement) ?? .center
+        outlined = try c.decodeIfPresent(Bool.self, forKey: .outlined) ?? false
+        fontAssetID = try c.decodeIfPresent(UUID.self, forKey: .fontAssetID)
+    }
+}
+
+/// Editable text properties independent of timing, effects and transforms.
+public struct TextLayerValues: Equatable, Sendable {
+    public var content: String
+    public var fontName: String
+    public var size: Double
+    public var color: RGBA
+    public var style: TextLayerStyle
+
+    public init?(_ layer: Layer) {
+        guard case let .text(content, fontName, size, color) = layer.payload else { return nil }
+        self.content = content
+        self.fontName = fontName
+        self.size = size
+        self.color = color
+        style = layer.textStyle ?? .init()
+    }
+
+    public func apply(to layer: inout Layer) {
+        guard layer.type == .text, !layer.isLocked, size.isFinite else { return }
+        if case let .text(previous, _, _, _) = layer.payload, previous != content {
+            let label = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            layer.name = label.isEmpty ? "文字" : String(label.prefix(32)).replacingOccurrences(of: "\n", with: " ")
+        }
+        layer.payload = .text(content: content, fontName: fontName, fontSize: min(800, max(4, size)), color: color)
+        layer.textStyle = style
+    }
+}
+
+extension Layer {
+    public static func subtitle(in comp: Composition, at time: RationalTime) -> Layer {
+        let duration = RationalTime.fromSeconds(3)
+        let start = time < comp.duration ? max(.zero, time) : max(.zero, comp.duration - duration)
+        let size = min(800, max(12, (Double(min(comp.width, comp.height)) * 0.06).rounded()))
+        return Layer(name: "文字", type: .text, inPoint: start, outPoint: min(comp.duration, start + duration),
+                     startTime: start, payload: .text(content: "文字", fontName: "NotoSansTC", fontSize: size, color: .white),
+                     textStyle: .init(placement: .bottom, outlined: true))
     }
 }
 
