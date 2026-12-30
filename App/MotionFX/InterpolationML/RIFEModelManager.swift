@@ -955,6 +955,28 @@ public actor RIFEModelManager {
                 return .failure(.fileSystemError(error.localizedDescription))
             }
         }
+        #if os(Linux)
+        // swift-corelibs-foundation 6.2 can abort during _MultiHandle teardown
+        // when a short-lived delegate session is created for each file.
+        do {
+            var request = URLRequest(url: url, timeoutInterval: 30)
+            request.setValue("MotionFX/2.0", forHTTPHeaderField: "User-Agent")
+            let (file, response) = try await URLSession.shared.download(for: request)
+            if cancelledVariants.contains(variant) {
+                try? FileManager.default.removeItem(at: file)
+                return .failure(.cancelled)
+            }
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                try? FileManager.default.removeItem(at: file)
+                return .failure(.httpError(statusCode: http.statusCode))
+            }
+            let bytes = Self.computePathSize(at: file)
+            onProgress(bytes, bytes)
+            return .success((file, bytes))
+        } catch {
+            return .failure(.transportError(error.localizedDescription))
+        }
+        #else
         let eventStream = AsyncStream<DownloadDelegateEvent> { eventCont in
             let delegate = ModelDownloadSessionDelegate(
                 stagingDirectory: stagingDirectory,
@@ -1009,6 +1031,7 @@ public actor RIFEModelManager {
 
         cleanupActiveDownload(variant: variant)
         return outcome
+        #endif
     }
 
     private func registerActiveDownload(
