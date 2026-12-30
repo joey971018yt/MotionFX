@@ -62,7 +62,7 @@ public struct TimelineView: View {
     }
 
     private var snapThresholdSeconds: Double {
-        Double(10.0 / max(1, pixelsPerSecond))
+        Double(14.0 / max(1, pixelsPerSecond))
     }
 
     private var timelineTotalHeight: CGFloat {
@@ -170,9 +170,19 @@ public struct TimelineView: View {
                             )
                             .frame(width: contentWidth, height: rulerHeight)
                             .contentShape(Rectangle())
-                            .gesture(scrubGesture)
+                            .highPriorityGesture(scrubGesture)
 
                             Divider().overlay(Color.white.opacity(0.10))
+
+                            if store.activeComposition.layers.isEmpty {
+                                Text("尚無圖層 · 點右上角「＋」匯入素材或新增圖層")
+                                    .font(.caption)
+                                    .foregroundStyle(Studio.secondary)
+                                    .padding(.top, 20)
+                                    .padding(.leading, 16)
+                                    .frame(width: contentWidth, alignment: .leading)
+                                    .allowsHitTesting(false)
+                            }
 
                             ForEach(store.activeComposition.layers) { layer in
                                 if store.isTimelineMultiSelectMode {
@@ -205,6 +215,8 @@ public struct TimelineView: View {
                                         contentWidth: contentWidth,
                                         rowHeight: trackHeight,
                                         bakeProgress: store.bakeProgressByLayer[layer.id],
+                                        playheadSeconds: store.playheadTime.seconds,
+                                        snappedTime: activeTimelineSnapLineTime,
                                         keyframeClusters: rowClusters,
                                         selectedKeyframeMembers: selectedMembers,
                                         draggingKeyframeClusterID: isDraggingKeyframeInRow ? draggingKeyframeClusterID : nil,
@@ -416,7 +428,9 @@ public struct TimelineView: View {
             draggingKeyframeOriginPlayheadTime = preDragPlayhead
             draggingKeyframePrimaryTarget = cluster.primaryGraphTarget
             clearSnapFeedback()
-            store.selectTimelineKeyframeCluster(cluster)
+            if let target = cluster.primaryGraphTarget {
+                store.activeGraphTarget = target
+            }
             store.beginTimelineKeyframeDrag(layerID: liveLayer.id, members: cluster.members)
             triggerMediumHaptic()
         }
@@ -426,15 +440,11 @@ public struct TimelineView: View {
 
         let snappedTime: Double
         if store.isTimelineSnapEnabled {
-            var targets = store.timelineSnapTargets(
-                excludingPlayhead: true,
+            let targets = store.timelineSnapTargets(
+                excludingPlayhead: false,
                 excludingKeyframeMembers: Set(draggingKeyframeMembers),
                 keyframeOwnerLayerID: liveLayer.id
             )
-            // 保留起拖前播放頭位置作為磁吸目標（排除與起點重疊的播放頭，且避免 moveTimelineKeyframes 同步更新播放頭造成自我吸附）
-            if abs(draggingKeyframeOriginPlayheadTime - draggingKeyframeOriginTime) > 0.02 {
-                targets.append(TimelineSnapTarget(time: draggingKeyframeOriginPlayheadTime, kind: .playhead))
-            }
             let result = TimelineSnapEngine.snap(
                 rawTime: rawCompTime,
                 targets: targets,
@@ -453,7 +463,8 @@ public struct TimelineView: View {
         store.moveTimelineKeyframes(
             layerID: liveLayer.id,
             members: draggingKeyframeMembers,
-            toCompositionTime: snappedTime
+            toCompositionTime: snappedTime,
+            syncPlayhead: false
         )
     }
 
@@ -693,16 +704,16 @@ public struct TimelineView: View {
 
             ZStack(alignment: .top) {
                 Color.clear
-                    .frame(width: 24, height: rulerHeight)
+                    .frame(width: 34, height: rulerHeight)
                     .contentShape(Rectangle())
                 Image(systemName: "arrowtriangle.down.fill")
                     .font(.system(size: 12)).foregroundStyle(Studio.primary)
             }
-            .frame(width: 24, height: rulerHeight, alignment: .top)
+            .frame(width: 34, height: rulerHeight, alignment: .top)
             .contentShape(Rectangle())
-            .gesture(scrubGesture)
+            .highPriorityGesture(scrubGesture)
         }
-        .offset(x: x - 12, y: 0)
+        .offset(x: x - 17, y: 0)
     }
 
     // MARK: - 播放頭拖曳與全域磁吸
@@ -1380,6 +1391,8 @@ private struct TimelineTrackRowView: View {
     let contentWidth: CGFloat
     let rowHeight: CGFloat
     let bakeProgress: Double?
+    let playheadSeconds: Double
+    let snappedTime: Double?
     let keyframeClusters: [TimelineKeyframeCluster]
     let selectedKeyframeMembers: Set<TimelineKeyframeOwner>
     let draggingKeyframeClusterID: String?
@@ -1559,8 +1572,10 @@ private struct TimelineTrackRowView: View {
         let isClusterSelected = !selectedKeyframeMembers.isEmpty
             && !selectedKeyframeMembers.isDisjoint(with: cluster.members)
         let isClusterDragging = (draggingKeyframeClusterID == cluster.id)
-        let isHighlighted = isClusterSelected || isClusterDragging
-        let diamondSize: CGFloat = isHighlighted ? 12 : 10
+        let isAlignedWithPlayhead = abs(cluster.compositionTime - playheadSeconds) <= 0.004
+        let isSnapped = snappedTime.map { abs(cluster.compositionTime - $0) <= 0.004 } ?? false
+        let isHighlighted = isClusterSelected || isClusterDragging || isAlignedWithPlayhead || isSnapped
+        let diamondSize: CGFloat = (isClusterSelected || isClusterDragging || isSnapped) ? 12 : 10
         let centerX = CGFloat(max(0.0, cluster.compositionTime)) * pixelsPerSecond
         let hudShiftX: CGFloat = centerX < 30 ? 22 : 0
 
@@ -1590,6 +1605,14 @@ private struct TimelineTrackRowView: View {
             Color.clear
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
+
+            if isSnapped || isAlignedWithPlayhead {
+                Rectangle()
+                    .stroke(isSnapped ? Studio.accent : Color.white.opacity(0.9), lineWidth: 1.5)
+                    .frame(width: diamondSize + 5, height: diamondSize + 5)
+                    .rotationEffect(.degrees(45))
+                    .allowsHitTesting(false)
+            }
 
             Rectangle()
                 .fill(Studio.keyframe)

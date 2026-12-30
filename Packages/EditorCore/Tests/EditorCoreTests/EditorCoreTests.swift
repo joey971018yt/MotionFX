@@ -1315,4 +1315,40 @@ extension EditorCoreTests {
         XCTAssertEqual(move(100).snappedTime, 2.96, accuracy: 0.0001)
         XCTAssertEqual(move(-200).snappedTime, 1.04, accuracy: 0.0001)
     }
+
+    func testAddLayerInsertsAtTopOfStack() {
+        let layerA = Layer(name: "底層素材", type: .solid, inPoint: .zero, outPoint: .fromSeconds(5), payload: .solid(color: .white, width: 1080, height: 1920))
+        let layerB = Layer(name: "頂層文字", type: .text, inPoint: .zero, outPoint: .fromSeconds(5), payload: .text(content: "Hi", fontName: "System", fontSize: 64, color: .white))
+        let doc = EditorDocument(project: Project(name: "LayerOrder"))
+        doc.addLayer(layerA)
+        doc.addLayer(layerB)
+
+        XCTAssertEqual(doc.project.compositions[0].layers.map(\.id), [layerB.id, layerA.id])
+        XCTAssertTrue(doc.undo())
+        XCTAssertEqual(doc.project.compositions[0].layers.map(\.id), [layerA.id])
+    }
+
+    func testBidirectionalTimelineSnapBetweenPlayheadAndKeyframes() {
+        let keyframeSnap = TimelineSnapEngine.snap(
+            rawTime: 2.42,
+            targets: [TimelineSnapTarget(time: 2.5, kind: .keyframe)],
+            threshold: 0.14,
+            minTime: 0.0,
+            maxTime: 10.0
+        )
+        XCTAssertTrue(keyframeSnap.didSnap)
+        XCTAssertEqual(keyframeSnap.snappedTime, 2.5, accuracy: 1e-9)
+        XCTAssertEqual(keyframeSnap.matchedTarget?.kind, .keyframe)
+
+        let playheadSnap = TimelineSnapEngine.snap(
+            rawTime: 4.11,
+            targets: [TimelineSnapTarget(time: 4.0, kind: .playhead)],
+            threshold: 0.14,
+            minTime: 0.0,
+            maxTime: nil
+        )
+        XCTAssertTrue(playheadSnap.didSnap)
+        XCTAssertEqual(playheadSnap.snappedTime, 4.0, accuracy: 1e-9)
+        XCTAssertEqual(playheadSnap.matchedTarget?.kind, .playhead)
+    }
 }

@@ -55,9 +55,20 @@ public enum GraphCurveTarget: Hashable, Sendable {
     case effectParameter(effectInstanceID: UUID, parameterKey: String, component: EffectParameterComponent)
 }
 
+public enum MaskKeyframeProperty: String, Hashable, Sendable {
+    case opacity
+    case feather
+    case expansion
+    case center
+    case size
+    case rotation
+    case cornerRadius
+}
+
 public enum TimelineKeyframeOwner: Hashable, Sendable {
     case transform(channel: TransformCurveChannel, keyframeID: UUID)
     case effectParameter(effectInstanceID: UUID, parameterKey: String, keyframeID: UUID)
+    case maskProperty(effectInstanceID: UUID?, maskID: UUID, property: MaskKeyframeProperty, keyframeID: UUID)
     case timeRemapKeyframe(keyframeID: UUID)
     case timeRemapSpeedPoint(pointID: UUID)
 
@@ -67,6 +78,8 @@ public enum TimelineKeyframeOwner: Hashable, Sendable {
             return "t:\(channel.rawValue):\(keyframeID.uuidString)"
         case let .effectParameter(effectInstanceID, parameterKey, keyframeID):
             return "e:\(effectInstanceID.uuidString):\(parameterKey):\(keyframeID.uuidString)"
+        case let .maskProperty(effectInstanceID, maskID, property, keyframeID):
+            return "m:\(effectInstanceID?.uuidString ?? "layer"):\(maskID.uuidString):\(property.rawValue):\(keyframeID.uuidString)"
         case let .timeRemapKeyframe(keyframeID):
             return "rk:\(keyframeID.uuidString)"
         case let .timeRemapSpeedPoint(pointID):
@@ -3147,6 +3160,69 @@ public final class EditorStore {
             }
         }
 
+        // 2.5 Mask keyframes (compositionTime = kf.time + layer.startTime)
+        func appendMaskKeyframes(_ mask: MaskPath, effectInstanceID: UUID?) {
+            for kf in mask.opacity.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds + offset,
+                    owner: .maskProperty(effectInstanceID: effectInstanceID, maskID: mask.id, property: .opacity, keyframeID: kf.id),
+                    graphTarget: nil
+                ))
+            }
+            for kf in mask.feather.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds + offset,
+                    owner: .maskProperty(effectInstanceID: effectInstanceID, maskID: mask.id, property: .feather, keyframeID: kf.id),
+                    graphTarget: nil
+                ))
+            }
+            for kf in mask.expansion.keyframes {
+                entries.append(ClusterEntry(
+                    time: kf.time.seconds + offset,
+                    owner: .maskProperty(effectInstanceID: effectInstanceID, maskID: mask.id, property: .expansion, keyframeID: kf.id),
+                    graphTarget: nil
+                ))
+            }
+            if let geom = mask.geometry {
+                for kf in geom.center.keyframes {
+                    entries.append(ClusterEntry(
+                        time: kf.time.seconds + offset,
+                        owner: .maskProperty(effectInstanceID: effectInstanceID, maskID: mask.id, property: .center, keyframeID: kf.id),
+                        graphTarget: nil
+                    ))
+                }
+                for kf in geom.size.keyframes {
+                    entries.append(ClusterEntry(
+                        time: kf.time.seconds + offset,
+                        owner: .maskProperty(effectInstanceID: effectInstanceID, maskID: mask.id, property: .size, keyframeID: kf.id),
+                        graphTarget: nil
+                    ))
+                }
+                for kf in geom.rotation.keyframes {
+                    entries.append(ClusterEntry(
+                        time: kf.time.seconds + offset,
+                        owner: .maskProperty(effectInstanceID: effectInstanceID, maskID: mask.id, property: .rotation, keyframeID: kf.id),
+                        graphTarget: nil
+                    ))
+                }
+                for kf in geom.cornerRadius.keyframes {
+                    entries.append(ClusterEntry(
+                        time: kf.time.seconds + offset,
+                        owner: .maskProperty(effectInstanceID: effectInstanceID, maskID: mask.id, property: .cornerRadius, keyframeID: kf.id),
+                        graphTarget: nil
+                    ))
+                }
+            }
+        }
+        for mask in layer.masks {
+            appendMaskKeyframes(mask, effectInstanceID: nil)
+        }
+        for fx in layer.effects {
+            for mask in fx.effectMasks {
+                appendMaskKeyframes(mask, effectInstanceID: fx.id)
+            }
+        }
+
         // 3. TimeRemap keyframes & speed points (already in composition time)
         if let remap = layer.timeRemap, layer.usesCurve, !remap.isSimple {
             for kf in remap.sourceTimeKeyframes.keyframes where remap.mode == .keyframeMap {
@@ -3280,6 +3356,19 @@ public final class EditorStore {
                         }
                     }
 
+                case let .maskProperty(effectInstanceID, maskID, property, keyframeID):
+                    _ = Self.mutateMask(in: &proj.compositions[cIdx].layers[lIdx], effectInstanceID: effectInstanceID, maskID: maskID) { mask in
+                        switch property {
+                        case .opacity: _ = Self.removeKeyframeByID(in: &mask.opacity, keyframeID: keyframeID)
+                        case .feather: _ = Self.removeKeyframeByID(in: &mask.feather, keyframeID: keyframeID)
+                        case .expansion: _ = Self.removeKeyframeByID(in: &mask.expansion, keyframeID: keyframeID)
+                        case .center: if mask.geometry != nil { _ = Self.removeKeyframeByID(in: &mask.geometry!.center, keyframeID: keyframeID) }
+                        case .size: if mask.geometry != nil { _ = Self.removeKeyframeByID(in: &mask.geometry!.size, keyframeID: keyframeID) }
+                        case .rotation: if mask.geometry != nil { _ = Self.removeKeyframeByID(in: &mask.geometry!.rotation, keyframeID: keyframeID) }
+                        case .cornerRadius: if mask.geometry != nil { _ = Self.removeKeyframeByID(in: &mask.geometry!.cornerRadius, keyframeID: keyframeID) }
+                        }
+                    }
+
                 case let .timeRemapKeyframe(keyframeID):
                     if var remap = proj.compositions[cIdx].layers[lIdx].timeRemap {
                         if Self.removeKeyframeByID(in: &remap.sourceTimeKeyframes, keyframeID: keyframeID) {
@@ -3328,7 +3417,8 @@ public final class EditorStore {
     public func moveTimelineKeyframes(
         layerID: UUID,
         members: [TimelineKeyframeOwner],
-        toCompositionTime newCompTime: Double
+        toCompositionTime newCompTime: Double,
+        syncPlayhead: Bool = true
     ) {
         guard newCompTime.isFinite, !members.isEmpty else { return }
         let clampedComp = max(0.0, newCompTime)
@@ -3384,6 +3474,19 @@ public final class EditorStore {
                         }
                     }
 
+                case let .maskProperty(effectInstanceID, maskID, property, keyframeID):
+                    _ = Self.mutateMask(in: &proj.compositions[cIdx].layers[lIdx], effectInstanceID: effectInstanceID, maskID: maskID) { mask in
+                        switch property {
+                        case .opacity: _ = Self.retimeKeyframe(in: &mask.opacity, keyframeID: keyframeID, to: newLocalTime)
+                        case .feather: _ = Self.retimeKeyframe(in: &mask.feather, keyframeID: keyframeID, to: newLocalTime)
+                        case .expansion: _ = Self.retimeKeyframe(in: &mask.expansion, keyframeID: keyframeID, to: newLocalTime)
+                        case .center: if mask.geometry != nil { _ = Self.retimeKeyframe(in: &mask.geometry!.center, keyframeID: keyframeID, to: newLocalTime) }
+                        case .size: if mask.geometry != nil { _ = Self.retimeKeyframe(in: &mask.geometry!.size, keyframeID: keyframeID, to: newLocalTime) }
+                        case .rotation: if mask.geometry != nil { _ = Self.retimeKeyframe(in: &mask.geometry!.rotation, keyframeID: keyframeID, to: newLocalTime) }
+                        case .cornerRadius: if mask.geometry != nil { _ = Self.retimeKeyframe(in: &mask.geometry!.cornerRadius, keyframeID: keyframeID, to: newLocalTime) }
+                        }
+                    }
+
                 case let .timeRemapKeyframe(keyframeID):
                     if var remap = proj.compositions[cIdx].layers[lIdx].timeRemap {
                         if Self.retimeKeyframe(in: &remap.sourceTimeKeyframes, keyframeID: keyframeID, to: newCompRational) {
@@ -3413,7 +3516,9 @@ public final class EditorStore {
         if didInvalidatePrebake {
             invalidatePrebakeUIState(for: layerID)
         }
-        playheadTime = newCompRational
+        if syncPlayhead {
+            playheadTime = newCompRational
+        }
         documentRevision &+= 1
     }
 
@@ -3422,6 +3527,28 @@ public final class EditorStore {
         documentRevision &+= 1
         syncCurrentProjectInLobby()
         scheduleAutoSave()
+    }
+
+    private static func mutateMask(
+        in layer: inout Layer,
+        effectInstanceID: UUID?,
+        maskID: UUID,
+        _ change: (inout MaskPath) -> Void
+    ) -> Bool {
+        if let effectInstanceID {
+            guard let eIdx = layer.effects.firstIndex(where: { $0.id == effectInstanceID }),
+                  let mIdx = layer.effects[eIdx].effectMasks.firstIndex(where: { $0.id == maskID }) else {
+                return false
+            }
+            change(&layer.effects[eIdx].effectMasks[mIdx])
+            return true
+        } else {
+            guard let mIdx = layer.masks.firstIndex(where: { $0.id == maskID }) else {
+                return false
+            }
+            change(&layer.masks[mIdx])
+            return true
+        }
     }
 
     private static func retimeKeyframe<T>(
@@ -3993,9 +4120,20 @@ public final class EditorStore {
         }
     }
 
-    /// 套用內建 `sample-presets.json` 範本預設至目前選取圖層（若無選取圖層則自動新增調整圖層）。
-    public func applyBuiltinPreset(payload: PresetPayload, name: String? = nil) {
-        if !isEditorPresented {
+    /// 套用內建 `sample-presets.json` 範本預設至指定（或目前）專案與圖層，或新增置頂調整圖層套用。
+    public func applyBuiltinPreset(
+        payload: PresetPayload,
+        name: String? = nil,
+        toProjectID targetProjectID: UUID? = nil,
+        targetLayerID explicitLayerID: UUID? = nil,
+        createNewAdjustmentLayer: Bool = false
+    ) {
+        if let targetProjectID,
+           let targetProject = projects.first(where: { $0.id == targetProjectID }) {
+            if !isEditorPresented || document.project.id != targetProject.id {
+                openProject(targetProject)
+            }
+        } else if !isEditorPresented {
             if let existing = projects.first {
                 openProject(existing)
             } else {
@@ -4009,7 +4147,10 @@ public final class EditorStore {
         }
 
         let time = playheadTime
-        if let layerID = selectedLayerID {
+        let chosenLayerID = createNewAdjustmentLayer ? nil : (explicitLayerID ?? selectedLayerID)
+        if let layerID = chosenLayerID,
+           activeComposition.layers.contains(where: { $0.id == layerID && $0.type != .audio }) {
+            selectedLayerID = layerID
             document.mutate(label: "套用內建預設") { proj in
                 guard let cIdx = Self.activeCompositionIndex(in: proj),
                       let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
@@ -4426,16 +4567,7 @@ public final class EditorStore {
             fps: safeFPS,
             duration: .fromSeconds(10.0),
             backgroundColor: RGBA(r: 0.05, g: 0.06, b: 0.08, a: 1.0),
-            layers: [
-                Layer(
-                    name: "主背景圖層",
-                    type: .solid,
-                    inPoint: .zero,
-                    outPoint: .fromSeconds(10.0),
-                    isMotionBlurEnabled: true,
-                    payload: .solid(color: RGBA(r: 0.14, g: 0.19, b: 0.30, a: 1.0), width: safeW, height: safeH)
-                )
-            ]
+            layers: []
         )
         let newProject = Project(
             name: title,
@@ -5106,9 +5238,9 @@ public final class EditorStore {
             let desc: String
             switch variant {
             case .lite:
-                desc = "單次推論支援任意變速時間點 t（512×512），速度最快，適合短影音曲線變速與即時預覽。（MIT 開源）"
+                desc = "精巧版（4.8 MB），支援 960×544／544×960 高解析光流補幀（t=0.5 遞迴插補），適合多數影片與匯出。（MIT 開源）"
             case .standard:
-                desc = "高解析度 RIFE v4 光流補幀（960×544／544×960），細節更銳利，適合最終匯出。（MIT 開源）"
+                desc = "進階時間步網路（9.0 MB），單次推論直接輸出任意變速時間點 t（512×512），適合大跨度曲線變速。（MIT 開源）"
             }
             return RIFEModelItem(
                 id: variant.rawValue,

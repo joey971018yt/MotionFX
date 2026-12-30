@@ -14,6 +14,19 @@
 
 ---
 
+## [v2.1.0] - 2026-12-30
+- **發布時間**：待 CI 建置完成後更新 · **PR**：[#15](https://github.com/joey971018yt/MotionFX/pull/15) · **建置**：Xcode 26 (Apple Silicon `arm64`)
+- **Release**：[v2.1.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.1.0)
+
+### 新增與改進
+- **移除預設「主背景圖層」**：新建專案不再自動加入無用的「主背景圖層」，並於空時間軸顯示簡潔引導提示。
+- **修正圖層上下順序邏輯（AE 標準由上而下堆疊）**：新圖層改為插入 `layers[0]`（時間軸最上方），且 `RenderActor` 改以 `comp.layers.reversed()` 由底層畫至頂層，確保時間軸最上方圖層永遠位於畫面最前景，調整圖層可正確作用於下方所有圖層。
+- **時間軸關鍵幀與拖曳時間線雙向磁吸強化**：將蒙版關鍵幀納入 `TimelineKeyframeOwner` 與磁吸目標；加寬時間尺規／播放頭拖曳熱區（34pt）並提升為 `highPriorityGesture`；磁吸感應半徑增至 `14pt`；長按拖曳關鍵幀時播放頭保持靜止以利對齊白色時間線，並為對齊／吸附的關鍵幀菱形加上高亮外框。
+- **修正 RIFE 模型 Lite／進階版大小順序**：將精巧版（`4.8 MB`，`singletonstudio/RIFE-CoreML`）對應為 `.lite`，進階任意時間點版（`9.0 MB`，`jc-builds/LiquidInbetween`）對應為 `.standard`，並更新名稱與說明。
+- **範本預設套用支援選擇「目標專案」與「目標圖層」**：點擊「範本預設 → 套用」會開啟目標選擇面板，可挑選任一既有專案與其下任一畫面圖層，或選擇「新增調整圖層（置頂套用）」。
+
+---
+
 ## [v2.0.1] - 2026-12-30 (Build 54)
 - **發布時間**：2026-12-30 14:07 (UTC+8) · **PR**：[#14](https://github.com/joey971018yt/MotionFX/pull/14) · **Commit**：`6193e00` · **建置**：Xcode 26 (Apple Silicon `arm64`)
 - **Release**：[v2.0.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.1)
