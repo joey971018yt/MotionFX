@@ -4433,7 +4433,12 @@ public final class EditorStore {
         do {
             let data = try Data(contentsOf: url)
             let lowercaseName = url.lastPathComponent.lowercased()
-            let availableModules = Set(rifeModels.filter(\.isDownloaded).map(\.id))
+            var availableModules = Set(rifeModels.filter(\.isDownloaded).map(\.id))
+            for (legacy, fallback) in RIFEModelVariant.legacyIDs {
+                if availableModules.contains(legacyModelIDs[legacy] ?? fallback.rawValue) {
+                    availableModules.insert(legacy)
+                }
+            }
 
             if lowercaseName.hasSuffix(".mfxpreset.zip") || lowercaseName.hasSuffix(".mfxpreset") {
                 let (payload, _, report) = try SafeZipExtractor.extractAndValidatePreset(

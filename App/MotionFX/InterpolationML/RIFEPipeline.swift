@@ -25,8 +25,8 @@ public struct RIFEPolicy: Sendable {
     }
 
     public static func current(installed: Set<RIFEModelVariant>, aliases: [String: String] = [:]) -> Self {
-        let info = ProcessInfo.processInfo
         #if os(iOS) || os(macOS)
+        let info = ProcessInfo.processInfo
         let thermal = info.thermalState
         let constrained = info.isLowPowerModeEnabled || thermal == .serious || thermal == .critical
         #else

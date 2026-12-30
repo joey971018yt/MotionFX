@@ -563,11 +563,11 @@ public actor FrameInterpolatorEngine {
     }
 
     #if canImport(CoreVideo)
-    /// 對相鄰兩張 `CVPixelBuffer` 執行指定模式的任意小數時間戳（`fractionT ∈ (0, 1)`）補幀。
     public func modelPolicy() async -> RIFEPolicy {
         await modelManager.policy()
     }
 
+    /// 對相鄰兩張影格進行插補，匯出失敗時將錯誤傳回呼叫端。
     public func interpolate(
         frame0: CVPixelBuffer,
         frame1: CVPixelBuffer,

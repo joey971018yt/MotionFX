@@ -351,7 +351,12 @@ public actor MediaDecodeActor {
             try await Task.sleep(for: .milliseconds(playing ? min(40, budget) : 1500))
             sink.finish()
         }
-        defer { deadline.cancel(); worker.cancel() }
+        defer {
+            deadline.cancel()
+            // Let a cold model finish compiling after a missed deadline.
+            // previewBusy prevents another prediction from queuing behind it.
+            if Task.isCancelled { worker.cancel() }
+        }
         for await texture in stream { return texture }
         return nil
     }

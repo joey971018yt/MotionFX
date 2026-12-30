@@ -4,6 +4,24 @@ import CoreML
 import CoreVideo
 
 final class RIFEConversionTests: XCTestCase {
+    private func input(width: Int, height: Int, left: Int) throws -> CVPixelBuffer {
+        var input: CVPixelBuffer?
+        let status = CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &input)
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let frame = try XCTUnwrap(input)
+        CVPixelBufferLockBaseAddress(frame, [])
+        defer { CVPixelBufferUnlockBaseAddress(frame, []) }
+        let address = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame))
+        let stride = CVPixelBufferGetBytesPerRow(frame)
+        for y in 0..<height {
+            let row = address.advanced(by: stride * y).assumingMemoryBound(to: UInt32.self)
+            for x in 0..<width {
+                row[x] = (38..<90).contains(y) && (left..<(left + 48)).contains(x) ? 0xffe0e0e0 : 0xff202020
+            }
+        }
+        return frame
+    }
+
     func testConvertedNetworksPredictLandscapeAndPortrait() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
@@ -14,18 +32,15 @@ final class RIFEConversionTests: XCTestCase {
             let config = MLModelConfiguration()
             config.computeUnits = .cpuOnly
             let model = try MLModel(contentsOf: compiled, configuration: config)
-            for (width, height) in [(256, 128), (128, 256)] {
-                var input: CVPixelBuffer?
-                let status = CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &input)
-                XCTAssertEqual(status, kCVReturnSuccess)
-                let frame = try XCTUnwrap(input)
-                CVPixelBufferLockBaseAddress(frame, [])
-                memset(try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)), 96, CVPixelBufferGetBytesPerRow(frame) * height)
-                CVPixelBufferUnlockBaseAddress(frame, [])
-                let t = try MLMultiArray(shape: [1,1,1,1], dataType: .float16)
-                t[0] = 0.35
+            // Reference IFNet row 64, pixels brighter than 128. Motion must
+            // follow t rather than returning an endpoint or a fixed midpoint.
+            for (width, height, fraction) in [(256, 128, 0.25), (128, 256, 0.75)] {
+                let first = try input(width: width, height: height, left: 32)
+                let second = try input(width: width, height: height, left: 56)
+                let t = try MLMultiArray(shape: [1, 1, 1, 1], dataType: .float16)
+                t[0] = NSNumber(value: fraction)
                 let features = try MLDictionaryFeatureProvider(dictionary: [
-                    "first": MLFeatureValue(pixelBuffer: frame), "second": MLFeatureValue(pixelBuffer: frame),
+                    "first": MLFeatureValue(pixelBuffer: first), "second": MLFeatureValue(pixelBuffer: second),
                     "t": MLFeatureValue(multiArray: t)
                 ])
                 let prediction = try model.prediction(from: features)
@@ -35,7 +50,12 @@ final class RIFEConversionTests: XCTestCase {
                 CVPixelBufferLockBaseAddress(result, .readOnly)
                 defer { CVPixelBufferUnlockBaseAddress(result, .readOnly) }
                 let address = try XCTUnwrap(CVPixelBufferGetBaseAddress(result))
-                XCTAssertEqual(Int(address.load(as: UInt8.self)), 96, accuracy: 2)
+                let row = address.advanced(by: 64 * CVPixelBufferGetBytesPerRow(result)).assumingMemoryBound(to: UInt8.self)
+                let bright = (0..<width).filter { row[4 * $0] > 128 }
+                let expected = name == "RIFE425" ? (width == 256 ? (39, 86) : (49, 96))
+                                                  : (width == 256 ? (38, 84) : (50, 97))
+                XCTAssertEqual(try XCTUnwrap(bright.first), expected.0, accuracy: 2, name)
+                XCTAssertEqual(try XCTUnwrap(bright.last), expected.1, accuracy: 2, name)
             }
         }
     }

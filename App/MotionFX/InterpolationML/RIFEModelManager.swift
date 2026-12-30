@@ -467,8 +467,16 @@ public actor RIFEModelManager {
         return aliases
     }
 
+    private var inventoryLoaded = false
+
     public func availableVariants() -> Set<RIFEModelVariant> {
-        Set(RIFEModelVariant.allCases.filter { isInstalled($0) })
+        // Installs and removals are serialized by this actor. Avoid touching
+        // every package and hashing its directory tree on the playback path.
+        if !inventoryLoaded {
+            for variant in RIFEModelVariant.allCases { _ = modelURL(for: variant) }
+            inventoryLoaded = true
+        }
+        return trustedPackages
     }
 
     /// 檢查指定變體是否已完整安裝於本機（必須為包含 `Manifest.json` 的有效 `.mlpackage` 目錄）。
@@ -480,16 +488,18 @@ public actor RIFEModelManager {
     public func modelURL(for variant: RIFEModelVariant) -> URL? {
         _ = legacySelections()
         let url = modelsDirectory.appendingPathComponent(variant.packageFilename, isDirectory: true)
-        guard Self.isValidMLPackageDirectory(at: url) else { return nil }
-        if !trustedPackages.contains(variant) {
-            guard let expected = resolveExpectedSHA256(for: variant, override: nil),
-                  let actual = try? Self.computeSHA256(at: url) else { return nil }
-            guard actual == expected else {
-                lastErrors[variant] = .checksumMismatch(expected: expected, actual: actual)
-                return nil
-            }
-            trustedPackages.insert(variant)
+        if trustedPackages.contains(variant) {
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+            trustedPackages.remove(variant)
         }
+        guard Self.isValidMLPackageDirectory(at: url) else { return nil }
+        guard let expected = resolveExpectedSHA256(for: variant, override: nil),
+              let actual = try? Self.computeSHA256(at: url) else { return nil }
+        guard actual == expected else {
+            lastErrors[variant] = .checksumMismatch(expected: expected, actual: actual)
+            return nil
+        }
+        trustedPackages.insert(variant)
         return url
     }
 

@@ -111,33 +111,25 @@ public protocol UpscalerEngine: Sendable {
 
 ## 3. 補幀引擎規格（RIFE Core ML + MetalFX 評估）
 
-### 3.1 RIFE Core ML 可選下載模組
-為避免 App 本體過大（目標主程式 < 80 MB），RIFE 模型採**按需下載插件模組**設計：
+### 3.1 補幀模型與相容性
 
-1. **模型規格（推薦雙版本）**：
-   - `rife-v4.15-lite-fp16.mlpackage`（輕量快速，建議 Tier B/C 或預烘焙）
-   - `rife-v4.6-fp16.mlpackage`（高品質，建議 Tier A 匯出）
-2. **下載與管理流程**：
-   - 支援 `URLSession` 背景斷點續傳 → SHA-256 校驗 → 原子寫入 `ApplicationSupport/MLModels/`。
-   - **設定頁提供「模型管理」**：顯示各模型佔用空間、裝置相容建議、下載/刪除/重新校驗按鈕。
-3. **推論架構（`MLComputeUnits.all`）**：
-   - 優先走 **Apple Neural Engine（ANE）+ Metal GPU**，輸入格式為 `CVPixelBuffer`（避免多餘 CPU ↔ GPU 複製）。
-   - **任意小數時間戳支援**：直接接收 `FrameSampleRequest` 中的 `(frame0, frame1, fractionT ∈ (0, 1))`，精準生成任意慢動作倍率與動態速度曲線對應的中間幀。
-4. **防 OOM 高解析度策略**：
-   - 若輸入 ≥ 1440p 或裝置屬於 Tier B/C，不直接將整張 4K 送入 RIFE，而是採用：
-     1. 降採樣至 `1080p`（或 `720p`）推論光流與遮罩；
-     2. 將預測光流場雙線性上採樣回原解析度，於 Metal Compute Shader 完成雙向 Warp 與混合（或採用重疊邊界的 Tiling 分塊推論）。
-5. **場景切換偵測（Scene Cut Detection）**：
-   - 在呼叫 RIFE 前計算 `frame0` 與 `frame1` 的輕量特徵（`64×36` 縮圖之直方圖巴氏距離 + 亮度平均絕對誤差 SAD）。
-   - 當綜合差異超過 `sceneCutThreshold`（預設 `0.35`）時判定為切鏡：**跳過 RIFE 插補**，改以 `fractionT < 0.5 ? frame0 : frame1` 直接切換，徹底消除跨鏡頭果凍鬼影。
+在大廳「RIFE 模型管理」下載所需模型。進入影片圖層的「變速」，選擇「RIFE AI 補幀」後即可分別設定預覽與匯出。四個模型共用下載、SHA-256 校驗、編譯及單一常駐模型快取。
 
-### 3.2 片段預烘焙快取（Pre-render / Bake Cache）
-為了不在滑動時間軸時即時硬算 AI 補幀導致手機發燙掉幀：
-- **快取金鑰（Content Hash）**：`SHA256(sourceAssetID + timeRange + timeRemapHash + interpolationMode + modelVariant + sceneCutThreshold)`。
-- **快取格式**：本地 `Caches/BakedClips/<hash>.mov`（HEVC 10-bit 或 ProRes Proxy，視磁碟空間與裝置支援決定）。
-- **行為**：
-  - 使用者按下「預烘焙此片段」後，由背景 `ExportBakeActor` 跑完並回寫進度條；完成後時間軸該片段顯示**綠色快取指示條**，預覽直接讀取快取達 60fps。
-  - 若使用者修改變速曲線，雜湊自動變更並標記快取失效，預覽自動切回 `frameBlend` 直到重新烘焙或匯出。
+| 名稱 | 識別碼 | 推論方式 |
+|---|---|---|
+| RIFE v4 Classic | `rife-v4-classic-fp16` | 960×544 或直式，固定中點，其他時間點遞迴估算 |
+| LiquidInbetween | `liquid-inbetween-fp16` | 512×512，基於 IFNet 的相片插值模型，單次推論任意時間點 |
+| RIFE v4.25 Lite | `rife-v4.25-lite-fp16` | 多尺寸，最高 1280×768 或直式，任意時間點 |
+| RIFE v4.26 | `rife-v4.26-fp16` | 多尺寸，最高 1920×1088 或直式，任意時間點 |
+
+新模型的[來源、授權與轉換方法](../Models/README.md)隨模型一併保存。App 按固定提交下載，IPA 不內嵌權重。兩個舊識別碼僅用於相容。升級時依套件內容決定實際模型，先持久化舊識別碼對照再搬移。缺少舊檔時採 v2.1.0 對應，無法只從專案還原 v2.0.1 當時的權重。
+
+### 3.2 預覽與匯出
+
+- 自動模式依裝置記憶體、Metal GPU 家族、低耗電與溫度狀態推薦，從已安裝模型選擇。手動指定優先。這些是起始策略，尚待不同 iPhone、iPad 的持續效能驗證。
+- 預覽先讀取符合模型與變速設定的預烘焙影片。啟用即時預覽後，每個解碼器同時最多處理一個推論。播放逾時回到最近的來源影格，連續超時降低新模型的推論尺寸，有持續餘裕才調高。切鏡時沿用相鄰原幀。
+- 匯出開始時固定各圖層選用的模型，包含巢狀合成。AI 補幀跳過預烘焙快取，重新解碼及推論。模型遺失或推論失敗時回報錯誤。
+- 目前仍以 8-bit BGRA 處理影格，依標稱幀率估算相鄰影格。完整 HDR、10-bit、逐幀 VFR 時間戳及 TTA 尚待驗證和實作。超過模型尺寸的影片會縮放後再還原尺寸。
 
 ### 3.3 iOS 26 MetalFX Frame Interpolation（`MTLFXFrameInterpolator`）
 - 作為 M4 階段的**評估與選配項目**。
