@@ -1,0 +1,170 @@
+# MotionFX 版本更新紀錄 (CHANGELOG)
+
+本文件記錄 **MotionFX** 每個發布版本的詳細更新內容、對應 PR、建置編號與台灣時間（`UTC+8`）發布紀錄。  
+所有歷史版本皆可於 [GitHub Releases](https://github.com/joey971018yt/MotionFX/releases) 下載，最新正式版固定可由 [Releases Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 取得。
+
+> **自動更新來源（BariStore / AltStore / SideStore）**：  
+> `https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`
+>
+> **版本命名規則（SemVer `MAJOR.MINOR.PATCH`）**：  
+> - **第一位（Major）**：大規模整改／架構與 UI 重塑（例：`1.x.y` → `2.0.0`）  
+> - **第一個小數點後（Minor）**：新增少數功能（例：`1.0.45` → `1.1.0`）  
+> - **第二個小數點後（Patch）**：修復 Bug 與細部調整（例：`1.0.45` → `1.0.46`）  
+> *(註：`v1.0.13`～`v1.0.45` 為早期自動流水號時期發布，自本規則啟用後改由 `VERSION` 檔與 `./scripts/bump-version.sh` 控制。)*
+
+---
+
+## [v1.0.45] - 2026-12-30 (Build 45)
+- **發布時間**：2026-12-30 10:42 (UTC+8) · **PR**：[#12](https://github.com/joey971018yt/MotionFX/pull/12) · **Commit**：`f199af9` · **建置**：Xcode 26 (Apple Silicon `arm64`)
+- **Release**：[v1.0.45](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.45)
+
+### 新增與改進
+- 在 iPhone 與 iPad 的「＋」選單新增 **「匯入影片」**：支援從「照片圖庫」（`PhotosPicker` 單選，不需完整圖庫權限）或「檔案」匯入。
+- 新增 **「從影片提取音訊」**：提供相同兩種來源，透過 `AVFoundation` 產生獨立 M4A 音軌並沿用波形分析與手動節拍偵測。
+- 新增 `MediaImportTests`（59 項單元測試全數通過）。
+
+---
+
+## [v1.0.43] - 2026-12-30 (Build 43)
+- **發布時間**：2026-12-30 08:31 (UTC+8) · **PR**：[#11](https://github.com/joey971018yt/MotionFX/pull/11) · **Commit**：`042a04b` · **建置**：Xcode 26 (Apple Silicon `arm64`)
+- **Release**：[v1.0.43](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.43)
+
+### 修復
+- 修正專業速度曲線（Speed Graph）負倍率倒放時定格與越界後換向延遲問題：依裁切範圍內首個非零倍率決定起點（負速由尾端開始、正速由頭端開始、起始為 `0x` 時先定格）。
+- `VelocityIntegrator.BoundedPlayback` 於換向處扣除越界位移，支援預覽拖曳、匯出與音訊取樣非順序查詢。
+- 專業 Speed Graph 預烘焙快取金鑰加入 `signed-v2`，避免誤用舊版定格快取。
+
+---
+
+## [v1.0.41] - 2026-12-30 (Build 41)
+- **發布時間**：2026-12-30 07:25 (UTC+8) · **PR**：[#10](https://github.com/joey971018yt/MotionFX/pull/10) · **Commit**：`f221849` · **建置**：Xcode 26 (Apple Silicon `arm64`)
+- **Release**：[v1.0.41](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.41)
+
+### 新增與改進
+- 檢視器「曲線」分頁升級為 **「變速」專欄**（保留屬性／特效曲線入口）：
+  - 線性變速基準滑桿（`0.1x–10x`，`0.1x / 1x / 2x / 5x / 10x` 節點磁吸與手動輸入）。
+  - 進階曲線變速開關（啟用時停用線性變速防衝突），提供 **簡易模式（7 組模板、無負倍率）** 與 **專業模式（Speed Graph / Time Remap）**。
+- `ClipTimeMap` 統一預覽、匯出、預合成與音訊之來源時間映射；預烘焙快取金鑰納入時間原點與伸縮倍率。
+- 時間軸控制列新增獨立 **「倒放」按鈕**（僅對影片與音訊開放，嚴格以裁切頭／裁切尾為基準）。
+- 時間軸新增 **「選取」多選模式** 與 **「建立複合片段（預合成）」** 功能：建立透明子合成、保留層序與內部關聯、同步平移時間重映射鍵、支援進入／返回導覽與遞迴混音匯出。
+
+---
+
+## [v1.0.38] - 2026-12-30 (Build 38)
+- **發布時間**：2026-12-30 06:53 (UTC+8) · **PR**：[#9](https://github.com/joey971018yt/MotionFX/pull/9) · **Commit**：`ac4c54d` · **建置**：Xcode 27.2 (Apple Silicon `arm64`)
+- **Release**：[v1.0.38](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.38)
+
+### 新增與改進
+- 新增 `GraphWorkspace`：屬性曲線編輯器改為單一 Metal 預覽工作區（寬螢幕左右並排、窄螢幕上下排列），支援播放、逐格、固定時間軸與復原／重做。
+- 支援點按菱形選取、長按 `0.22s` 水平拖曳移動目前屬性之關鍵幀（含磁吸與相鄰幀／片段邊界保護）。
+
+---
+
+## [v1.0.35] - 2026-12-30 (Build 35)
+- **發布時間**：2026-12-30 00:46 (UTC+8) · **PR**：[#8](https://github.com/joey971018yt/MotionFX/pull/8) · **Commit**：`553895d` · **建置**：Xcode 26 (Apple Silicon `arm64`)
+- **Release**：[v1.0.35](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.35)
+
+### 新增
+- 新增 **16 款內建 Metal 特效**（特效目錄擴充至 **45 款**，44 個影像效果分支、43 個 Metal kernel），包含波形變形、球面化、數位塊狀故障、色階、雙色調、三色調、馬賽克、邊緣偵測、閾值、星芒閃光、體積光線、映像管掃描線、VHS 磁帶、底片光暈、柔焦濾鏡與亮度摳像。
+- 新增 **4 組內建預設**：斷訊卡點、逆光星芒、午夜錄影帶、暖調底片。
+
+---
+
+## [v1.0.32] - 2026-12-29 (Build 32)
+- **發布時間**：2026-12-29 20:54 (UTC+8) · **PR**：[#7](https://github.com/joey971018yt/MotionFX/pull/7) · **Commit**：`af940b6` · **建置**：Xcode 26 (Apple Silicon `arm64`)
+- **Release**：[v1.0.32](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.32)
+
+### 改進與修復
+- 直式模式（`iPadNarrowLayout` / `iPhonePortraitLayout`）檢視器改為 **內嵌於時間軸下方**（`DockedPortraitInspectorContainer`），不再彈出覆蓋預覽與時間軸的視窗，支援拖曳調整高度、雙擊重置與收合。
+- 修復時間軸右側尺規與軌道頂部留白偏移問題，確保與左側「圖層」標題切齊 `y = 0`。
+- 全專案移除不存在的 `"magnet"` / `"magnet.fill"` SF Symbol，統一替換為 `"scope"` 並將時間軸磁吸開關改為常駐膠囊按鈕。
+- 移除時間軸工具列與上方 `transportBar` 重複的按鈕，並將時間軸縮放滑桿加寬至 `116–180pt`。
+
+---
+
+## [v1.0.29] - 2026-12-29 (Build 29)
+- **發布時間**：2026-12-29 19:38 (UTC+8) · **PR**：[#6](https://github.com/joey971018yt/MotionFX/pull/6) · **Commit**：`7378fd4` · **建置**：Xcode 26.6 (Apple Silicon `arm64`)
+- **Release**：[v1.0.29](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.29)
+
+### 修復與建置調整
+- 修復 iPadOS 27.3.1 點進舊專案／新建專案時因 `TypeDecoder` 遞迴溢位導致的立即閃退問題（將 `InspectorPanelView`、`GraphEditorView`、`TimelineView` 拆解為非泛型具體 `@MainActor private struct` 防火牆）。
+- CI Runner 切換為官方 Apple Silicon `macos-26`（`arm64` / Xcode 26.6），並加入架構檢查防護。
+
+---
+
+## [v1.0.25] - 2026-12-29 (Build 25)
+- **發布時間**：2026-12-29 17:15 (UTC+8) · **PR**：[#5](https://github.com/joey971018yt/MotionFX/pull/5) · **Commit**：`d719c74` · **建置**：Xcode 27 (Apple Silicon `arm64`)
+- **Release**：[v1.0.25](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.25)
+
+### 新增與修復
+- 放大特效與 Transform 的關鍵幀／曲線按鈕觸控熱區，修正曲線／變速面板未拉開時字體重疊。
+- 重構曲線編輯器三步式關鍵幀互動，並於主時間軸上方新增 `< / ＋關鍵幀 / >` 快速控制組。
+- 特效卡片新增紅色垃圾桶刪除鈕；依素材類型過濾時間軸與屬性面板操作項目。
+- 修正音訊匯入紅／藍標記與刪除後殘留問題（改為手動偵測節拍、刪除音訊同步清除對應節拍與波形）。
+- 新增時間軸關鍵幀菱形點擊選取＋長按拖曳改時間，以及 `TimelineSnapEngine` 全域時間軸磁吸（35 項測試通過）。
+
+---
+
+## [v1.0.22] - 2026-12-29 (Build 22)
+- **發布時間**：2026-12-29 14:35 (UTC+8) · **PR**：[#4](https://github.com/joey971018yt/MotionFX/pull/4) · **Commit**：`572efdb` · **建置**：Xcode 27 (Apple Silicon `arm64`)
+- **Release**：[v1.0.22](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.22)
+
+### 新增與改進
+- 擴充 16 款特效的可自訂參數並同步更新 6 個 Metal Shader（維持 29 個內建特效 ID 向下相容）。
+- 支援 AE 級全屬性關鍵幀（含 Transform 9 通道與旋轉錨點、特效各參數分量）、自動插幀與特效堆疊排序／複製／重置。
+- 曲線編輯器串接 `activeGraphTarget`、支援貝茲／線性／定格插值模式與全部 8 組貝茲預設；時間軸新增 `◆ N` 關鍵幀數量徽章（33 項測試通過）。
+
+---
+
+## [v1.0.18] - 2026-12-29 (Build 18)
+- **發布時間**：2026-12-29 13:08 (UTC+8) · **PR**：[#3](https://github.com/joey971018yt/MotionFX/pull/3) · **Commit**：`b68142b` · **建置**：Xcode 27 (Apple Silicon `arm64`)
+- **Release**：[v1.0.18](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.18)
+
+### 新增與改進
+- 將縮放基準點固定為「素材中心點」（不可更改）。
+- 新增可自訂旋轉錨點（預設素材中心點，附解鎖開關、拉桿、手動輸入、預覽窗手指拖曳與不隨畫面旋轉的延伸虛線準星）。
+- 提供 9 點磁吸（素材中心、四頂點、四邊中點），並將錨點座標嚴格夾緊於預覽視窗範圍內（31 項測試通過）。
+
+---
+
+## [v1.0.16] - 2026-12-29 (Build 16)
+- **發布時間**：2026-12-29 12:03 (UTC+8) · **PR**：[#2](https://github.com/joey971018yt/MotionFX/pull/2) · **Commit**：`092e628` · **建置**：Xcode 27 (Apple Silicon `arm64`)
+- **Release**：[v1.0.16](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.16)
+
+### 新增與修復
+- 修復影片／圖片於 `1/1`（及 `1/2`、`1/4`、匯出）自動滿版貼合與置中問題。
+- 新增時間軸片段左右邊緣拖曳修剪（Trim）手把與即時磁吸 HUD；主背景與圖層支援長度調整與合成總時長設定。
+- 支援縮放 X/Y 軸分離控制與關鍵幀獨立編輯；Transform 位置／縮放／旋轉滑桿全面接入即時磁吸與單筆 Undo。
+
+---
+
+## [v1.0.15] - 2026-12-29 (Build 15)
+- **發布時間**：2026-12-29 11:04 (UTC+8) · **PR**：[#1](https://github.com/joey971018yt/MotionFX/pull/1) · **Commit**：`8be19c1` · **建置**：Xcode 27 (Apple Silicon `arm64`)
+- **Release**：[v1.0.15](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.15)
+
+### 新增與修復
+- 修復匯入影片泛白問題（sRGB 輸入紋理與 HDR-only 壓縮）及 `1/2`、`1/4` 預覽縮小問題（雙線性取樣鋪滿輸出）。
+- 新增畫布單指拖曳移動與 6 線吸附、Transform 重置按鈕、四邊裁切、水平／垂直反轉、片段倒放與刪除。
+- 新增 MP4 限定匯出選項：H.264 / HEVC 自選、推薦／自訂位元率（`500–100,000 kbps`，1 kbps 精度）與 AAC 音訊碼率（`128 / 192 / 256 / 320 kbps`）。
+- 新增時間軸長按 `0.25s` 拖曳換軌、上方快速動作欄、可拖曳調整比例分割面板與滿版 `1024×1024` `AppIcon`。
+
+---
+
+## [v1.0.13] - 2026-12-29 (Build 13)
+- **發布時間**：2026-12-29 09:12 (UTC+8) · **Commit**：`786e017` · **建置**：Xcode 27
+- **Release**：[v1.0.13](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.13)
+
+### 新增與修復
+- 支援自訂畫布像素長寬與長寬比（不再限制固定 16:9 / 9:16），補齊 `2560×1080` (`21:9`) 比例標籤並修復調整畫布大小時的快取清除。
+- 修復特效目錄於直版與橫版頁面的文字與圖示溢出重疊問題。
+- 新增 BariStore / AltStore / SideStore 自動更新來源（`altsource/apps.json`）並移除特定第三方插件名稱字樣。
+
+---
+
+## [v0.1.0] - 2026-12-29 (Build 1)
+- **發布時間**：2026-12-29 07:50 (UTC+8) · **Commit**：`4de2349` · **建置**：Xcode 27
+- **Release**：[v0.1.0](https://github.com/joey971018yt/MotionFX/releases/tag/v0.1.0)
+
+### 初始發布
+- MotionFX 首次完整未簽章 iOS / iPadOS 26+ IPA 發布。
+- 建立核心模組架構（`EditorCore`、`CurveMath`、`EffectRegistry`、`PresetArchive`）、Metal 渲染引擎、29 款內建特效、雙超分（AMD FSR 1.0 / MetalFX）、可選 RIFE 光流補幀與 `.mfxpreset.zip` / `.mfxproj.zip` 分享封裝。
