@@ -561,14 +561,14 @@ public actor LayerTextureGenerator {
         masks: [MaskPath],
         width: Int,
         height: Int,
-        at time: RationalTime
+        at time: RationalTime,
+        scale: Double = 1
     ) throws -> (any MTLTexture)? {
+        let masks = masks.filter(\.isEnabled)
         guard !masks.isEmpty else { return nil }
         #if canImport(CoreGraphics)
         let origW = max(1, width)
         let origH = max(1, height)
-        let maxDim = 1920.0
-        let scale = min(1.0, maxDim / Double(max(origW, origH)))
         let maskW = max(1, Int((Double(origW) * scale).rounded()))
         let maskH = max(1, Int((Double(origH) * scale).rounded()))
         let pixelCount = maskW * maskH
@@ -582,7 +582,8 @@ public actor LayerTextureGenerator {
         let graySpace = CGColorSpaceCreateDeviceGray()
 
         for mask in masks {
-            let evaluatedPath = evaluateBezierPath(mask.path, at: time)
+            let evaluatedPath = mask.geometry?.path(at: time, width: Double(origW), height: Double(origH))
+                ?? mask.path.evaluate(at: time)
             guard evaluatedPath.vertices.count >= 2 else { continue }
 
             let opacity = Float(min(max(mask.opacity.evaluate(at: time) / 100.0, 0.0), 1.0))
@@ -615,7 +616,7 @@ public actor LayerTextureGenerator {
                     evaluatedPath,
                     width: CGFloat(maskW),
                     height: CGFloat(maskH),
-                    pixelScale: CGFloat(scale)
+                    pixelScale: CGFloat(scale), normalized: mask.geometry != nil
                 )
                 ctx.addPath(cgPath)
                 ctx.setFillColor(gray: 1.0, alpha: 1.0)
@@ -644,7 +645,7 @@ public actor LayerTextureGenerator {
                     temp: &blurTemp,
                     width: maskW,
                     height: maskH,
-                    radiusPx: min(featherPx, 120.0)
+                    radiusPx: min(featherPx, 200.0)
                 )
             }
 
@@ -865,14 +866,14 @@ public actor LayerTextureGenerator {
         _ shape: BezierShapePath,
         width: CGFloat,
         height: CGFloat,
-        pixelScale: CGFloat = 1.0
+        pixelScale: CGFloat = 1.0, normalized: Bool = false
     ) -> CGPath {
         let vertices = shape.vertices
         let path = CGMutablePath()
         guard let first = vertices.first else { return path }
 
         // 若所有頂點皆落在正規化區間，則放大至目標寬高；否則套用 pixelScale 對應降採樣比例
-        let isNormalized = vertices.allSatisfy {
+        let isNormalized = normalized || vertices.allSatisfy {
             abs($0.position.x) <= 2.0 && abs($0.position.y) <= 2.0
         }
         let sx: CGFloat = isNormalized ? width : pixelScale
@@ -916,47 +917,6 @@ public actor LayerTextureGenerator {
     #endif
 
     // MARK: - 遮罩貝茲路徑插值與羽化模糊
-
-    private nonisolated static func evaluateBezierPath(
-        _ property: AnimatableProperty<BezierShapePath>,
-        at time: RationalTime
-    ) -> BezierShapePath {
-        guard let first = property.keyframes.first else { return property.staticValue }
-        if time <= first.time { return first.value }
-        if let last = property.keyframes.last, time >= last.time { return last.value }
-
-        for i in 0..<(property.keyframes.count - 1) {
-            let k0 = property.keyframes[i]
-            let k1 = property.keyframes[i + 1]
-            if time >= k0.time && time <= k1.time {
-                if k0.interpolation == .hold { return k0.value }
-                let dt = max(k1.time.seconds - k0.time.seconds, 1e-9)
-                let rawX = min(max((time.seconds - k0.time.seconds) / dt, 0.0), 1.0)
-                let progress: Double
-                if k0.interpolation == .bezier {
-                    let curve = CubicBezierCurve.fromInfluences(
-                        outInfluence: k0.outInfluence,
-                        inInfluence: k1.inInfluence
-                    )
-                    progress = curve.evaluate(atX: rawX)
-                } else {
-                    progress = rawX
-                }
-                guard k0.value.vertices.count == k1.value.vertices.count else {
-                    return progress < 0.5 ? k0.value : k1.value
-                }
-                let blended = zip(k0.value.vertices, k1.value.vertices).map { a, b in
-                    BezierVertex(
-                        position: a.position.lerp(to: b.position, t: progress),
-                        inTangent: a.inTangent.lerp(to: b.inTangent, t: progress),
-                        outTangent: a.outTangent.lerp(to: b.outTangent, t: progress)
-                    )
-                }
-                return BezierShapePath(vertices: blended, isClosed: k0.value.isClosed)
-            }
-        }
-        return first.value
-    }
 
     private nonisolated static func applyBoxBlur3Pass(
         buffer: inout [Float],

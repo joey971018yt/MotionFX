@@ -386,6 +386,8 @@ public struct MaskPath: Codable, Sendable, Equatable, Identifiable {
     public var opacity: AnimatableProperty<Double>
     public var expansion: AnimatableProperty<Double>
     public var path: AnimatableProperty<BezierShapePath>
+    public var isEnabled: Bool
+    public var geometry: MaskGeometry?
 
     public init(
         id: UUID = UUID(),
@@ -395,7 +397,9 @@ public struct MaskPath: Codable, Sendable, Equatable, Identifiable {
         feather: AnimatableProperty<Double> = AnimatableProperty(staticValue: 0.0),
         opacity: AnimatableProperty<Double> = AnimatableProperty(staticValue: 100.0),
         expansion: AnimatableProperty<Double> = AnimatableProperty(staticValue: 0.0),
-        path: AnimatableProperty<BezierShapePath>
+        path: AnimatableProperty<BezierShapePath> = .init(staticValue: .init(vertices: [])),
+        isEnabled: Bool = true,
+        geometry: MaskGeometry? = nil
     ) {
         self.id = id
         self.name = name
@@ -405,6 +409,22 @@ public struct MaskPath: Codable, Sendable, Equatable, Identifiable {
         self.opacity = opacity
         self.expansion = expansion
         self.path = path
+        self.isEnabled = isEnabled
+        self.geometry = geometry
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        mode = try c.decode(MaskBlendMode.self, forKey: .mode)
+        isInverted = try c.decode(Bool.self, forKey: .isInverted)
+        feather = try c.decode(AnimatableProperty<Double>.self, forKey: .feather)
+        opacity = try c.decode(AnimatableProperty<Double>.self, forKey: .opacity)
+        expansion = try c.decode(AnimatableProperty<Double>.self, forKey: .expansion)
+        path = try c.decode(AnimatableProperty<BezierShapePath>.self, forKey: .path)
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        geometry = try c.decodeIfPresent(MaskGeometry.self, forKey: .geometry)
     }
 }
 
@@ -414,19 +434,44 @@ public struct EffectInstance: Codable, Sendable, Equatable, Identifiable {
     public var displayName: String?
     public var isEnabled: Bool
     public var parameters: [String: AnimatableProperty<PropertyValue>]
+    public var isEffectMaskEnabled: Bool
+    public var effectMasks: [EffectMask]
+    public var effectOpacity: AnimatableProperty<Double>
+    public var linkedLayerMaskIDs: [UUID]
 
     public init(
         id: UUID = UUID(),
         effectID: String,
         displayName: String? = nil,
         isEnabled: Bool = true,
-        parameters: [String: AnimatableProperty<PropertyValue>] = [:]
+        parameters: [String: AnimatableProperty<PropertyValue>] = [:],
+        isEffectMaskEnabled: Bool = false,
+        effectMasks: [EffectMask] = [],
+        effectOpacity: AnimatableProperty<Double> = .init(staticValue: 100),
+        linkedLayerMaskIDs: [UUID] = []
     ) {
         self.id = id
         self.effectID = effectID
         self.displayName = displayName
         self.isEnabled = isEnabled
         self.parameters = parameters
+        self.isEffectMaskEnabled = isEffectMaskEnabled
+        self.effectMasks = effectMasks
+        self.effectOpacity = effectOpacity
+        self.linkedLayerMaskIDs = linkedLayerMaskIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        effectID = try c.decode(String.self, forKey: .effectID)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        parameters = try c.decode([String: AnimatableProperty<PropertyValue>].self, forKey: .parameters)
+        isEffectMaskEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEffectMaskEnabled) ?? false
+        effectMasks = try c.decodeIfPresent([EffectMask].self, forKey: .effectMasks) ?? []
+        effectOpacity = try c.decodeIfPresent(AnimatableProperty<Double>.self, forKey: .effectOpacity) ?? .init(staticValue: 100)
+        linkedLayerMaskIDs = try c.decodeIfPresent([UUID].self, forKey: .linkedLayerMaskIDs) ?? []
     }
 }
 

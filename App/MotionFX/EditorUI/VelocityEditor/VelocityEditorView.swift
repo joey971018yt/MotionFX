@@ -204,7 +204,7 @@ private struct SpeedTemplates: View {
                         }
                         store.seek(to: layer.inPoint)
                     }
-                    .buttonStyle(.bordered).tint(active ? Color.cyan : Color.secondary)
+                    .buttonStyle(.bordered).tint(active ? Studio.accent : Color.secondary)
                 }
             }
         }.controlSize(.small)
@@ -234,7 +234,7 @@ private struct SpeedPlot: View {
                 ForEach(graph.nodes) { node in
                     if (0...1).contains(node.u) {
                         let selected = graph.nearest(u)?.id == node.id
-                        Circle().fill(selected ? Color.yellow : Color.cyan)
+                        Circle().fill(selected ? Studio.keyframe : Studio.accent)
                             .frame(width: 14, height: 14)
                             .overlay(Circle().stroke(.white, lineWidth: 1.6))
                             .frame(width: 32, height: 34).contentShape(Rectangle())
@@ -245,7 +245,7 @@ private struct SpeedPlot: View {
                 if let node = graph.nodes.first(where: { $0.id == dragged }) {
                     Text(String(format: "%.3f", node.value) + graph.unit)
                         .font(.caption.bold().monospacedDigit()).padding(6)
-                        .background(Color.black.opacity(0.9), in: Capsule()).foregroundStyle(.yellow)
+                        .background(Color.black.opacity(0.9), in: RoundedRectangle(cornerRadius: Studio.radiusControl)).foregroundStyle(.yellow)
                         .position(x: min(size.width - 34, max(34, size.width * CGFloat(node.u))),
                                   y: max(12, size.height * CGFloat(graph.y(node.value)) - 34))
                         .allowsHitTesting(false)
@@ -254,7 +254,7 @@ private struct SpeedPlot: View {
             .coordinateSpace(name: "velocityPlot")
         }
         .padding(.horizontal, 20).padding(.vertical, 22)
-        .background(Color.black.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.black.opacity(0.48), in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
     }
 
     private func pointGesture(_ node: SpeedNode, size: CGSize, beats: [BeatMarker]) -> some Gesture {
@@ -309,6 +309,7 @@ private struct SpeedPlotLines: View {
         let peaks = audio.map { store.waveform(for: $0) } ?? []
         Canvas { context, size in
             let w = size.width, h = size.height
+            StudioGrid.draw(in: CGRect(origin: .zero, size: size), seconds: graph.layer.outputSpan, context: &context)
             if let audio, !peaks.isEmpty {
                 var bars = Path()
                 for i in peaks.indices {
@@ -319,7 +320,7 @@ private struct SpeedPlotLines: View {
                     bars.move(to: CGPoint(x: x, y: h/2 - dy))
                     bars.addLine(to: CGPoint(x: x, y: h/2 + dy))
                 }
-                context.stroke(bars, with: .color(.teal.opacity(0.36)), lineWidth: 2)
+                context.stroke(bars, with: .color(Studio.secondary.opacity(0.36)), lineWidth: 2)
             }
             for beat in beats {
                 let x = w * CGFloat(graph.progress(beat.time))
@@ -332,7 +333,7 @@ private struct SpeedPlotLines: View {
                 line.move(to: CGPoint(x: 0, y: y))
                 line.addLine(to: CGPoint(x: w, y: y))
                 context.stroke(line, with: .color(.white.opacity(0.34)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                let label = Text(String(format: "%.3g", v) + graph.unit).font(.caption2).foregroundColor(.secondary)
+                let label = Text(String(format: "%.3g", v) + graph.unit).font(Studio.number).foregroundColor(Studio.secondary)
                 context.draw(label, at: CGPoint(x: 10, y: y - 2), anchor: .bottomLeading)
             }
             var line = Path()
@@ -341,7 +342,7 @@ private struct SpeedPlotLines: View {
                 let point = CGPoint(x: w * CGFloat(p), y: h * CGFloat(graph.y(graph.value(p))))
                 if i == 0 { line.move(to: point) } else { line.addLine(to: point) }
             }
-            context.stroke(line, with: .color(.cyan), lineWidth: 2.6)
+            context.stroke(line, with: .color(Studio.accent), lineWidth: 2.6)
             context.fill(Path(CGRect(x: CGFloat(u) * w - 1, y: 0, width: 2, height: h)), with: .color(.white))
         }
     }
@@ -487,10 +488,10 @@ private struct SpeedHandlePair: View {
     var body: some View {
         HStack {
             Text(label + " X")
-            Slider(value: Binding(get: { value.x }, set: { store.beginSpeedEdit(layer); commit(Vec2(x: $0, y: value.y)) }),
+            StudioMicroSlider(value: Binding(get: { value.x }, set: { store.beginSpeedEdit(layer); commit(Vec2(x: $0, y: value.y)) }),
                    in: 0...1, onEditingChanged: editing)
             Text("Y")
-            Slider(value: Binding(get: { value.y }, set: { store.beginSpeedEdit(layer); commit(Vec2(x: value.x, y: $0)) }),
+            StudioMicroSlider(value: Binding(get: { value.y }, set: { store.beginSpeedEdit(layer); commit(Vec2(x: value.x, y: $0)) }),
                    in: 0...1, onEditingChanged: editing)
         }.font(.caption)
     }
@@ -570,7 +571,7 @@ private struct VelocityBakeControls: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(Color.orange)
                 }
-                Slider(
+                StudioMicroSlider(
                     value: Binding(
                         get: { cfg.sceneCutThreshold },
                         set: { newValue in
@@ -596,7 +597,7 @@ private struct VelocityBakeControls: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(isBaked ? Color.green : Color.accentColor)
+                .tint(isBaked ? Color.green : Studio.accent)
                 .controlSize(.regular)
 
                 if let cacheKey {

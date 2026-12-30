@@ -40,7 +40,7 @@ public struct InspectorPanelView: View {
             Divider().overlay(Color.white.opacity(0.08))
             InspectorExportFooterView(store: store)
         }
-        .background(Color(red: 0.09, green: 0.09, blue: 0.11))
+        .background(Studio.panel)
         .foregroundStyle(.white)
     }
 }
@@ -67,18 +67,25 @@ private struct InspectorTabBarView: View {
 
 @MainActor
 private struct InspectorPropertiesTabView: View {
+    @State private var timing = true
+    @State private var transform = true
     let store: EditorStore
 
     var body: some View {
         if let layer = store.selectedLayer {
-            InspectorLayerTimingCard(store: store, layer: layer)
+            StudioSectionHeader(title: "片段時間", expanded: $timing)
+            if timing { InspectorLayerTimingCard(store: store, layer: layer) }
 
             if layer.type == .audio {
                 InspectorAudioControlsCard(store: store, layer: layer)
             } else {
                 InspectorBlendAndMotionBlurCard(store: store, layer: layer)
-                InspectorTransformCard(store: store, layer: layer)
+                StudioSectionHeader(title: "變形", expanded: $transform)
+                if transform { InspectorTransformCard(store: store, layer: layer) }
                 InspectorFlipReverseCard(store: store, layer: layer)
+                if layer.type != .null {
+                    InspectorMaskSection(store: store, layer: layer, effect: nil)
+                }
 
                 if layer.type != .null && layer.type != .adjustment {
                     InspectorCropCard(store: store, layer: layer)
@@ -130,13 +137,13 @@ private struct InspectorBlendAndMotionBlurCard: View {
             get: { layer.isMotionBlurEnabled },
             set: { store.updateMotionBlur(layerID: layer.id, enabled: $0) }
         )) {
-            Label("動態模糊 (Motion Blur)", systemImage: "wind")
+            Label("動態模糊", systemImage: "wind")
                 .font(.subheadline)
         }
         .tint(.orange)
     }
     .padding(12)
-    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
     }
 }
 
@@ -161,7 +168,7 @@ private struct InspectorFlipReverseCard: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .tint(layer.transform.flipHorizontal ? .cyan : .gray)
+            .tint(layer.transform.flipHorizontal ? Studio.accent : .gray)
 
             Button {
                 store.toggleFlipVertical(layerID: layer.id)
@@ -172,7 +179,7 @@ private struct InspectorFlipReverseCard: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .tint(layer.transform.flipVertical ? .cyan : .gray)
+            .tint(layer.transform.flipVertical ? Studio.accent : .gray)
         }
 
         if layer.type == .video {
@@ -191,7 +198,7 @@ private struct InspectorFlipReverseCard: View {
         }
     }
     .padding(12)
-    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
     }
 }
 
@@ -204,7 +211,7 @@ private struct InspectorCropCard: View {
     if layer.type != .null && layer.type != .adjustment {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("素材裁切 (Crop)")
+                Text("裁切")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Button {
@@ -215,7 +222,7 @@ private struct InspectorCropCard: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                .tint(.cyan)
+                .tint(Studio.accent)
                 .disabled(layer.transform.crop.isZero)
                 .accessibilityLabel("重置素材裁切")
             }
@@ -285,7 +292,7 @@ private struct InspectorCropCard: View {
             )
         }
         .padding(12)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
     }
     }
 }
@@ -323,7 +330,7 @@ private struct InspectorAudioControlsCard: View {
                 .padding(.vertical, 3)
                 .background(
                     (isMuted ? Color.orange : Color.teal).opacity(0.18),
-                    in: Capsule()
+                    in: RoundedRectangle(cornerRadius: Studio.radiusControl)
                 )
         }
 
@@ -412,7 +419,7 @@ private struct InspectorAudioControlsCard: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
-            .tint(.cyan)
+            .tint(Studio.accent)
             .disabled(store.isAnalyzingAudio || layer.isLocked)
 
             Button(role: .destructive) {
@@ -451,7 +458,7 @@ private struct InspectorAudioControlsCard: View {
         )
     }
     .padding(12)
-    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
     }
 }
 
@@ -510,8 +517,8 @@ private struct InspectorLayerTimingCard: View {
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.24), in: Capsule())
-                    .foregroundStyle(Color.accentColor)
+                    .background(Studio.accent.opacity(0.24), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                    .foregroundStyle(Studio.accent)
             }
             Text(String(format: "入點 %.2fs · 出點 %.2fs · 時長 %.2fs",
                         currentIn,
@@ -554,7 +561,7 @@ private struct InspectorLayerTimingCard: View {
                     }
                 }
 
-                Slider(
+                StudioMicroSlider(
                     value: Binding(
                         get: { currentDuration.clamped(to: minDuration...durationSliderUpper) },
                         set: { newDur in
@@ -657,7 +664,7 @@ private struct InspectorLayerTimingCard: View {
                     }
                 }
 
-                Slider(
+                StudioMicroSlider(
                     value: Binding(
                         get: { currentIn.clamped(to: minIn...inPointSliderUpper) },
                         set: { newIn in
@@ -705,7 +712,7 @@ private struct InspectorLayerTimingCard: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                .tint(.cyan)
+                .tint(Studio.accent)
 
                 Button {
                     store.matchLayerToContentEnd(layerID: layer.id)
@@ -716,14 +723,14 @@ private struct InspectorLayerTimingCard: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                .tint(.cyan)
+                .tint(Studio.accent)
             }
         }
         .disabled(layer.isLocked)
         .opacity(layer.isLocked ? 0.5 : 1.0)
     }
     .padding(12)
-    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
         .onChange(of: store.selectedLayerID) { _, _ in
             activeTimingDragMaxDuration = nil
             isDraggingInPointSlider = false
@@ -743,7 +750,7 @@ private struct InspectorTimingNudgeButton: View {
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(Color.white.opacity(disabled ? 0.04 : 0.12), in: Capsule())
+                .background(Color.white.opacity(disabled ? 0.04 : 0.12), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                 .foregroundStyle(disabled ? Color.white.opacity(0.3) : Color.white)
         }
         .buttonStyle(.plain)
@@ -774,16 +781,16 @@ private struct InspectorTransformCard: View {
                     Text("磁吸")
                 }
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(store.isCanvasSnapEnabled ? Color.cyan : Color.secondary)
+                .foregroundStyle(store.isCanvasSnapEnabled ? Studio.accent : Color.secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(
-                    store.isCanvasSnapEnabled ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08),
-                    in: Capsule()
+                    store.isCanvasSnapEnabled ? Studio.accent.opacity(0.18) : Color.white.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: Studio.radiusControl)
                 )
                 .overlay(
-                    Capsule().stroke(
-                        store.isCanvasSnapEnabled ? Color.cyan.opacity(0.55) : Color.white.opacity(0.14),
+                    RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(
+                        store.isCanvasSnapEnabled ? Studio.accent.opacity(0.55) : Color.white.opacity(0.14),
                         lineWidth: 0.75
                     )
                 )
@@ -799,7 +806,7 @@ private struct InspectorTransformCard: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.mini)
-            .tint(.cyan)
+            .tint(Studio.accent)
             .accessibilityLabel("重置全部幾何變換")
         }
 
@@ -819,7 +826,7 @@ private struct InspectorTransformCard: View {
                 }
                 .toggleStyle(.button)
                 .controlSize(.mini)
-                .tint(layer.transform.separateDimensions ? .cyan : .gray)
+                .tint(layer.transform.separateDimensions ? Studio.accent : .gray)
             }
 
             InspectorTransformKeyframeStrip(store: store, layer: layer, channel: .positionX)
@@ -953,7 +960,7 @@ private struct InspectorTransformCard: View {
                 }
                 .toggleStyle(.button)
                 .controlSize(.mini)
-                .tint(layer.transform.separateScaleDimensions ? .cyan : .gray)
+                .tint(layer.transform.separateScaleDimensions ? Studio.accent : .gray)
             }
 
             if showSeparateScaleSliders {
@@ -1184,7 +1191,7 @@ private struct InspectorTransformCard: View {
         }
     }
     .padding(12)
-    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
     }
 }
 
@@ -1304,7 +1311,7 @@ private struct InspectorRotationAnchorSection: View {
             if let snapped = store.activeAnchorSnapPoint {
                 Text("· 已吸附：\(snapped.kind.displayName)")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.yellow)
+                    .foregroundStyle(Studio.keyframe)
             } else if !isUnlocked {
                 Text("· 開啟「解除鎖定」後可拖曳畫布或輸入座標")
                     .font(.caption2)
@@ -1316,11 +1323,11 @@ private struct InspectorRotationAnchorSection: View {
     .padding(10)
     .background(
         RoundedRectangle(cornerRadius: 8)
-            .fill(isUnlocked ? Color.yellow.opacity(0.08) : Color.white.opacity(0.03))
+            .fill(isUnlocked ? Studio.keyframe.opacity(0.08) : Color.white.opacity(0.03))
     )
     .overlay(
         RoundedRectangle(cornerRadius: 8)
-            .stroke(isUnlocked ? Color.yellow.opacity(0.35) : Color.white.opacity(0.07), lineWidth: 0.75)
+            .stroke(isUnlocked ? Studio.keyframe.opacity(0.35) : Color.white.opacity(0.07), lineWidth: 0.75)
     )
     .onAppear {
         syncAnchorInputFields(from: anchorCanvas)
@@ -1523,7 +1530,7 @@ private struct InspectorEffectsTabView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+                .background(Studio.accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
 
@@ -1563,7 +1570,7 @@ private struct InspectorEffectsTabView: View {
 
                                         Image(systemName: "plus.circle.fill")
                                             .font(.body)
-                                            .foregroundStyle(Color.accentColor)
+                                            .foregroundStyle(Studio.accent)
                                             .fixedSize()
                                     }
                                     .padding(.horizontal, 10)
@@ -1577,9 +1584,9 @@ private struct InspectorEffectsTabView: View {
                     }
                 }
                 .padding(8)
-                .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous)
                         .stroke(Color.white.opacity(0.08), lineWidth: 1)
                 )
             }
@@ -1670,10 +1677,10 @@ private struct InspectorEffectStackCard: View {
                     if animatedParamCount > 0 {
                         Text("◆ \(animatedParamCount)")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color.yellow)
+                            .foregroundStyle(Studio.keyframe)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background(Color.yellow.opacity(0.16), in: Capsule())
+                            .background(Studio.keyframe.opacity(0.16), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
                 }
                 if descriptor == nil {
@@ -1699,11 +1706,11 @@ private struct InspectorEffectStackCard: View {
                     .foregroundStyle(Color.red)
                     .frame(width: 30, height: 30)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                             .fill(Color.red.opacity(0.15))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                             .stroke(Color.red.opacity(0.35), lineWidth: 0.75)
                     )
                     .contentShape(Rectangle())
@@ -1752,11 +1759,11 @@ private struct InspectorEffectStackCard: View {
                     .foregroundStyle(Color.white.opacity(0.75))
                     .frame(width: 30, height: 30)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                             .fill(Color.white.opacity(0.08))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                             .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
                     )
                     .contentShape(Rectangle())
@@ -1782,14 +1789,17 @@ private struct InspectorEffectStackCard: View {
                 ForEach(desc.parameters, id: \.key) { param in
                     InspectorEffectParameterRow(store: store, layer: layer, effect: effect, descriptor: param)
                 }
+                if effect.effectID != "time.optical_flow_retime" {
+                    InspectorMaskSection(store: store, layer: layer, effect: effect)
+                }
             }
         }
     }
     .padding(10)
-    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
     .overlay(
-        RoundedRectangle(cornerRadius: 10)
-            .stroke(store.selectedEffectID == effect.id ? Color.accentColor.opacity(0.6) : Color.clear, lineWidth: 1)
+        RoundedRectangle(cornerRadius: Studio.radiusPanel)
+            .stroke(store.selectedEffectID == effect.id ? Studio.accent.opacity(0.6) : Color.clear, lineWidth: 1)
     )
     }
 
@@ -1852,11 +1862,11 @@ private struct InspectorParameterKeyframeHeader: View {
                             .padding(.vertical, 4)
                             .frame(minHeight: 28)
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                                     .fill(Color.white.opacity(0.08))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                                     .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
                             )
                             .contentShape(Rectangle())
@@ -1873,9 +1883,9 @@ private struct InspectorParameterKeyframeHeader: View {
             InspectorIconButton(
                 systemName: "arrow.counterclockwise",
                 iconSize: 13,
-                foreground: Color.cyan,
-                background: Color.cyan.opacity(0.16),
-                stroke: Color.cyan.opacity(0.42),
+                foreground: Studio.accent,
+                background: Studio.accent.opacity(0.16),
+                stroke: Studio.accent.opacity(0.42),
                 minWidth: 30,
                 minHeight: 28,
                 disabled: !isModified,
@@ -2022,11 +2032,11 @@ private struct InspectorEffectParameterRow: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
-                    .tint(.cyan)
+                    .tint(Studio.accent)
                 }
             }
 
-            Slider(
+            StudioMicroSlider(
                 value: Binding(
                     get: { val.clamped(to: minV...maxV) },
                     set: { newV in
@@ -2061,13 +2071,13 @@ private struct InspectorEffectParameterRow: View {
                     systemName: isOnKeyframe ? "diamond.fill" : "diamond",
                     iconSize: 14,
                     iconWeight: .bold,
-                    foreground: isOnKeyframe ? Color.yellow : (hasKeyframes ? Color.cyan : Color.white.opacity(0.75)),
+                    foreground: isOnKeyframe ? Studio.keyframe : (hasKeyframes ? Studio.accent : Color.white.opacity(0.75)),
                     background: isOnKeyframe
-                        ? Color.yellow.opacity(0.22)
-                        : (hasKeyframes ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08)),
+                        ? Studio.keyframe.opacity(0.22)
+                        : (hasKeyframes ? Studio.accent.opacity(0.18) : Color.white.opacity(0.08)),
                     stroke: isOnKeyframe
-                        ? Color.yellow.opacity(0.65)
-                        : (hasKeyframes ? Color.cyan.opacity(0.50) : Color.white.opacity(0.14)),
+                        ? Studio.keyframe.opacity(0.65)
+                        : (hasKeyframes ? Studio.accent.opacity(0.50) : Color.white.opacity(0.14)),
                     accessibilityLabel: "\(descriptor.displayName) 定格關鍵幀"
                 ) {
                     store.toggleEffectParameterKeyframe(
@@ -2095,9 +2105,9 @@ private struct InspectorEffectParameterRow: View {
                 InspectorIconButton(
                     systemName: "arrow.counterclockwise",
                     iconSize: 13,
-                    foreground: Color.cyan,
-                    background: Color.cyan.opacity(0.16),
-                    stroke: Color.cyan.opacity(0.42),
+                    foreground: Studio.accent,
+                    background: Studio.accent.opacity(0.16),
+                    stroke: Studio.accent.opacity(0.42),
                     minWidth: 30,
                     minHeight: 28,
                     accessibilityLabel: "重置 \(descriptor.displayName)"
@@ -2124,13 +2134,13 @@ private struct InspectorEffectParameterRow: View {
                     systemName: isOnKeyframe ? "diamond.fill" : "diamond",
                     iconSize: 14,
                     iconWeight: .bold,
-                    foreground: isOnKeyframe ? Color.yellow : (hasKeyframes ? Color.cyan : Color.white.opacity(0.75)),
+                    foreground: isOnKeyframe ? Studio.keyframe : (hasKeyframes ? Studio.accent : Color.white.opacity(0.75)),
                     background: isOnKeyframe
-                        ? Color.yellow.opacity(0.22)
-                        : (hasKeyframes ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08)),
+                        ? Studio.keyframe.opacity(0.22)
+                        : (hasKeyframes ? Studio.accent.opacity(0.18) : Color.white.opacity(0.08)),
                     stroke: isOnKeyframe
-                        ? Color.yellow.opacity(0.65)
-                        : (hasKeyframes ? Color.cyan.opacity(0.50) : Color.white.opacity(0.14)),
+                        ? Studio.keyframe.opacity(0.65)
+                        : (hasKeyframes ? Studio.accent.opacity(0.50) : Color.white.opacity(0.14)),
                     accessibilityLabel: "\(descriptor.displayName) 定格關鍵幀"
                 ) {
                     store.toggleEffectParameterKeyframe(
@@ -2158,7 +2168,7 @@ private struct InspectorEffectParameterRow: View {
                 }
             )) {
                 ForEach(options, id: \.self) { opt in
-                    Text(opt).tag(opt)
+                    Text(effect.effectID == "key.color_mask" ? colorMaskLabel(opt) : opt).tag(opt)
                 }
             }
             .pickerStyle(.menu)
@@ -2166,9 +2176,9 @@ private struct InspectorEffectParameterRow: View {
                 InspectorIconButton(
                     systemName: "arrow.counterclockwise",
                     iconSize: 13,
-                    foreground: Color.cyan,
-                    background: Color.cyan.opacity(0.16),
-                    stroke: Color.cyan.opacity(0.42),
+                    foreground: Studio.accent,
+                    background: Studio.accent.opacity(0.16),
+                    stroke: Studio.accent.opacity(0.42),
                     minWidth: 30,
                     minHeight: 28,
                     accessibilityLabel: "重置 \(descriptor.displayName)"
@@ -2201,9 +2211,9 @@ private struct InspectorEffectParameterRow: View {
             HStack(spacing: 6) {
                 Text("X")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.cyan.opacity(0.9))
+                    .foregroundStyle(Studio.accent.opacity(0.9))
                     .frame(width: 14)
-                Slider(
+                StudioMicroSlider(
                     value: Binding(
                         get: { vec.x.clamped(to: range) },
                         set: { nextX in
@@ -2230,7 +2240,7 @@ private struct InspectorEffectParameterRow: View {
                     .frame(width: 44, alignment: .trailing)
                 InspectorCurvePillButton(
                     isActive: hasVec2Curve,
-                    tint: .cyan,
+                    tint: Studio.accent,
                     showLabel: false,
                     accessibilityLabel: "編輯 \(descriptor.displayName) X 曲線"
                 ) {
@@ -2244,7 +2254,7 @@ private struct InspectorEffectParameterRow: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.orange.opacity(0.9))
                     .frame(width: 14)
-                Slider(
+                StudioMicroSlider(
                     value: Binding(
                         get: { vec.y.clamped(to: range) },
                         set: { nextY in
@@ -2356,21 +2366,31 @@ private struct InspectorEffectParameterRow: View {
                 curveComponent: .scalar,
                 isModified: isModified
             )
-            ColorPicker(descriptor.displayName, selection: Binding(
-                get: { Color(red: rgba.r, green: rgba.g, blue: rgba.b, opacity: rgba.a) },
-                set: { newColor in
-                    if let comps = newColor.cgColor?.components, comps.count >= 3 {
-                        let a = comps.count >= 4 ? Double(comps[3]) : 1.0
-                        store.updateEffectParameter(
-                            layerID: layer.id,
-                            effectID: effect.id,
-                            key: descriptor.key,
-                            value: .color(RGBA(r: Double(comps[0]), g: Double(comps[1]), b: Double(comps[2]), a: a))
-                        )
+            HStack {
+                ColorPicker(descriptor.displayName, selection: Binding(
+                    get: { Color(red: rgba.r, green: rgba.g, blue: rgba.b, opacity: rgba.a) },
+                    set: { newColor in
+                        if let comps = newColor.cgColor?.components, comps.count >= 3 {
+                            let a = comps.count >= 4 ? Double(comps[3]) : 1.0
+                            store.updateEffectParameter(
+                                layerID: layer.id,
+                                effectID: effect.id,
+                                key: descriptor.key,
+                                value: .color(RGBA(r: Double(comps[0]), g: Double(comps[1]), b: Double(comps[2]), a: a))
+                            )
+                        }
                     }
+                ))
+                .labelsHidden()
+                if effect.effectID == "key.color_mask" {
+                    let target = ColorPickerTarget(layerID: layer.id, effectID: effect.id, key: descriptor.key)
+                    StudioToolButton(title: "畫布取色", icon: "eyedropper", active: store.pickerTarget == target) {
+                        store.pause()
+                        store.editingMask = nil
+                        store.pickerTarget = store.pickerTarget == target ? nil : target
+                    }.disabled(layer.isLocked)
                 }
-            ))
-            .labelsHidden()
+            }
         }
 
     case .resource:
@@ -2394,6 +2414,11 @@ private struct InspectorEffectParameterRow: View {
             isEditingNumericText = false
             isNumericParamFieldFocused = false
         }
+    }
+
+    private func colorMaskLabel(_ value: String) -> String {
+        ["hsv": "HSV", "rgb": "RGB", "chroma": "色度", "alphaMask": "透明遮罩",
+         "colorIsolation": "局部留色", "mattePreview": "黑白遮罩檢視", "replaceTint": "目標色替換"][value] ?? value
     }
 
     private func commitInlineEffectParamValue(layerID: UUID, effectID: UUID, key: String) {
@@ -2431,7 +2456,7 @@ private struct InspectorVec3ChannelSlider: View {
             .font(.system(size: 10, weight: .bold))
             .foregroundStyle(tint)
             .frame(width: 14)
-        Slider(
+        StudioMicroSlider(
             value: Binding(
                 get: { value.clamped(to: -1.0...1.0) },
                 set: { nextV in
@@ -2501,7 +2526,7 @@ private struct InspectorSpeedTabView: View {
         } else {
             Label("請選取影片、音訊或複合片段。只有這三種圖層支援變速。", systemImage: "speedometer")
                 .font(.callout).foregroundStyle(.secondary).padding()
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
         }
     }
 }
@@ -2515,7 +2540,7 @@ private struct InspectorCurveSwitch: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("曲線變速（進階）", isOn: Binding(get: { layer.usesCurve }, set: { enabled in
                 store.editSpeed(layer.id) { $0.setCurveEnabled(enabled) }
-            })).tint(.cyan)
+            })).tint(Studio.accent)
             if layer.usesCurve {
                 Text("已開啟曲線變速，線性變速已停用以防止衝突")
                     .font(.caption).foregroundStyle(.secondary)
@@ -2551,7 +2576,7 @@ private struct InspectorLinearCard: View {
             }.font(.caption)
         }
         .padding(12)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
         .onDisappear { store.endSpeedEdit() }
     }
 }
@@ -2564,7 +2589,7 @@ private struct InspectorSpeedScale: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            Slider(value: Binding(get: { SpeedScale.position(layer.linearSpeed) }, set: { position in
+            StudioMicroSlider(value: Binding(get: { SpeedScale.position(layer.linearSpeed) }, set: { position in
                 store.beginSpeedEdit(layer)
                 let speed = SpeedScale.speed(position)
                 let stop = SpeedScale.stops.contains(speed) ? speed : nil
@@ -2574,14 +2599,14 @@ private struct InspectorSpeedScale: View {
             }), in: 0...1, onEditingChanged: { editing in
                 if editing { store.beginSpeedEdit(layer) }
                 else { store.endSpeedEdit(); snapped = nil }
-            }).tint(.cyan)
+            }).tint(Studio.accent)
             GeometryReader { geo in
                 ForEach(SpeedScale.stops, id: \.self) { stop in
                     Button { store.setLinearSpeed(stop, for: layer) } label: {
                         VStack(spacing: 4) {
                             Circle().frame(width: 4, height: 4)
                             Text(String(format: "%gx", stop)).font(.caption2.bold())
-                                .padding(5).background(.white.opacity(0.08), in: Capsule())
+                                .padding(5).background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                         }
                     }.buttonStyle(.plain)
                     .position(x: 16 + (geo.size.width - 32) * CGFloat(SpeedScale.position(stop)), y: 18)
@@ -2622,7 +2647,7 @@ private struct InspectorUpscalerTabView: View {
             }
         }
         .padding(12)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
 
         // 銳化與目標倍率
         VStack(alignment: .leading, spacing: 10) {
@@ -2671,7 +2696,7 @@ private struct InspectorUpscalerTabView: View {
             }
         }
         .padding(12)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
 
         // 即時分割對比開關
         VStack(alignment: .leading, spacing: 10) {
@@ -2679,7 +2704,7 @@ private struct InspectorUpscalerTabView: View {
                 Label("即時分割對比 (Before / After)", systemImage: "rectangle.split.2x1")
                     .font(.subheadline)
             }
-            .tint(.cyan)
+            .tint(Studio.accent)
 
             if store.upscalerConfig.splitCompareEnabled {
                 InspectorNumericSliderRow(
@@ -2691,7 +2716,7 @@ private struct InspectorUpscalerTabView: View {
             }
         }
         .padding(12)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
 
         // 預覽解析度
         HStack {
@@ -2708,7 +2733,7 @@ private struct InspectorUpscalerTabView: View {
             .frame(width: 170)
         }
         .padding(12)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
     }
     }
 }
@@ -2788,7 +2813,7 @@ private struct InspectorNoLayerSelectedCard: View {
             .foregroundStyle(.secondary)
     }
     .frame(maxWidth: .infinity, minHeight: 140)
-    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
     }
 }
 
@@ -2813,11 +2838,11 @@ private struct InspectorIconButton: View {
             .foregroundStyle(disabled ? Color.white.opacity(0.24) : foreground)
             .frame(minWidth: minWidth, minHeight: minHeight)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                     .fill(disabled ? Color.white.opacity(0.04) : background)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                     .stroke(disabled ? Color.white.opacity(0.06) : stroke, lineWidth: 0.8)
             )
             .contentShape(Rectangle())
@@ -2831,7 +2856,7 @@ private struct InspectorIconButton: View {
 @MainActor
 private struct InspectorCurvePillButton: View {
     let isActive: Bool
-    var tint: Color = .cyan
+    var tint: Color = Studio.accent
     var showLabel: Bool = true
     let accessibilityLabel: String
     let action: () -> Void
@@ -2851,11 +2876,11 @@ private struct InspectorCurvePillButton: View {
         .padding(.horizontal, showLabel ? 8 : 0)
         .frame(minWidth: showLabel ? 54 : 36, minHeight: 30)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                 .fill(tint.opacity(isActive ? 0.24 : 0.16))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
                 .stroke(tint.opacity(isActive ? 0.80 : 0.45), lineWidth: 0.9)
         )
         .contentShape(Rectangle())
@@ -2873,10 +2898,10 @@ private struct InspectorKeyframeCountBadge: View {
     var body: some View {
     Text("◆ \(count)")
         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-        .foregroundStyle(Color.yellow)
+        .foregroundStyle(Studio.keyframe)
         .padding(.horizontal, 5)
         .padding(.vertical, 2)
-        .background(Color.yellow.opacity(0.16), in: Capsule())
+        .background(Studio.keyframe.opacity(0.16), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
         .fixedSize()
     }
 }
@@ -2898,9 +2923,9 @@ private struct InspectorKeyframeNavGroup: View {
             InspectorIconButton(
                 systemName: "timer",
                 iconSize: 14.5,
-                foreground: hasKeyframes ? Color.cyan : Color.white.opacity(0.75),
-                background: hasKeyframes ? Color.cyan.opacity(0.22) : Color.white.opacity(0.08),
-                stroke: hasKeyframes ? Color.cyan.opacity(0.60) : Color.white.opacity(0.14),
+                foreground: hasKeyframes ? Studio.accent : Color.white.opacity(0.75),
+                background: hasKeyframes ? Studio.accent.opacity(0.22) : Color.white.opacity(0.08),
+                stroke: hasKeyframes ? Studio.accent.opacity(0.60) : Color.white.opacity(0.14),
                 accessibilityLabel: stopwatchAccessibilityLabel,
                 action: onToggleAnimation
             )
@@ -2921,13 +2946,13 @@ private struct InspectorKeyframeNavGroup: View {
                 systemName: isOnKeyframe ? "diamond.fill" : "diamond",
                 iconSize: 14.5,
                 iconWeight: .bold,
-                foreground: isOnKeyframe ? Color.yellow : (hasKeyframes ? Color.cyan : Color.white.opacity(0.85)),
+                foreground: isOnKeyframe ? Studio.keyframe : (hasKeyframes ? Studio.accent : Color.white.opacity(0.85)),
                 background: isOnKeyframe
-                    ? Color.yellow.opacity(0.22)
-                    : (hasKeyframes ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08)),
+                    ? Studio.keyframe.opacity(0.22)
+                    : (hasKeyframes ? Studio.accent.opacity(0.18) : Color.white.opacity(0.08)),
                 stroke: isOnKeyframe
-                    ? Color.yellow.opacity(0.65)
-                    : (hasKeyframes ? Color.cyan.opacity(0.50) : Color.white.opacity(0.14)),
+                    ? Studio.keyframe.opacity(0.65)
+                    : (hasKeyframes ? Studio.accent.opacity(0.50) : Color.white.opacity(0.14)),
                 accessibilityLabel: isOnKeyframe ? "移除此處關鍵幀" : "在此處新增關鍵幀",
                 action: onToggleKeyframe
             )
@@ -3024,7 +3049,7 @@ private struct InspectorKeyframeControlBar: View {
     private var curveButton: InspectorCurvePillButton {
         InspectorCurvePillButton(
             isActive: keyframeCount >= 2,
-            tint: .cyan,
+            tint: Studio.accent,
             showLabel: true,
             accessibilityLabel: curveAccessibilityLabel,
             action: onOpenCurve
@@ -3043,43 +3068,19 @@ private struct InspectorNumericSliderRow: View {
     var onEditingChanged: ((Bool) -> Void)? = nil
 
     var body: some View {
-    let isModified: Bool = {
-        guard let def = defaultValue else { return false }
-        return abs(value.wrappedValue - def) > 1e-3
-    }()
-    return VStack(alignment: .leading, spacing: 2) {
-        HStack(spacing: 6) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(String(format: unit.isEmpty ? "%.2f" : "%.1f%@", value.wrappedValue, unit))
-                .font(.caption.monospacedDigit())
-            if let def = defaultValue {
-                InspectorIconButton(
-                    systemName: "arrow.counterclockwise",
-                    iconSize: 13,
-                    foreground: Color.cyan,
-                    background: Color.cyan.opacity(0.16),
-                    stroke: Color.cyan.opacity(0.42),
-                    minWidth: 30,
-                    minHeight: 28,
-                    disabled: !isModified,
-                    accessibilityLabel: "重置 \(label)"
-                ) {
-                    if let onReset {
-                        onReset()
-                    } else {
-                        value.wrappedValue = def
-                    }
-                }
-            }
+        HStack(spacing: Studio.gap) {
+            Text(label).font(Studio.label).foregroundStyle(Studio.secondary)
+                .frame(width: 68, alignment: .leading).minimumScaleFactor(0.8)
+            StudioMicroSlider(value: value, in: range) { onEditingChanged?($0) }
+                .accessibilityLabel(label)
+            StudioScrubField(value: value, range: range, unit: unit, reset: reset) { onEditingChanged?($0) }
         }
-        Slider(value: value, in: range, onEditingChanged: { editing in
-            onEditingChanged?(editing)
-        })
-        .controlSize(.mini)
     }
+
+    private var reset: (() -> Void)? {
+        if let onReset { return onReset }
+        guard let defaultValue else { return nil }
+        return { value.wrappedValue = defaultValue }
     }
 }
 
@@ -3098,7 +3099,7 @@ private struct InspectorCategoryChip: View {
                 .font(.system(size: 10, weight: .semibold))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(isSelected ? Color.accentColor.opacity(0.30) : Color.white.opacity(0.07), in: Capsule())
+                .background(isSelected ? Studio.accent.opacity(0.30) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
         }
         .buttonStyle(.plain)
     }

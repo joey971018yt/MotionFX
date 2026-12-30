@@ -203,9 +203,22 @@ public final class EditorStore {
 
     public var playheadTime: RationalTime
     public var isPlaying: Bool
+    var pickerTarget: ColorPickerTarget? {
+        didSet { sampleRequest = nil; samplePatch = []; pickedColor = nil }
+    }
+    var sampleRequest: CanvasSampleRequest?
+    var samplePatch: [RGBA] = []
+    var pickedColor: RGBA?
+    var editingMask: MaskSelection? {
+        didSet { if editingMask != nil { pickerTarget = nil } }
+    }
+    var showsTransparency = false
+
     public var selectedLayerID: UUID? {
         didSet {
             if selectedLayerID != oldValue {
+                editingMask = nil
+                pickerTarget = nil
                 isActivelyRotating = false
                 activeAnchorSnapPoint = nil
             }
@@ -1998,7 +2011,7 @@ public final class EditorStore {
         scheduleAutoSave()
     }
 
-    private func triggerLightSnapHaptic() {
+    func triggerLightSnapHaptic() {
         #if canImport(UIKit)
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.impactOccurred()
@@ -2539,6 +2552,14 @@ public final class EditorStore {
         }
     }
 
+    func editMasks(_ id: UUID, _ update: (inout Layer) -> Void) {
+        applyEffectSliderMutation(label: "編輯蒙版") { project in
+            guard let c = Self.activeCompositionIndex(in: project),
+                  let i = project.compositions[c].layers.firstIndex(where: { $0.id == id && !$0.isLocked }) else { return }
+            update(&project.compositions[c].layers[i])
+        }
+    }
+
     public func updateEffectParameter(layerID: UUID, effectID: UUID, key: String, value: PropertyValue) {
         let localPlayhead = playheadTime
         applyEffectSliderMutation(label: "調整特效參數") { proj in
@@ -2691,7 +2712,11 @@ public final class EditorStore {
                 effectID: src.effectID,
                 displayName: src.displayName,
                 isEnabled: src.isEnabled,
-                parameters: src.parameters
+                parameters: src.parameters,
+                isEffectMaskEnabled: src.isEffectMaskEnabled,
+                effectMasks: src.effectMasks,
+                effectOpacity: src.effectOpacity,
+                linkedLayerMaskIDs: src.linkedLayerMaskIDs
             )
             newEffectID = copy.id
             proj.compositions[cIdx].layers[lIdx].effects.insert(copy, at: eIdx + 1)

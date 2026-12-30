@@ -656,6 +656,30 @@ public enum BuiltinEffectCatalog {
             parameters: [scalar("level", "分界亮度", 0.18, 0...1), scalar("softness", "柔和度", 0, 0...1), blend]
         ),
         EffectDescriptor(
+            id: "key.color_mask", category: .keying, displayName: "顏色遮罩",
+            searchAliases: ["Color Mask", "Color Range", "顏色遮罩", "抽色", "留色", "色彩範圍", "去色"],
+            milestone: "M5",
+            parameters: [
+                color("targetColor", "目標顏色", RGBA(r: 229.0/255, g: 57.0/255, b: 53.0/255, a: 1)),
+                ParameterDescriptor(key: "colorSpace", displayName: "比對空間", type: .enumChoice,
+                                    defaultValue: .enumIndex("hsv"), enumOptions: ["hsv", "rgb", "chroma"], isAnimatable: false),
+                scalar("hueTolerance", "色相容差", 20, 0...180, "°"),
+                scalar("satTolerance", "飽和度容差", 35, 0...100, "%"),
+                scalar("lumaTolerance", "明度容差", 45, 0...100, "%"),
+                scalar("softness", "邊緣柔化", 15, 0...100, "%"),
+                scalar("choke", "遮罩收縮／擴張", 0, -1...1),
+                scalar("despill", "溢色抑制", 0, 0...100, "%"),
+                ParameterDescriptor(key: "invert", displayName: "遮罩反轉", type: .bool, defaultValue: .bool(false),
+                                    isAnimatable: false),
+                ParameterDescriptor(key: "outputMode", displayName: "輸出模式", type: .enumChoice,
+                                    defaultValue: .enumIndex("alphaMask"),
+                                    enumOptions: ["alphaMask", "colorIsolation", "mattePreview", "replaceTint"],
+                                    isAnimatable: false),
+                color("replaceColor", "替換顏色", RGBA(r: 59.0/255, g: 130.0/255, b: 246.0/255, a: 1)),
+                scalar("blend", "混合強度", 100, 0...100, "%")
+            ]
+        ),
+        EffectDescriptor(
             id: "key.luma", category: .keying, displayName: "亮度摳像",
             searchAliases: ["Luma Key", "Luminance Key", "亮度去背", "去黑底"], milestone: "M5",
             parameters: [choice("remove", "移除範圍", ["darker", "brighter"]),

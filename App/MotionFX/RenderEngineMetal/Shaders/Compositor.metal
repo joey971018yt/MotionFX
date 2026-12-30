@@ -21,7 +21,8 @@ struct LayerCompositeParams {
 struct OutputTransformParams {
     int colorSpace;      // 0 = Rec.709, 1 = Display P3
     int enableToneMap;   // 0 = off, 1 = HDR-only soft highlight compression
-    float ditherAmount;  // 預設 1.0 / 512.0
+    float ditherAmount;
+    int checker;
 };
 
 static inline float3 blendChannel(float3 base, float3 src, int mode) {
@@ -161,6 +162,11 @@ kernel void output_transform_kernel(
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
     half4 src = inputTex.sample(linearSampler, uv);
     float3 rgb = max(float3(src.rgb), 0.0f);
+    if (params.checker != 0) {
+        float square = ((gid.x / 16 + gid.y / 16) % 2 == 0) ? 0.016f : 0.032f;
+        rgb += square * (1.0f - float(src.a));
+        src.a = 1.0h;
+    }
     if (params.enableToneMap != 0) {
         rgb = softCompressHDR(rgb);
     }

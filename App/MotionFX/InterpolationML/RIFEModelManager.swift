@@ -447,7 +447,9 @@ public actor RIFEModelManager {
             }
 
             let config = URLSessionConfiguration.default
+            #if canImport(Darwin)
             config.waitsForConnectivity = true
+            #endif
             let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
             let task = session.downloadTask(with: url)
 

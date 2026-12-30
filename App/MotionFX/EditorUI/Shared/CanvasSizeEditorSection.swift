@@ -96,22 +96,22 @@ public struct CanvasSizeEditorSection: View {
     private var previewHeaderRow: some View {
         HStack(spacing: 14) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous)
                     .fill(Color.black.opacity(0.32))
                     .frame(width: 112, height: 112)
 
                 let box = previewBoxSize(in: CGSize(width: 92, height: 92))
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.cyan.opacity(0.14))
+                    .fill(Studio.accent.opacity(0.14))
                     .overlay(
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .stroke(Color.cyan.opacity(0.85), lineWidth: 1.5)
+                            .stroke(Studio.accent.opacity(0.85), lineWidth: 1.5)
                     )
                     .frame(width: box.width, height: box.height)
                     .overlay {
                         Text(currentRatioLabel)
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.cyan)
+                            .foregroundStyle(Studio.accent)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .padding(.horizontal, 3)
@@ -223,9 +223,9 @@ public struct CanvasSizeEditorSection: View {
                 systemImage: aspectLocked ? "lock.fill" : "lock.open"
             )
             .font(.subheadline)
-            .foregroundStyle(aspectLocked ? Color.cyan : Color.primary)
+            .foregroundStyle(aspectLocked ? Studio.accent : Color.primary)
         }
-        .tint(Color.cyan)
+        .tint(Studio.accent)
     }
 
     // MARK: - Custom Ratio & Quick Chips
@@ -297,7 +297,7 @@ public struct CanvasSizeEditorSection: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(
-                                isSelected ? Color.cyan : Color.white.opacity(0.08),
+                                isSelected ? Studio.accent : Color.white.opacity(0.08),
                                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                             )
                         }
@@ -327,7 +327,7 @@ public struct CanvasSizeEditorSection: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
                             .background(
-                                isSelected ? Color.cyan : Color.white.opacity(0.08),
+                                isSelected ? Studio.accent : Color.white.opacity(0.08),
                                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                             )
                     }

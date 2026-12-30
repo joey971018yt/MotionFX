@@ -14,6 +14,18 @@
 
 ---
 
+## [v2.0.0] - 2026-12-30
+- **PR**：[#13](https://github.com/joey971018yt/MotionFX/pull/13) · **建置**：Xcode 26 (Apple Silicon `arm64`)
+- **Release**：[v2.0.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.0)
+
+### 重大更新（UI 大改版＋蒙版與顏色遮罩）
+- **Studio Cobalt 全介面美術大改版**：新增集中式 `DesignTokens.swift`、`StudioMicroSlider.swift` 與 `StudioScrubField.swift`（水平拖曳微調、點擊鍵入精確數值、回轉箭頭重置），全面改用中性深灰面板與克制強調色，重構大廳、工作區、預覽窗、時間軸、檢視器與曲線／變速面板。
+- **Phase 1 — 特效蒙版與圖層蒙版系統**：新增 `MaskGeometry`、`MaskSelection`、`InspectorMaskSection`、`CanvasMaskEditorOverlay` 與 Metal `effect_mask_blend_kernel`。支援矩形／橢圓／自由路徑、反轉、羽化、擴張、不透明度與關鍵幀動畫；開啟「畫布編輯蒙版」可直接拖曳移動／縮放／旋轉與調羽化，並提供預覽窗透明棋盤格切換。
+- **Phase 2 — 新特效「顏色遮罩」與畫布吸管**：新增 `key.color_mask`（特效目錄擴充至 **46 款**、45 GPU 效果分支、46 Metal kernels）與 `color_mask_kernel`（透明遮罩／局部留色／黑白遮罩檢視／目標色替換），並新增 `CanvasEyedropper`（讀取特效前 3×3 像素透明加權平均）。
+- **MP4 匯出穩定性與測試補強**：修復音訊尾端長於視訊時末幀無法維持並加速 AAC 完成信號；補齊 `MaskTests`、`MaskRasterTests` 與 `VideoExportTests`（共 **69 項**單元測試全數通過）。
+
+---
+
 ## [v1.0.45] - 2026-12-30 (Build 45)
 - **發布時間**：2026-12-30 10:42 (UTC+8) · **PR**：[#12](https://github.com/joey971018yt/MotionFX/pull/12) · **Commit**：`f199af9` · **建置**：Xcode 26 (Apple Silicon `arm64`)
 - **Release**：[v1.0.45](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.45)

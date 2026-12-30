@@ -1,0 +1,95 @@
+#if os(macOS)
+import XCTest
+import EditorCore
+@preconcurrency import AVFoundation
+@preconcurrency import Metal
+@testable import MotionFXRender
+
+@MainActor
+final class VideoExportTests: XCTestCase {
+    // SwiftPM doesn't build the app's default.metallib. Compile the same compositor
+    // and effect sources for the host and exercise the real writer and decoder.
+    private func exporter() throws -> ExportBakeActor {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let shaders = root.appendingPathComponent("App/MotionFX/RenderEngineMetal/Shaders")
+        let source = try ["CommonTypes", "Compositor", "ExtendedEffects"].map {
+            try String(contentsOf: shaders.appendingPathComponent($0 + ".metal"), encoding: .utf8)
+                .replacingOccurrences(of: "#include \"CommonTypes.metal\"", with: "")
+        }.joined(separator: "\n")
+        let library = try device.makeLibrary(source: source, options: nil)
+        let renderer = try XCTUnwrap(RenderActor(device: device, library: library))
+        return try XCTUnwrap(ExportBakeActor(renderActor: renderer, device: device))
+    }
+
+    func testExportWithLongerAudioTrack() async throws {
+        try await verifyMovie(offset: 0, fps: 24, codec: .h264, expectedFrames: 360)
+    }
+
+    func testHEVCWithMaskAndLateClipAt8256Kbps() async throws {
+        try await verifyMovie(offset: 4.35, fps: 60, codec: .hevc, expectedFrames: 1161)
+    }
+
+    private func verifyMovie(offset: Double, fps: Double, codec: VideoCodecPreset, expectedFrames: Int) async throws {
+        let actor = try exporter()
+        let input = try XCTUnwrap(Bundle.module.url(forResource: "audio-tail", withExtension: "mp4", subdirectory: "Fixtures"))
+        let id = UUID()
+        let duration = RationalTime.fromSeconds(15 + offset)
+        let start = RationalTime.fromSeconds(offset)
+        var layer = Layer(name: "Audio tail", type: .video, inPoint: start, outPoint: duration, startTime: start,
+                          payload: .video(assetID: id, sourceDuration: .fromSeconds(15)))
+        if codec == .hevc {
+            layer.effects = [EffectInstance(effectID: "key.color_mask", isEffectMaskEnabled: true,
+                                            effectMasks: [MaskPath(geometry: .init(shape: .ellipse))])]
+        }
+        let comp = Composition(width: 128, height: 128, fps: fps, duration: duration,
+                               isMotionBlurEnabled: false, layers: [layer])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let settings = ExportSettings(width: 128, height: 128, fps: fps, codec: codec,
+                                      bitrateMode: .custom, customBitrateKbps: 8000, audioBitrate: .kbps256)
+        let stream = await actor.export(composition: comp, assetsByID: [:], assetURLs: [id: input],
+                                        settings: settings, outputURL: url)
+        var frames = 0
+        for await progress in stream { frames = progress.currentFrame }
+        if let failure = await actor.recentError {
+            XCTFail("Stopped after \(frames)/\(expectedFrames) frames: \(failure.localizedDescription)")
+            return
+        }
+        XCTAssertEqual(frames, expectedFrames)
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let video = try XCTUnwrap(tracks.first)
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        let audio = try XCTUnwrap(audioTracks.first)
+        let videoRange = try await video.load(.timeRange)
+        let audioRange = try await audio.load(.timeRange)
+        XCTAssertEqual(videoRange.duration.seconds, duration.seconds, accuracy: 0.05)
+        XCTAssertEqual(audioRange.duration.seconds, duration.seconds, accuracy: 0.05)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: video, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var count = 0
+        var last: CVPixelBuffer?
+        while let sample = output.copyNextSampleBuffer() {
+            last = CMSampleBufferGetImageBuffer(sample)
+            count += 1
+        }
+        XCTAssertEqual(reader.status, .completed)
+        XCTAssertEqual(count, expectedFrames)
+        // The fixture ends in red. Reject a black filler frame or a truncated stream.
+        let pixelBuffer = try XCTUnwrap(last)
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly), kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixelBuffer))
+        let center = base.advanced(by: CVPixelBufferGetBytesPerRow(pixelBuffer) * 64 + 4 * 64)
+            .assumingMemoryBound(to: UInt8.self)
+        XCTAssertGreaterThan(center[2], 180)
+        XCTAssertLessThan(center[1], 60)
+    }
+}
+#endif

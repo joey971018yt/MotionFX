@@ -32,6 +32,7 @@ public enum ExportError: Error, Sendable, LocalizedError {
     case pixelBufferPoolUnavailable
     case textureCacheUnavailable
     case textureConversionFailed
+    case frameProcessingFailed(frame: Int, total: Int, phase: String, reason: String)
     case appendFrameFailed(String)
     case finishWritingFailed(String)
     case cancelled
@@ -48,6 +49,8 @@ public enum ExportError: Error, Sendable, LocalizedError {
             return "無法建立 CVMetalTextureCache。"
         case .textureConversionFailed:
             return "無法將輸出 CVPixelBuffer 映射為 MTLTexture。"
+        case let .frameProcessingFailed(frame, total, phase, reason):
+            return "第 \(frame) / \(total) 幀在\(phase)時失敗：\(reason)"
         case .appendFrameFailed(let message):
             return "寫入視訊影格失敗：\(message)"
         case .finishWritingFailed(let message):
@@ -357,6 +360,7 @@ public actor ExportBakeActor {
         let startWallTime = CFAbsoluteTimeGetCurrent()
         var frameIndex = 0
         var audioCursorFrame = 0
+        var phase = "讀取素材"
 
         do {
             while frameIndex < totalFrames {
@@ -381,6 +385,7 @@ public actor ExportBakeActor {
                 var retainedInputTextures: [CVMetalTexture] = []
                 var visitedComps = Set<UUID>()
 
+                phase = "讀取素材"
                 try await collectActiveTextures(
                     for: composition,
                     allCompositions: allCompositions,
@@ -403,6 +408,7 @@ public actor ExportBakeActor {
                     upscaler: settings.upscaler
                 )
 
+                phase = "渲染畫面"
                 let pixelBuffer = try Self.dequeuePixelBuffer(from: adaptor)
                 let (outputCVTexture, destinationTexture) = try makeOutputMetalTexture(
                     from: pixelBuffer,
@@ -423,6 +429,7 @@ public actor ExportBakeActor {
                 )
                 withExtendedLifetime(retainedInputTextures) {}
 
+                phase = "寫入影像"
                 try await waitUntilReady(
                     videoInput: videoInput,
                     writer: writer,
@@ -441,6 +448,7 @@ public actor ExportBakeActor {
                     throw ExportError.appendFrameFailed(message)
                 }
 
+                phase = "寫入音訊"
                 // 交錯寫入音訊取樣緩衝區，保持 AVAssetWriter 影音時間軸同步。
                 if let audioInput, let mixedAudio, let audioFormatDesc {
                     let targetAudioFrame = Int(((Double(frameIndex + 1) / fps) * Double(Self.exportAudioSampleRate)).rounded())
@@ -481,7 +489,6 @@ public actor ExportBakeActor {
                     formatDescription: audioFormatDesc,
                     cursorFrame: &audioCursorFrame
                 )
-                audioInput.markAsFinished()
             }
 
             await writer.finishWriting()
@@ -500,6 +507,12 @@ public actor ExportBakeActor {
                 writer.cancelWriting()
             }
             CVMetalTextureCacheFlush(textureCache, 0)
+            if Task.isCancelled || error is CancellationError { throw ExportError.cancelled }
+            if let exportError = error as? ExportError, case .cancelled = exportError { throw exportError }
+            if frameIndex < totalFrames {
+                throw ExportError.frameProcessingFailed(frame: frameIndex + 1, total: totalFrames,
+                                                        phase: phase, reason: error.localizedDescription)
+            }
             throw error
         }
     }
@@ -992,6 +1005,7 @@ public actor ExportBakeActor {
         audioFormatDescription: CMAudioFormatDescription? = nil,
         audioCursorFrame: inout Int
     ) async throws {
+        var lastProgress = ContinuousClock.now
         while !videoInput.isReadyForMoreMediaData {
             if Task.isCancelled {
                 throw ExportError.cancelled
@@ -1004,6 +1018,7 @@ public actor ExportBakeActor {
                 throw ExportError.cancelled
             }
             if let audioInput, let mixedAudio, let audioFormatDescription {
+                let before = audioCursorFrame
                 let totalFrames = mixedAudio.count / Self.exportAudioChannels
                 try Self.pumpAudioChunks(
                     audioInput: audioInput,
@@ -1013,6 +1028,10 @@ public actor ExportBakeActor {
                     cursorFrame: &audioCursorFrame,
                     upToFrame: totalFrames
                 )
+                if audioCursorFrame > before { lastProgress = .now }
+            }
+            if lastProgress.duration(to: .now) > .seconds(60) {
+                throw ExportError.appendFrameFailed("等待視訊編碼器超過 60 秒，影音寫入均無進度。")
             }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
@@ -1417,6 +1436,10 @@ public actor ExportBakeActor {
         upToFrame: Int
     ) throws {
         let totalFrames = samples.count / exportAudioChannels
+        // The video input may be waiting for the audio track to signal EOF.
+        // Closing it here releases that backpressure even before the last video
+        // frame. Later pump calls must not append or mark it a second time.
+        guard cursorFrame < totalFrames else { return }
         let limitFrame = min(totalFrames, max(cursorFrame, upToFrame))
         while cursorFrame < limitFrame && audioInput.isReadyForMoreMediaData {
             let chunkFrames = min(exportAudioChunkFrames, limitFrame - cursorFrame)
@@ -1432,6 +1455,7 @@ public actor ExportBakeActor {
             }
             cursorFrame += chunkFrames
         }
+        if cursorFrame == totalFrames { audioInput.markAsFinished() }
     }
 
     private func drainAudioChunks(
@@ -1442,6 +1466,7 @@ public actor ExportBakeActor {
         cursorFrame: inout Int
     ) async throws {
         let totalFrames = samples.count / Self.exportAudioChannels
+        var lastProgress = ContinuousClock.now
         while cursorFrame < totalFrames {
             if Task.isCancelled {
                 throw ExportError.cancelled
@@ -1453,16 +1478,21 @@ public actor ExportBakeActor {
             if writer.status == .cancelled {
                 throw ExportError.cancelled
             }
-            if audioInput.isReadyForMoreMediaData {
-                try Self.pumpAudioChunks(
-                    audioInput: audioInput,
-                    writer: writer,
-                    samples: samples,
-                    formatDescription: formatDescription,
-                    cursorFrame: &cursorFrame,
-                    upToFrame: totalFrames
-                )
+            let before = cursorFrame
+            try Self.pumpAudioChunks(
+                audioInput: audioInput,
+                writer: writer,
+                samples: samples,
+                formatDescription: formatDescription,
+                cursorFrame: &cursorFrame,
+                upToFrame: totalFrames
+            )
+            if cursorFrame > before {
+                lastProgress = .now
             } else {
+                if lastProgress.duration(to: .now) > .seconds(60) {
+                    throw ExportError.appendFrameFailed("等待音訊編碼器超過 60 秒，音訊寫入無進度。")
+                }
                 try await Task.sleep(nanoseconds: 5_000_000)
             }
         }

@@ -20,6 +20,8 @@ public struct RenderContext {
     public let motionVectors: (any MTLTexture)?
     public let lutTextures: [String: SendableTextureBox]
     public let lutDomains: [String: LUTDomain]
+    var sampleRequest: CanvasSampleRequest?
+    var samplePatch: SendableTextureBox?
     public var borrowedTextures: [any MTLTexture] = []
 
     public init(
@@ -303,6 +305,26 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             }
             return try run("find_edges_kernel", Edges(width: value("width"), gain: value("gain"),
                                                       blend: percent("blend"), invert: params.bool("invert") ? 1 : 0))
+        case "key.color_mask":
+            struct ColorMask {
+                var target, replacement: SIMD4<Float>
+                var hue, saturation, brightness, softness, choke, despill, blend: Float
+                var space, mode, invert: Int32
+            }
+            let space = params.string("colorSpace")
+            let mode: Int32 = switch params.string("outputMode") {
+            case "colorIsolation": 1
+            case "mattePreview": 2
+            case "replaceTint": 3
+            default: 0
+            }
+            return try run("color_mask_kernel", ColorMask(
+                target: color("targetColor"), replacement: color("replaceColor"),
+                hue: value("hueTolerance") / 180, saturation: percent("satTolerance"),
+                brightness: percent("lumaTolerance"), softness: percent("softness"),
+                choke: value("choke"), despill: percent("despill"), blend: percent("blend"),
+                space: space == "rgb" ? 1 : (space == "chroma" ? 2 : 0),
+                mode: mode, invert: params.bool("invert") ? 1 : 0))
         case "stylize.threshold", "key.luma":
             struct Matte {
                 var threshold, softness, blend: Float
@@ -367,6 +389,26 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         default:
             return false
         }
+    }
+
+    func encodeSample(context: RenderContext, input: any MTLTexture, uv: Vec2) throws -> SendableTextureBox? {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 9, height: 9, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = [.shaderWrite]
+        guard let patch = context.device.makeTexture(descriptor: desc) else { return nil }
+        var coords = SIMD2(Float(uv.x), Float(uv.y))
+        try dispatchCompute(name: "picker_patch_kernel", context: context, textures: [input, patch],
+                            bytes: &coords, length: MemoryLayout<SIMD2<Float>>.stride)
+        return SendableTextureBox(patch)
+    }
+
+    func encodeEffectBlend(context: RenderContext, before: any MTLTexture, after: any MTLTexture,
+                           mask: (any MTLTexture)?, opacity: Float, output: any MTLTexture) throws {
+        struct Params { var opacity: Float; var hasMask: Int32 }
+        var p = Params(opacity: opacity, hasMask: mask == nil ? 0 : 1)
+        try dispatchCompute(name: "effect_mask_blend_kernel", context: context,
+                            textures: [before, after, mask ?? before, output],
+                            bytes: &p, length: MemoryLayout<Params>.stride)
     }
 
     /// 供 `RenderActor` 套用柵格化後的遮罩紋理（Premultiplied Alpha）。

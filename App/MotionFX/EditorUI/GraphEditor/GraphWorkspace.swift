@@ -45,7 +45,7 @@ struct GraphWorkspace: View {
                 }
             }
         }
-        .background(Color(red: 0.06, green: 0.065, blue: 0.085))
+        .background(Studio.base)
         .onAppear { store.pause() }
         .onDisappear { store.pause() }
     }
@@ -67,7 +67,7 @@ private struct GraphPreview: View {
                 Button { store.togglePlay() } label: {
                     Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
                         .frame(width: 36, height: 36)
-                        .background(Color.cyan.opacity(0.2), in: Circle())
+                        .background(Studio.accent.opacity(0.2), in: Circle())
                 }
                 .keyboardShortcut(.space, modifiers: [])
                 .accessibilityLabel(store.isPlaying ? "暫停" : "播放")
@@ -77,7 +77,7 @@ private struct GraphPreview: View {
                 .accessibilityLabel("下一格")
                 Text(store.currentTimecodeFormatted)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(Studio.accent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
