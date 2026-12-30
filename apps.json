@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.5.0",
+          "buildVersion": "74",
+          "date": "2026-12-30T17:55:01Z",
+          "localizedDescription": "點「＋」→「文字」立即建立並選取文字圖層，自動開啟屬性面板，直接在畫布顯示預設文字。 在屬性面板直接輸入多行字幕、切換或匯入字體、調整字級、顏色、描邊及位置。畫布即時更新，不必再按「套用」。（Xcode 27.3 Apple Silicon，build 74，commit 9187c10，發布 Run 52807234497）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.5.0/MotionFX-unsigned.ipa",
+          "size": 23065671,
+          "sha256": "0e77323ecd0633ca2913e8e7b68b6c4a39922707ed13a94feb1fca099cf954d2",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.4.0",
           "buildVersion": "73",
           "date": "2026-12-30T17:41:04Z",
@@ -231,13 +241,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.4.0 已發布",
-      "identifier": "motionfx-2.4.0-32ff7ca",
-      "caption": "「＋」→「文字（字幕）」可從播放頭加入多行字幕，預設 3 秒。選取後可在「屬性」修改文字、字體、字級、顏色、黑色描邊及位置。 文字圖層可單獨套用特效、蒙版和關鍵幀。分割片段時保留字體與樣式。（commit 32ff7ca）",
-      "date": "2026-12-30T17:41:04Z",
+      "title": "MotionFX v2.5.0 已發布",
+      "identifier": "motionfx-2.5.0-9187c10",
+      "caption": "點「＋」→「文字」立即建立並選取文字圖層，自動開啟屬性面板，直接在畫布顯示預設文字。 在屬性面板直接輸入多行字幕、切換或匯入字體、調整字級、顏色、描邊及位置。畫布即時更新，不必再按「套用」。（commit 9187c10）",
+      "date": "2026-12-30T17:55:01Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.4.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
