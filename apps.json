@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.25",
+          "buildVersion": "25",
+          "date": "2026-12-30T03:49:22Z",
+          "localizedDescription": "放大特效與 Transform 的關鍵幀／曲線按鈕觸控熱區，修正曲線／變速面板未拉開時字體重疊。 重構曲線編輯器三步式關鍵幀互動，並於主時間軸上方新增 `< / ＋關鍵幀 / >` 快速控制組。（Xcode 26 Apple Silicon，build 25，commit d719c74，CI Run 52483616672）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v1.0.25/MotionFX-unsigned.ipa",
+          "size": 4763453,
+          "sha256": "3831811ca6020b01d8416f199dcc73b9768b8789d96f5d790f715b79a1672495",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.22",
           "buildVersion": "22",
           "date": "2026-12-30T03:48:50Z",
@@ -79,13 +89,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.22 已發布",
-      "identifier": "motionfx-1.0.22-572efdb",
-      "caption": "擴充 16 款特效的可自訂參數並同步更新 6 個 Metal Shader（維持 29 個內建特效 ID 向下相容）。 支援 AE 級全屬性關鍵幀（含 Transform 9 通道與旋轉錨點、特效各參數分量）、自動插幀與特效堆疊排序／複製／重置。（commit 572efdb）",
-      "date": "2026-12-30T03:48:50Z",
+      "title": "MotionFX v1.0.25 已發布",
+      "identifier": "motionfx-1.0.25-d719c74",
+      "caption": "放大特效與 Transform 的關鍵幀／曲線按鈕觸控熱區，修正曲線／變速面板未拉開時字體重疊。 重構曲線編輯器三步式關鍵幀互動，並於主時間軸上方新增 `< / ＋關鍵幀 / >` 快速控制組。（commit d719c74）",
+      "date": "2026-12-30T03:49:22Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.22",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.25",
       "appID": "com.motionfx.editor",
       "notify": true
     }
