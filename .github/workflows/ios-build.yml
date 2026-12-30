@@ -9,20 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  stop-legacy-build:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel the pending pre-migration Xcode run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run="repos/$GITHUB_REPOSITORY/actions/runs/52765931864"
-          if [ "$(gh api "$run" --jq .status)" != completed ]; then
-            gh api -X POST "$run/cancel"
-          fi
   static-checks:
     runs-on: ubuntu-latest
     steps:

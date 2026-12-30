@@ -97,7 +97,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.meta.outputs.run_id }}
           TARGET: ${{ steps.meta.outputs.target }}
-          INPUT_NOTES: ${{ inputs.notes }}
           RELEASE_TAG: ${{ steps.ipa.outputs.release_tag }}
           APP_VERSION: ${{ steps.ipa.outputs.version }}
           APP_BUILD: ${{ steps.ipa.outputs.build }}
@@ -182,17 +181,11 @@ jobs:
       - name: Create or update versioned GitHub Release with direct .ipa file
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_MARK_LATEST: ${{ inputs.mark_latest }}
           RELEASE_TAG: ${{ steps.ipa.outputs.release_tag }}
           TARGET: ${{ steps.meta.outputs.target }}
           APP_VERSION: ${{ steps.ipa.outputs.version }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_MARK_LATEST" = "false" ]; then
-            LATEST_FLAG="--latest=false"
-          else
-            LATEST_FLAG="--latest"
-          fi
+          LATEST_FLAG="--latest"
           TITLE="MotionFX v${APP_VERSION} (Unsigned IPA)"
           if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             EXISTING_IPAS="$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep '\.ipa$' || true)"
