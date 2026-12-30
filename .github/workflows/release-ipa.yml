@@ -45,15 +45,6 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
 
     steps:
-      - name: Checkout repository (for CHANGELOG.md)
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
-          sparse-checkout: |
-            CHANGELOG.md
-          sparse-checkout-cone-mode: false
-
       - name: Determine source run and target commit
         id: meta
         env:
@@ -159,6 +150,7 @@ jobs:
           IPA_SHA256: ${{ steps.ipa.outputs.sha256 }}
         run: |
           SHORT_SHA="$(echo "$TARGET" | cut -c1-7)"
+          gh api "repos/${GITHUB_REPOSITORY}/contents/CHANGELOG.md?ref=main" -H "Accept: application/vnd.github.raw" > CHANGELOG.md 2>/dev/null || rm -f CHANGELOG.md
           COMMIT_SUBJECT="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TARGET}" --jq '.commit.message | split("\n")[0]' 2>/dev/null || echo "")"
           python3 - "$GITHUB_OUTPUT" "$COMMIT_SUBJECT" <<'PY'
           import datetime, os, pathlib, re, sys
@@ -263,12 +255,15 @@ jobs:
               --notes-file release_notes.md \
               -R "$GITHUB_REPOSITORY"
           else
-            gh release create "$RELEASE_TAG" release_assets/*.ipa \
+            if ! gh release create "$RELEASE_TAG" release_assets/*.ipa \
               -R "$GITHUB_REPOSITORY" \
               --target "$TARGET" \
               "$LATEST_FLAG" \
               --title "$TITLE" \
-              --notes-file release_notes.md
+              --notes-file release_notes.md; then
+              echo "DIAGNOSTIC: gh release create failed for $RELEASE_TAG (target=$TARGET, latest=$LATEST_FLAG)" >&2
+              exit 1
+            fi
           fi
 
       - name: Update BariStore / AltStore apps.json on altsource branch
