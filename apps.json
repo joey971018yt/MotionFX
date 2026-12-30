@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.22",
+          "buildVersion": "22",
+          "date": "2026-12-30T03:48:50Z",
+          "localizedDescription": "擴充 16 款特效的可自訂參數並同步更新 6 個 Metal Shader（維持 29 個內建特效 ID 向下相容）。 支援 AE 級全屬性關鍵幀（含 Transform 9 通道與旋轉錨點、特效各參數分量）、自動插幀與特效堆疊排序／複製／重置。（Xcode 26 Apple Silicon，build 22，commit 572efdb，CI Run 52464794981）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v1.0.22/MotionFX-unsigned.ipa",
+          "size": 4435636,
+          "sha256": "1778625623b0cd5cc89a8874108890398f209b0a2aec6102d358f4a6034e020c",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.18",
           "buildVersion": "18",
           "date": "2026-12-30T03:48:28Z",
@@ -69,13 +79,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.18 已發布",
-      "identifier": "motionfx-1.0.18-b68142b",
-      "caption": "將縮放基準點固定為「素材中心點」（不可更改）。 新增可自訂旋轉錨點（預設素材中心點，附解鎖開關、拉桿、手動輸入、預覽窗手指拖曳與不隨畫面旋轉的延伸虛線準星）。（commit b68142b）",
-      "date": "2026-12-30T03:48:28Z",
+      "title": "MotionFX v1.0.22 已發布",
+      "identifier": "motionfx-1.0.22-572efdb",
+      "caption": "擴充 16 款特效的可自訂參數並同步更新 6 個 Metal Shader（維持 29 個內建特效 ID 向下相容）。 支援 AE 級全屬性關鍵幀（含 Transform 9 通道與旋轉錨點、特效各參數分量）、自動插幀與特效堆疊排序／複製／重置。（commit 572efdb）",
+      "date": "2026-12-30T03:48:50Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.18",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.22",
       "appID": "com.motionfx.editor",
       "notify": true
     }
