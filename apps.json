@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.1.0",
+          "buildVersion": "56",
+          "date": "2026-12-30T06:32:02Z",
+          "localizedDescription": "移除預設「主背景圖層」：新建專案不再自動加入無用的「主背景圖層」，並於空時間軸顯示簡潔引導提示。 修正圖層上下順序邏輯（AE 標準由上而下堆疊）：新圖層改為插入 `layers[0]`（時間軸最上方），且 `RenderActor` 改以 `comp.layers.reversed()` 由底層畫至頂層，確保時間軸最上方圖層永遠位於畫面最前景，調整圖層…（Xcode 26 Apple Silicon，build 56，commit b705fa8，CI Run 52694583429）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.1.0/MotionFX-unsigned.ipa",
+          "size": 4818471,
+          "sha256": "b474f3ee582243e8f48edf43b876e0655f17380f589fbf31dff94626d2d65f7a",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.0.1",
           "buildVersion": "54",
           "date": "2026-12-30T06:07:59Z",
@@ -179,13 +189,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.0.1 已發布",
-      "identifier": "motionfx-2.0.1-6193e00",
-      "caption": "替換全新 MotionFX App Icon：更新 `AppIcon-1024.png`（不透明 RGB 1024×1024 PNG），並修改發布流程使 BariStore / AltStore 來源圖示（`altsource/icon.png`）每次發布自動由真實 AppIcon 縮放同步。 修復 RIFE 光流補幀模型下載卡在 0%：將無效的佔位網…（commit 6193e00）",
-      "date": "2026-12-30T06:07:59Z",
+      "title": "MotionFX v2.1.0 已發布",
+      "identifier": "motionfx-2.1.0-b705fa8",
+      "caption": "移除預設「主背景圖層」：新建專案不再自動加入無用的「主背景圖層」，並於空時間軸顯示簡潔引導提示。 修正圖層上下順序邏輯（AE 標準由上而下堆疊）：新圖層改為插入 `layers[0]`（時間軸最上方），且 `RenderActor` 改以 `comp.layers.reversed()` 由底層畫至頂層，確保時間軸最上方圖層永遠位於畫面最前景，調整圖層…（commit b705fa8）",
+      "date": "2026-12-30T06:32:02Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.1",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.1.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
