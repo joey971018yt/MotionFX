@@ -302,7 +302,7 @@ jobs:
             || rm -f ../app_icon_1024.png
 
           python3 - <<'PY'
-          import datetime, json, os, pathlib, shutil, struct, subprocess, zlib
+          import datetime, json, os, pathlib, plistlib, shutil, struct, subprocess, zipfile, zlib
 
           repo = os.environ["GITHUB_REPOSITORY"]
           owner = repo.split("/")[0]
@@ -311,6 +311,9 @@ jobs:
           short_sha = target[:7]
           run_id = os.environ["RUN_ID"]
           filename = os.environ["IPA_FILENAME"]
+          with zipfile.ZipFile(pathlib.Path("../release_assets") / filename) as ipa:
+              info = plistlib.loads(ipa.read("Payload/MotionFX.app/Info.plist"))
+          privacy = {k: v for k, v in info.items() if k.startswith("NS") and k.endswith("UsageDescription") and isinstance(v, str)}
           version = os.environ["APP_VERSION"]
           build = os.environ["APP_BUILD"]
           bundle_id = os.environ["BUNDLE_ID"]
@@ -459,7 +462,7 @@ jobs:
                       "versions": versions,
                       "appPermissions": {
                           "entitlements": [],
-                          "privacy": {},
+                          "privacy": privacy,
                       },
                   }
               ],
