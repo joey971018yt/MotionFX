@@ -97,6 +97,12 @@ public struct EditorWorkspaceView: View {
                 }
             }
         }
+        .onChange(of: store.editingMask) { _, selection in
+            if selection != nil { showLandscapeInspectorSheet = false }
+        }
+        .onChange(of: store.pickerTarget) { _, target in
+            if target != nil { showLandscapeInspectorSheet = false }
+        }
         .onChange(of: store.activeSheet) { _, sheet in
             if sheet == .graphEditor || sheet == .velocityEditor { showLandscapeInspectorSheet = false }
         }
@@ -154,7 +160,7 @@ public struct EditorWorkspaceView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .frame(minHeight: 28)
                     .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Color.white.opacity(0.16), lineWidth: 0.75))
                 }
@@ -176,7 +182,7 @@ public struct EditorWorkspaceView: View {
                     store.undo()
                 } label: {
                     Image(systemName: "arrow.uturn.backward")
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 28)
                 }
                 .disabled(!store.canUndo)
                 .buttonStyle(.plain)
@@ -186,7 +192,7 @@ public struct EditorWorkspaceView: View {
                     store.redo()
                 } label: {
                     Image(systemName: "arrow.uturn.forward")
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 28)
                 }
                 .disabled(!store.canRedo)
                 .buttonStyle(.plain)
@@ -198,7 +204,7 @@ public struct EditorWorkspaceView: View {
                     Image(systemName: "plus")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.white)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 28)
                         .background(Studio.panel, in: Circle())
                 }
                 .accessibilityLabel("匯入素材或新增圖層")
@@ -248,7 +254,7 @@ public struct EditorWorkspaceView: View {
                         .disabled(store.selectedLayer == nil)
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .frame(width: 30, height: 30)
+                            .frame(width: 28, height: 28)
                             .background(Studio.panel, in: Circle())
                     }
                 } else {
@@ -259,7 +265,7 @@ public struct EditorWorkspaceView: View {
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 28)
                             .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
                     .buttonStyle(.plain)
@@ -271,7 +277,7 @@ public struct EditorWorkspaceView: View {
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 28)
                             .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
 
@@ -284,7 +290,7 @@ public struct EditorWorkspaceView: View {
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(store.selectedLayer?.isMotionBlurEnabled == true ? Studio.accent : Color.secondary)
                             .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 28)
                             .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
                     .buttonStyle(.plain)
@@ -296,7 +302,7 @@ public struct EditorWorkspaceView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(store.upscalerConfig.splitCompareEnabled ? Studio.accent : Color.white)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 28)
                             .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
                     .buttonStyle(.plain)
@@ -326,7 +332,7 @@ public struct EditorWorkspaceView: View {
                         .disabled(store.selectedLayer == nil)
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .frame(width: 30, height: 30)
+                            .frame(width: 28, height: 28)
                             .background(Studio.panel, in: Circle())
                     }
                 }
@@ -338,7 +344,7 @@ public struct EditorWorkspaceView: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.black)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .frame(minHeight: 28)
                         .background(Studio.accent, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                 }
                 .buttonStyle(.plain)
@@ -526,9 +532,12 @@ public struct EditorWorkspaceView: View {
 
             Spacer()
 
-            Text("\(store.currentTimecodeFormatted) / \(store.durationTimecodeFormatted)")
-                .font(.caption.monospacedDigit().weight(.medium))
-                .foregroundStyle(Color.white.opacity(0.88))
+            HStack(spacing: 4) {
+                Text(store.currentTimecodeFormatted).foregroundStyle(Studio.primary)
+                Text("/ " + store.durationTimecodeFormatted).foregroundStyle(Studio.secondary)
+            }
+            .font(.system(size: 14, weight: .medium).monospacedDigit())
+            .lineLimit(1).minimumScaleFactor(0.7)
 
             Spacer()
 
@@ -891,10 +900,10 @@ public struct EditorWorkspaceView: View {
             Rectangle()
                 .fill(isResizingInspector ? Studio.accent.opacity(0.18) : Color.white.opacity(0.03))
             Rectangle()
-                .fill(isResizingInspector ? Studio.accent.opacity(0.75) : Color.white.opacity(0.10))
+                .fill(isResizingInspector ? Studio.accent : Studio.strong)
                 .frame(width: 1)
             RoundedRectangle(cornerRadius: Studio.radiusControl)
-                .fill(isResizingInspector ? Studio.accent : Color.white.opacity(0.38))
+                .fill(isResizingInspector ? Studio.accent : Color.clear)
                 .frame(width: 3, height: 32)
         }
         .frame(width: 12)
@@ -936,10 +945,10 @@ public struct EditorWorkspaceView: View {
             Rectangle()
                 .fill(isResizingTimeline ? Studio.accent.opacity(0.18) : Color.white.opacity(0.03))
             Rectangle()
-                .fill(isResizingTimeline ? Studio.accent.opacity(0.75) : Color.white.opacity(0.10))
+                .fill(isResizingTimeline ? Studio.accent : Studio.strong)
                 .frame(height: 1)
             RoundedRectangle(cornerRadius: Studio.radiusControl)
-                .fill(isResizingTimeline ? Studio.accent : Color.white.opacity(0.38))
+                .fill(isResizingTimeline ? Studio.accent : Color.clear)
                 .frame(width: 36, height: 3.5)
         }
         .frame(height: 14)

@@ -66,7 +66,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
             snapshot.composition.height != context.coordinator.snapshot.composition.height
         if context.coordinator.sample?.id != sample?.id {
             context.coordinator.sample = sample
-            context.coordinator.pendingReset = true
+            if sample != nil { context.coordinator.pendingReset = true }
         }
         if context.coordinator.checker != showTransparency {
             context.coordinator.checker = showTransparency
@@ -841,7 +841,7 @@ public struct MetalCanvasView: View {
         return Canvas { context, canvasSize in
             for guide in guides {
                 let isCenter = (guide.kind == .centerX || guide.kind == .centerY)
-                let color = isCenter ? Studio.keyframe : Studio.accent
+                let color = Studio.accent
                 var line = Path()
                 switch guide.axis {
                 case .vertical:
@@ -854,9 +854,9 @@ public struct MetalCanvasView: View {
                     line.addLine(to: CGPoint(x: canvasSize.width, y: y))
                 }
                 let style = isCenter
-                    ? StrokeStyle(lineWidth: 1.5, dash: [6, 4])
-                    : StrokeStyle(lineWidth: 2.0)
-                context.stroke(line, with: .color(color.opacity(0.95)), style: style)
+                    ? StrokeStyle(lineWidth: 0.75, dash: [6, 4])
+                    : StrokeStyle(lineWidth: 0.75)
+                context.stroke(line, with: .color(color.opacity(0.76)), style: style)
             }
         }
         .frame(width: size.width, height: size.height)

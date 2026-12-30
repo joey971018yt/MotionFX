@@ -57,20 +57,9 @@ extension EditorStore {
         sampleRequest = nil
         samplePatch = colors
         pickedColor = nil
-        guard colors.count == 81, let layer = selectedLayer, layer.id == request.target.layerID,
+        guard let color = CanvasColorSample.average(colors),
+              let layer = selectedLayer, layer.id == request.target.layerID,
               !layer.isLocked, playheadTime - layer.startTime == request.localTime else { return }
-        var sum = Vec2.zero
-        var blue = 0.0, weight = 0.0
-        for y in 3...5 {
-            for x in 3...5 {
-                let c = colors[y*9+x]
-                sum = sum + Vec2(x: c.r, y: c.g) * c.a
-                blue += c.b * c.a
-                weight += c.a
-            }
-        }
-        guard weight > 0 else { return }
-        let color = RGBA(r: sum.x/weight, g: sum.y/weight, b: blue/weight, a: 1)
         pickedColor = color
         if request.commit {
             updateEffectParameter(layerID: layer.id, effectID: request.target.effectID,
@@ -93,7 +82,7 @@ private struct PickerLoupe: View {
                     let rect = CGRect(x: CGFloat(i%9)*d, y: CGFloat(i/9)*d, width: d+0.5, height: d+0.5)
                     context.fill(Path(rect), with: .color(Color(red: c.r, green: c.g, blue: c.b, opacity: c.a)))
                 }
-                context.stroke(Path(CGRect(x: 16, y: 16, width: 16, height: 16)), with: .color(.white))
+                context.stroke(Path(CGRect(x: 16, y: 16, width: 16, height: 16)), with: .color(.white), lineWidth: 1)
             }.frame(width: 48, height: 48)
             if let color {
                 Text(String(format: "#%02X%02X%02X", Int((color.r*255).rounded()),

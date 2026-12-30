@@ -77,3 +77,25 @@ private struct StudioToolStyle: ButtonStyle {
             .overlay(shape.stroke(active ? Studio.accent : Color.clear, lineWidth: 1))
     }
 }
+
+enum StudioGrid {
+    static func draw(in rect: CGRect, seconds: Double, context: inout GraphicsContext) {
+        for i in 1..<16 {
+            let fraction = CGFloat(i) / 16
+            let x = rect.minX + fraction * rect.width
+            let y = rect.minY + fraction * rect.height
+            var lines = Path()
+            lines.move(to: CGPoint(x: x, y: rect.minY))
+            lines.addLine(to: CGPoint(x: x, y: rect.maxY))
+            lines.move(to: CGPoint(x: rect.minX, y: y))
+            lines.addLine(to: CGPoint(x: rect.maxX, y: y))
+            let major = i.isMultiple(of: 4)
+            context.stroke(lines, with: .color(major ? Studio.strong : Studio.subtle), lineWidth: major ? 1 : 0.5)
+            if major && (rect.width > 200 || i == 8) {
+                let label = Text(String(format: "%.2fs", seconds * Double(fraction)))
+                    .font(Studio.number).foregroundColor(Studio.secondary)
+                context.draw(label, at: CGPoint(x: x, y: rect.maxY - 2), anchor: .bottom)
+            }
+        }
+    }
+}

@@ -2283,14 +2283,14 @@ private func drawCurveCanvas(
     toCanvas: (Double, Double) -> CGPoint,
     speedToCanvas: (Double, Double) -> CGPoint
 ) {
-    // 網格線
-    for i in 0...4 {
-        let f = CGFloat(i) / 4.0
-        let gx = plotRect.minX + f * plotRect.width
-        var vLine = Path()
-        vLine.move(to: CGPoint(x: gx, y: plotRect.minY))
-        vLine.addLine(to: CGPoint(x: gx, y: plotRect.maxY))
-        context.stroke(vLine, with: .color(.white.opacity(0.08)), lineWidth: 1)
+    StudioGrid.draw(in: plotRect, seconds: dt, context: &context)
+    if graphMode == .value {
+        for tick in 1...3 {
+            let f = Double(tick) / 4
+            let value = (seg?.startValue ?? 0) + dv * f
+            let label = Text(String(format: "%.3g", value)).font(Studio.number).foregroundColor(Studio.secondary)
+            context.draw(label, at: CGPoint(x: 4, y: toCanvas(0, f).y), anchor: .leading)
+        }
     }
 
     if graphMode == .value {
@@ -2375,7 +2375,7 @@ private func drawCurveCanvas(
             var linePath = Path()
             linePath.move(to: start)
             linePath.addLine(to: end)
-            context.stroke(linePath, with: .color(.mint), lineWidth: 2.6)
+            context.stroke(linePath, with: .color(Studio.accent), lineWidth: 2)
 
         case .hold:
             let start = speedToCanvas(0, 0)
@@ -2403,7 +2403,7 @@ private func drawCurveCanvas(
                 }
                 fillPath.closeSubpath()
                 context.fill(fillPath, with: .color(Color.mint.opacity(0.18)))
-                context.stroke(linePath, with: .color(.mint), lineWidth: 2.6)
+                context.stroke(linePath, with: .color(Studio.accent), lineWidth: 2)
             }
 
             let s0 = speedToCanvas(0, speedHandles.outSpeed)

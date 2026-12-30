@@ -15,6 +15,13 @@ let package = Package(
         .library(name: "PresetArchive", targets: ["PresetArchive"])
     ],
     targets: [
+        .target(
+            name: "MaskRaster", dependencies: ["CurveMath", "EditorCore"],
+            path: "App/MotionFX/RenderEngineMetal/Core",
+            exclude: ["EffectKernelProtocol.swift", "RenderActor.swift"]
+        ),
+        .testTarget(name: "MaskRasterTests", dependencies: ["MaskRaster", "EditorCore"],
+                    path: "Tests/MaskRasterTests"),
         // Exercise the app's actual picker staging and AVFoundation export on macOS CI.
         .target(
             name: "MediaImport",

@@ -309,6 +309,7 @@ private struct SpeedPlotLines: View {
         let peaks = audio.map { store.waveform(for: $0) } ?? []
         Canvas { context, size in
             let w = size.width, h = size.height
+            StudioGrid.draw(in: CGRect(origin: .zero, size: size), seconds: graph.layer.outputSpan, context: &context)
             if let audio, !peaks.isEmpty {
                 var bars = Path()
                 for i in peaks.indices {
@@ -319,7 +320,7 @@ private struct SpeedPlotLines: View {
                     bars.move(to: CGPoint(x: x, y: h/2 - dy))
                     bars.addLine(to: CGPoint(x: x, y: h/2 + dy))
                 }
-                context.stroke(bars, with: .color(.teal.opacity(0.36)), lineWidth: 2)
+                context.stroke(bars, with: .color(Studio.secondary.opacity(0.36)), lineWidth: 2)
             }
             for beat in beats {
                 let x = w * CGFloat(graph.progress(beat.time))
@@ -332,7 +333,7 @@ private struct SpeedPlotLines: View {
                 line.move(to: CGPoint(x: 0, y: y))
                 line.addLine(to: CGPoint(x: w, y: y))
                 context.stroke(line, with: .color(.white.opacity(0.34)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                let label = Text(String(format: "%.3g", v) + graph.unit).font(.caption2).foregroundColor(.secondary)
+                let label = Text(String(format: "%.3g", v) + graph.unit).font(Studio.number).foregroundColor(Studio.secondary)
                 context.draw(label, at: CGPoint(x: 10, y: y - 2), anchor: .bottomLeading)
             }
             var line = Path()

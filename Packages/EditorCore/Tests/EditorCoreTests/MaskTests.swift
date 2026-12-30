@@ -82,3 +82,19 @@ final class MaskTests: XCTestCase {
         XCTAssertTrue(masks().isEmpty)
     }
 }
+
+extension MaskTests {
+    func testPickerUsesOnlyCenterNineAndWeightsAlpha() throws {
+        XCTAssertNil(CanvasColorSample.average([]))
+        var colors = [RGBA](repeating: .clear, count: 81)
+        colors[0] = .white
+        XCTAssertNil(CanvasColorSample.average(colors))
+        colors[30] = RGBA(r: 1, g: 0, b: 0, a: 1)
+        colors[50] = RGBA(r: 0, g: 0, b: 1, a: 0.5)
+        let c = try XCTUnwrap(CanvasColorSample.average(colors))
+        XCTAssertEqual(c.r, 2.0/3, accuracy: 1e-6)
+        XCTAssertEqual(c.g, 0)
+        XCTAssertEqual(c.b, 1.0/3, accuracy: 1e-6)
+        XCTAssertEqual(c.a, 1)
+    }
+}

@@ -1441,42 +1441,23 @@ private struct TimelineTrackRowView: View {
                         .lineLimit(1)
                         .foregroundStyle(.white.opacity(layer.isEnabled ? 0.92 : 0.45))
 
+                    Spacer(minLength: 4)
                     if layer.supportsReverse && layer.isReversed {
                         StudioBadge(text: "倒放")
                     }
 
                     if layer.transform.flipHorizontal || layer.transform.flipVertical {
-                        Text("反轉")
-                            .font(.system(size: 8, weight: .bold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Color.teal.opacity(0.32), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
-                            .foregroundStyle(.teal)
+                        StudioBadge(text: "反轉")
                     }
 
                     if !layer.transform.crop.isZero {
-                        Text("裁切")
-                            .font(.system(size: 8, weight: .bold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Studio.keyframe.opacity(0.28), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
-                            .foregroundStyle(.yellow)
+                        StudioBadge(text: "裁切")
                     }
 
                     if layer.frameInterpolation.mode == .rife {
-                        Text(isBaked ? "RIFE 已烘焙" : "RIFE")
-                            .font(.system(size: 8, weight: .bold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background((isBaked ? Color.green : Color.orange).opacity(0.32), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
-                            .foregroundStyle(isBaked ? .green : .orange)
+                        StudioBadge(text: isBaked ? "RIFE 已烘焙" : "RIFE")
                     } else if layer.frameInterpolation.mode == .metalFX2x {
-                        Text("MFX 2x")
-                            .font(.system(size: 8, weight: .bold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Studio.accent.opacity(0.28), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
-                            .foregroundStyle(Studio.accent)
+                        StudioBadge(text: "MFX 2x")
                     }
 
                     if !keyframeClusters.isEmpty {
@@ -1487,7 +1468,6 @@ private struct TimelineTrackRowView: View {
                             .background(Studio.keyframe.opacity(0.26), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                             .foregroundStyle(Studio.keyframe)
                     }
-                    Spacer(minLength: 4)
                 }
                 .padding(.horizontal, (!layer.isLocked && (isSelected || isTrimming)) ? 12 : 8)
                 .frame(maxHeight: .infinity, alignment: .center)
