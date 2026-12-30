@@ -712,6 +712,51 @@ public final class EditorStore {
         scheduleAutoSave()
     }
 
+    public func saveTextLayer(id: UUID?, content: String, fontName: String, fontSize: Double,
+                              color: RGBA, style: TextLayerStyle) {
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let title = "文字：" + text.prefix(32).replacingOccurrences(of: "\n", with: " ")
+        let payload = LayerPayload.text(content: text, fontName: fontName, fontSize: fontSize, color: color)
+        if let id {
+            let changed = document.mutate(label: "編輯文字") { project in
+                guard let c = Self.activeCompositionIndex(in: project),
+                      let i = project.compositions[c].layers.firstIndex(where: {
+                          $0.id == id && $0.type == .text && !$0.isLocked
+                      }) else { return }
+                project.compositions[c].layers[i].name = title
+                project.compositions[c].layers[i].payload = payload
+                project.compositions[c].layers[i].textStyle = style
+            }
+            guard changed else { return }
+            documentRevision &+= 1
+            syncCurrentProjectInLobby()
+            scheduleAutoSave()
+        } else {
+            let end = activeComposition.duration
+            let start = playheadTime < end ? playheadTime : max(.zero, end - .fromSeconds(3))
+            let layer = Layer(name: title, type: .text, inPoint: start, outPoint: min(end, start + .fromSeconds(3)),
+                              startTime: start, payload: payload, textStyle: style)
+            addLayer(layer)
+            seek(to: start)
+            inspectorTab = .properties
+        }
+    }
+
+    public func importProjectFont(from url: URL) async throws -> AssetReference {
+        let projectID = project.id
+        let (asset, localURL) = try await storage.importAssetFile(from: url, kind: .font, projectID: projectID)
+        guard !Task.isCancelled, project.id == projectID else {
+            try? FileManager.default.removeItem(at: localURL)
+            throw CancellationError()
+        }
+        document.mutate(label: "匯入字體") { $0.assets.append(asset) }
+        documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+        return asset
+    }
+
     public func splitSelectedLayer() {
         guard let layerID = selectedLayerID else { return }
         if let createdID = document.splitLayer(id: layerID, at: playheadTime) {

@@ -74,6 +74,10 @@ private struct InspectorPropertiesTabView: View {
 
     var body: some View {
         if let layer = store.selectedLayer {
+            if layer.type == .text {
+                TextLayerInspector(store: store, layer: layer)
+                    .id(layer.id)
+            }
             StudioSectionHeader(title: "片段時間", expanded: $timing)
             if timing { InspectorLayerTimingCard(store: store, layer: layer) }
 

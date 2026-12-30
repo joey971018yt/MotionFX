@@ -196,6 +196,7 @@ public final class EditorDocument {
                 masks: original.masks,
                 effects: original.effects,
                 payload: original.payload,
+                textStyle: original.textStyle,
                 isReversed: original.isReversed
             )
             proj.compositions[cIdx].layers[lIdx] = firstHalf

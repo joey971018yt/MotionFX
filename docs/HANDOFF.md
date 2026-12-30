@@ -1,6 +1,6 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 22:26 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.3.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2026-12-31 01:37 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.3.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
@@ -50,6 +50,13 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2026-12-31 01:37 (UTC+8) — Codex（本地 macOS / Apple M3）
+- **狀態**：基準 `7946a3a`。文字圖層與字幕已在本機完成，尚未提交或發布，線上仍為 v2.3.0。
+- **操作**：＋ → 文字（字幕），選取後從屬性編輯文字與字體，從特效面板套用圖層效果。預設從播放頭開始 3 秒、下方白字黑邊。支援多行、位置、字級、顏色、TTF／OTF 專案字體。詳見 README.md。
+- **實作**：`TextLayerEditor.swift`、Workspace、Inspector 與 EditorStore 共用新增及編輯流程。LayerModels 新增可選 textStyle，舊資料維持置中無描邊，UndoHistory 分割時保留樣式。ProjectStorage 驗證本機字體，LayerTextureGenerator 以 Core Text 讀取字型並共用排版，限制文字紋理快取。內建 Noto Sans TC、Noto Serif TC 及兩份 OFL 授權位於 `App/MotionFX/Resources/Fonts/`，提交時須包含新檔。
+- **驗證**：本機 SwiftPM 91/91 通過，涵蓋舊資料、分割、字體匯入與重開、無效檔案、字幕位置、字體切換、反相特效保持背景。Xcode 27.3 iOS Release 未簽名建置成功。已逐一比對 App 內兩個 TTF 及兩份授權與原檔一致。
+- **待驗收**：iPhone／iPad 實測輸入、外部 OTF、時間軸剪輯、套用特效與實際影片匯出。匯入字體僅供當前專案使用，未加入跨專案字體庫。若後續發布，須以二進位上傳兩個 TTF，勿以文字讀取。
 
 #### 2026-12-30 22:26 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.3.0）
 - **狀態**：`858294d` → `1bb968a` → `21004bf`，下列時間軸與特效調整改版已發布。README.md 新增 BariStore 設定、來源、安裝與更新教學。

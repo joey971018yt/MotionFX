@@ -40,6 +40,15 @@ baristore open sourceapp https://raw.githubusercontent.com/joey971018yt/MotionFX
 
 ---
 
+## 文字圖層與字幕
+
+1. 將播放頭移到字幕起點，選「＋」→「文字（字幕）」。輸入文字，可換行。預設為下方白字、黑色描邊，長度 3 秒，到合成終點為止。
+2. 選擇字體、字級、顏色及位置後點「加入」。拖曳時間軸片段兩端調整時長，選「屬性」→「編輯文字與字體」可再次修改。
+3. 選取文字圖層，打開「特效」面板套用效果。若只想讓字幕變色或模糊，請確認選取的是文字片段。可用「屬性」的變形與關鍵幀控制位置、縮放及旋轉。
+4. 在文字編輯器點「匯入字體檔案」，從「檔案」選擇 TTF 或 OTF。字體會複製到目前專案，其他文字圖層可從「專案字體」選用。請確認自訂字體的使用授權。
+
+內建 [Noto Sans TC](https://github.com/google/fonts/tree/main/ofl/notosanstc) 和 [Noto Serif TC](https://github.com/google/fonts/tree/main/ofl/notoseriftc)，來自 Google Fonts，隨 App 附上 SIL Open Font License 1.1 授權文件（[黑體](App/MotionFX/Resources/Fonts/NotoSansTC-OFL.txt)、[明體](App/MotionFX/Resources/Fonts/NotoSerifTC-OFL.txt)）。
+
 ## 局部特效與顏色遮罩
 
 - **局部特效**　加入「湍流置換」，展開「特效蒙版」並新增橢圓。圈內套用扭曲，圈外保留原圖。開啟「畫布編輯蒙版」後可移動、縮放、旋轉和調整羽化。點一下菱形設定關鍵幀，再移動播放頭調整位置或尺寸。X／Y 共用位置關鍵幀，寬／高共用尺寸關鍵幀。

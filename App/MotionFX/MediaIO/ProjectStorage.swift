@@ -213,6 +213,14 @@ public actor ProjectStorage {
             throw ProjectStorageError.assetCopyFailed(error.localizedDescription)
         }
 
+        if kind == .font {
+            guard ["ttf", "otf"].contains(sourceURL.pathExtension.lowercased()),
+                  let provider = CGDataProvider(url: destinationURL as CFURL),
+                  let font = CGFont(provider), font.numberOfGlyphs > 0 else {
+                try? fm.removeItem(at: destinationURL)
+                throw ProjectStorageError.invalidSourceFile("請選擇有效的 TTF 或 OTF 字體檔。")
+            }
+        }
         let metadata = await Self.inspectMetadata(at: destinationURL, kind: kind)
         let originalFilename = sourceURL.lastPathComponent.isEmpty ? storedFilename : sourceURL.lastPathComponent
         let asset = AssetReference(

@@ -24,6 +24,36 @@ final class MovieImportTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
     }
 
+    func testProjectFontReopensAndInvalidFontIsRejected() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = ProjectStorage(baseDirectory: root)
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("App/MotionFX/Resources/Fonts/NotoSansTC.ttf")
+        var project = Project(name: "字幕")
+        let (asset, local) = try await storage.importAssetFile(from: source, kind: .font, projectID: project.id)
+        project.assets.append(asset)
+        project.compositions[0].layers = [Layer(name: "字幕", type: .text,
+            payload: .text(content: "Hello", fontName: asset.originalFilename, fontSize: 48, color: .white),
+            textStyle: .init(placement: .bottom, outlined: true, fontAssetID: asset.id))]
+        try await storage.saveProject(project)
+        let reopened = ProjectStorage(baseDirectory: root)
+        let projects = await reopened.loadAllProjects()
+        let saved = try XCTUnwrap(projects.first)
+        XCTAssertEqual(saved.compositions[0].layers.first?.textStyle?.fontAssetID, asset.id)
+        XCTAssertEqual(reopened.resolveAssetURL(for: try XCTUnwrap(saved.assets.first), projectID: saved.id), local)
+        XCTAssertEqual(try Data(contentsOf: local), try Data(contentsOf: source))
+        let bad = root.appendingPathComponent("invalid.otf")
+        try Data("invalid".utf8).write(to: bad)
+        do {
+            _ = try await storage.importAssetFile(from: bad, kind: .font, projectID: project.id)
+            XCTFail("Invalid font accepted")
+        } catch ProjectStorageError.invalidSourceFile { }
+        let files = try FileManager.default.contentsOfDirectory(atPath: local.deletingLastPathComponent().path)
+        XCTAssertEqual(files, [local.lastPathComponent])
+    }
+
     func testStagedVideoPersistsAcrossProjectReopen() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

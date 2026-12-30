@@ -14,7 +14,7 @@ final class VideoExportTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let shaders = root.appendingPathComponent("App/MotionFX/RenderEngineMetal/Shaders")
-        let source = try ["CommonTypes", "Compositor", "ExtendedEffects"].map {
+        let source = try ["CommonTypes", "Compositor", "ExtendedEffects", "ColorAndBlur"].map {
             try String(contentsOf: shaders.appendingPathComponent($0 + ".metal"), encoding: .utf8)
                 .replacingOccurrences(of: "#include \"CommonTypes.metal\"", with: "")
         }.joined(separator: "\n")
@@ -26,6 +26,68 @@ final class VideoExportTests: XCTestCase {
         let renderer = try renderer()
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         return try XCTUnwrap(ExportBakeActor(renderActor: renderer, device: device))
+    }
+
+    func testEffectOnSubtitlePreservesBackground() async throws {
+        let renderer = try renderer()
+        let generator = try XCTUnwrap(LayerTextureGenerator())
+        var layer = Layer(name: "字幕", type: .text, payload: .text(content: "字幕", fontName: "NotoSansTC",
+                                                              fontSize: 52, color: .white))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let font = root.appendingPathComponent("App/MotionFX/Resources/Fonts/NotoSansTC.ttf")
+        let source = try await generator.textTexture(content: "字幕", fontName: "NotoSansTC", fontSize: 52,
+                                                     color: .white, width: 256, height: 144, fontURL: font)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
+                                                                  width: 256, height: 144, mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = [.shaderRead, .shaderWrite]
+        let output = try XCTUnwrap(source.texture.device.makeTexture(descriptor: descriptor))
+        var frames = [[UInt8]]()
+        for inverted in [false, true] {
+            if inverted { layer.effects = [EffectInstance(effectID: "stylize.invert")] }
+            let comp = Composition(width: 256, height: 144, backgroundColor: .init(r: 1, g: 0, b: 0, a: 1),
+                                   layers: [layer])
+            let snapshot = CompositionSnapshot(composition: comp, assetsByID: [:], evaluationTime: .zero, isExporting: true)
+            try await renderer.render(snapshot: snapshot, sourceTextures: [layer.id: source],
+                                      destination: SendableTextureBox(output))
+            var bytes = [UInt8](repeating: 0, count: 256 * 144 * 4)
+            output.getBytes(&bytes, bytesPerRow: 256 * 4, from: MTLRegionMake2D(0, 0, 256, 144), mipmapLevel: 0)
+            XCTAssertGreaterThan(bytes[2], 245)
+            XCTAssertLessThan(bytes[0], 10)
+            frames.append(bytes)
+        }
+        let changed = stride(from: 0, to: frames[0].count, by: 4).filter { frames[0][$0] > 200 && frames[1][$0] < 50 }
+        XCTAssertGreaterThan(changed.count, 100)
+    }
+
+    func testSubtitleTexturesAndProjectFont() async throws {
+        let generator = try XCTUnwrap(LayerTextureGenerator())
+        let fonts = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("App/MotionFX/Resources/Fonts")
+        let id = UUID()
+        var layer = Layer(name: "字幕", type: .text, payload: .text(content: "繁體中文\nMotionFX",
+                         fontName: "ProjectFont", fontSize: 24, color: .white))
+        var results = [[Float16]]()
+        for (name, position) in [("NotoSansTC", TextLayerStyle.Placement.bottom),
+                                 ("NotoSerifTC", .bottom), ("NotoSerifTC", .top)] {
+            let url = fonts.appendingPathComponent(name + ".ttf")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+            layer.textStyle = .init(placement: position, outlined: true, fontAssetID: id)
+            let box = try await generator.texture(for: layer, compositionWidth: 320, compositionHeight: 240,
+                                                  assetURLs: [id: url], at: .zero)
+            let texture = try XCTUnwrap(box?.texture)
+            var pixels = [Float16](repeating: 0, count: 320 * 240 * 4)
+            texture.getBytes(&pixels, bytesPerRow: 320 * 8, from: MTLRegionMake2D(0, 0, 320, 240), mipmapLevel: 0)
+            let alpha = stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }
+            let rows = alpha.indices.filter { alpha[$0] > 0.1 }.map { $0 / 320 }
+            XCTAssertGreaterThan(rows.count, 300)
+            if position == .bottom { XCTAssertGreaterThan(try XCTUnwrap(rows.min()), 120) }
+            else { XCTAssertLessThan(try XCTUnwrap(rows.max()), 120) }
+            results.append(alpha)
+        }
+        XCTAssertFalse(results[0] == results[1])
     }
 
     func testBakedVideoScaleReset() async throws {

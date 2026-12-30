@@ -33,7 +33,6 @@ public struct EditorWorkspaceView: View {
 
     @State private var mediaPicker = MediaPickerState()
     @State private var showingNewTextSheet: Bool = false
-    @State private var newTextContent: String = "MotionFX 標題"
     private var inlineGraph: Bool {
         store.activeSheet == .graphEditor || store.activeSheet == .velocityEditor
     }
@@ -126,7 +125,7 @@ public struct EditorWorkspaceView: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showingNewTextSheet) {
-            newTextLayerSheet
+            TextLayerEditor(store: store)
         }
         .alert("素材匯入失敗", isPresented: mediaImportErrorBinding) {
             Button("確定", role: .cancel) {
@@ -379,10 +378,10 @@ public struct EditorWorkspaceView: View {
                 }
             }
             Button {
-                newTextContent = "MotionFX 標題"
+                store.pause()
                 showingNewTextSheet = true
             } label: {
-                Label("文字圖層 (Text)", systemImage: "textformat")
+                Label("文字（字幕）", systemImage: "textformat")
             }
             Button {
                 addAdjustmentLayer()
@@ -452,25 +451,6 @@ public struct EditorWorkspaceView: View {
                 fillColor: RGBA(r: 0.12, g: 0.72, b: 0.94, a: 1.0),
                 strokeColor: RGBA(r: 1.0, g: 1.0, b: 1.0, a: 0.9),
                 strokeWidth: 4.0
-            )
-        )
-        store.addLayer(layer)
-    }
-
-    private func addTextLayer(content: String) {
-        let comp = store.activeComposition
-        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = trimmed.isEmpty ? "MotionFX 標題" : trimmed
-        let layer = Layer(
-            name: "文字：\(title)",
-            type: .text,
-            inPoint: .zero,
-            outPoint: min(comp.duration, .fromSeconds(5.0)),
-            payload: .text(
-                content: title,
-                fontName: "PingFangTC-Semibold",
-                fontSize: max(36.0, Double(min(comp.width, comp.height)) * 0.08),
-                color: .white
             )
         )
         store.addLayer(layer)
@@ -1035,30 +1015,6 @@ public struct EditorWorkspaceView: View {
     }
 
     // MARK: - Sheets
-
-    private var newTextLayerSheet: some View {
-        NavigationStack {
-            Form {
-                Section("文字內容") {
-                    TextField("輸入標題或字幕", text: $newTextContent)
-                }
-            }
-            .navigationTitle("新增文字圖層")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showingNewTextSheet = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("加入") {
-                        addTextLayer(content: newTextContent)
-                        showingNewTextSheet = false
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-            }
-        }
-        .presentationDetents([.height(220)])
-    }
 
     @ViewBuilder
     private func activeSheetView(for sheet: ActiveEditorSheet) -> some View {

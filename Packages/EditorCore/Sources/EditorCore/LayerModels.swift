@@ -491,6 +491,20 @@ public enum LayerPayload: Codable, Sendable, Equatable {
     case precomp(compositionID: UUID)
 }
 
+/// Optional layout for text layers. Older projects keep their centered, unoutlined layout.
+public struct TextLayerStyle: Codable, Sendable, Equatable {
+    public enum Placement: String, Codable, Sendable { case top, center, bottom }
+    public var placement: Placement
+    public var outlined: Bool
+    public var fontAssetID: UUID?
+
+    public init(placement: Placement = .center, outlined: Bool = false, fontAssetID: UUID? = nil) {
+        self.placement = placement
+        self.outlined = outlined
+        self.fontAssetID = fontAssetID
+    }
+}
+
 public struct Layer: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public var name: String
@@ -510,6 +524,7 @@ public struct Layer: Codable, Sendable, Equatable, Identifiable {
     public var frameInterpolation: FrameInterpolationConfig
     public var masks: [MaskPath]
     public var effects: [EffectInstance]
+    public var textStyle: TextLayerStyle?
     public var payload: LayerPayload
     public var isReversed: Bool
 
@@ -533,6 +548,7 @@ public struct Layer: Codable, Sendable, Equatable, Identifiable {
         masks: [MaskPath] = [],
         effects: [EffectInstance] = [],
         payload: LayerPayload,
+        textStyle: TextLayerStyle? = nil,
         isReversed: Bool = false
     ) {
         self.id = id
@@ -554,6 +570,7 @@ public struct Layer: Codable, Sendable, Equatable, Identifiable {
         self.masks = masks
         self.effects = effects
         self.payload = payload
+        self.textStyle = textStyle
         self.isReversed = isReversed
     }
 
@@ -576,6 +593,7 @@ public struct Layer: Codable, Sendable, Equatable, Identifiable {
         case frameInterpolation
         case masks
         case effects
+        case textStyle
         case payload
         case isReversed
     }
@@ -600,6 +618,7 @@ public struct Layer: Codable, Sendable, Equatable, Identifiable {
         self.frameInterpolation = try container.decode(FrameInterpolationConfig.self, forKey: .frameInterpolation)
         self.masks = try container.decode([MaskPath].self, forKey: .masks)
         self.effects = try container.decode([EffectInstance].self, forKey: .effects)
+        self.textStyle = try container.decodeIfPresent(TextLayerStyle.self, forKey: .textStyle)
         self.payload = try container.decode(LayerPayload.self, forKey: .payload)
         self.isReversed = try container.decodeIfPresent(Bool.self, forKey: .isReversed) ?? false
     }

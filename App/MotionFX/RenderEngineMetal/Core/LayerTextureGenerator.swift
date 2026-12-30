@@ -218,21 +218,36 @@ public actor LayerTextureGenerator {
         fontSize: Double,
         color: RGBA,
         width: Int,
-        height: Int
+        height: Int,
+        style: TextLayerStyle = .init(),
+        fontURL: URL? = nil
     ) throws -> SendableTextureBox {
         let safeW = max(1, min(width, 4096))
         let safeH = max(1, min(height, 4096))
         let safeFontSize = max(4.0, min(fontSize, 800.0))
-        let key = String(
-            format: "text_%dx%d_%@_%@_%0.2f_%.3f_%.3f_%.3f_%.3f",
-            safeW, safeH, fontName, content, safeFontSize,
-            color.r, color.g, color.b, color.a
-        )
+        let key = "text_\(safeW)x\(safeH)_\(style.placement.rawValue)_\(style.outlined)_"
+            + "\(fontURL?.absoluteString ?? "")_\(safeFontSize)_\(color.r)_\(color.g)_\(color.b)_\(color.a)_"
+            + "\(fontName.utf8.count):\(fontName)\(content)"
         if let cached = fetchCache(for: key) {
             return cached
         }
 
         #if canImport(CoreText) && canImport(CoreGraphics)
+        let ctx = try Self.textBitmap(content: content, fontName: fontName, fontSize: safeFontSize,
+                                      color: color, width: safeW, height: safeH, style: style, fontURL: fontURL)
+        let tex = try uploadLinearFP16Texture(from: ctx)
+        let box = SendableTextureBox(tex)
+        storeCache(box, for: key)
+        return box
+        #else
+        throw LayerTextureError.unsupportedPlatform("CoreText 或 CoreGraphics 不可用")
+        #endif
+    }
+
+    /// The editor preview and exported texture use the same Core Text layout.
+    nonisolated static func textBitmap(content: String, fontName: String, fontSize safeFontSize: Double,
+                                       color: RGBA, width safeW: Int, height safeH: Int,
+                                       style: TextLayerStyle, fontURL: URL?) throws -> CGContext {
         guard let ctx = Self.makeSRGBBitmapContext(width: safeW, height: safeH) else {
             throw LayerTextureError.textureAllocationFailed(width: safeW, height: safeH)
         }
@@ -242,7 +257,7 @@ public actor LayerTextureGenerator {
         ctx.setShouldSmoothFonts(true)
 
         if !content.isEmpty {
-            let ctFont = Self.resolveCTFont(name: fontName, size: CGFloat(safeFontSize))
+            let ctFont = Self.resolveCTFont(name: fontName, size: CGFloat(safeFontSize), url: fontURL)
             let cgColor = Self.makeCGColor(color)
 
             var alignment: CTTextAlignment = .center
@@ -257,11 +272,16 @@ public actor LayerTextureGenerator {
                 }
             }
 
-            let attrs: [NSAttributedString.Key: Any] = [
+            var attrs: [NSAttributedString.Key: Any] = [
                 NSAttributedString.Key(kCTFontAttributeName as String): ctFont,
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgColor,
                 NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraphStyle
             ]
+            if style.outlined {
+                // Core Text uses negative percentages to draw both stroke and fill.
+                attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = -4.0
+                attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = CGColor(gray: 0, alpha: color.a)
+            }
             let attrString = NSAttributedString(string: content, attributes: attrs)
             let framesetter = CTFramesetterCreateWithAttributedString(attrString as CFAttributedString)
 
@@ -275,20 +295,21 @@ public actor LayerTextureGenerator {
                 nil
             )
             let frameHeight = min(CGFloat(safeH), max(suggested.height + CGFloat(safeFontSize) * 0.35, CGFloat(safeFontSize) * 1.4))
-            let originY = (CGFloat(safeH) - frameHeight) * 0.5
+            let available = CGFloat(safeH) - frameHeight
+            let inset = min(available / 2, CGFloat(safeH) * 0.08)
+            let originY: CGFloat
+            switch style.placement {
+            case .top: originY = available - inset
+            case .center: originY = available / 2
+            case .bottom: originY = inset
+            }
             let frameRect = CGRect(x: padX, y: originY, width: maxWidth, height: frameHeight)
             let path = CGPath(rect: frameRect, transform: nil)
             let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
             CTFrameDraw(frame, ctx)
         }
 
-        let tex = try uploadLinearFP16Texture(from: ctx)
-        let box = SendableTextureBox(tex)
-        storeCache(box, for: key)
-        return box
-        #else
-        throw LayerTextureError.unsupportedPlatform("CoreText 或 CoreGraphics 不可用")
-        #endif
+        return ctx
     }
 
     /// 從本機檔案載入圖片紋理（ImageIO 解碼並尊重 EXIF 方向，轉為 Linear FP16 Premultiplied Alpha）。
@@ -368,7 +389,9 @@ public actor LayerTextureGenerator {
                 fontSize: fontSize,
                 color: color,
                 width: compositionWidth,
-                height: compositionHeight
+                height: compositionHeight,
+                style: layer.textStyle ?? .init(),
+                fontURL: layer.textStyle?.fontAssetID.flatMap { assetURLs[$0] }
             )
         case .image(let assetID):
             guard let url = assetURLs[assetID] else { return nil }
@@ -715,6 +738,17 @@ public actor LayerTextureGenerator {
         }
         cache[key] = box
         cacheOrder.append(key)
+        // Long subtitle sequences can otherwise retain dozens of full-resolution FP16 frames.
+        if key.hasPrefix("text_") {
+            var textBytes = 0
+            for entry in cacheOrder.reversed() where entry.hasPrefix("text_") {
+                textBytes += cache[entry]?.texture.allocatedSize ?? 0
+                if textBytes > 160 * 1024 * 1024 && entry != key {
+                    cache.removeValue(forKey: entry)
+                }
+            }
+            cacheOrder.removeAll { cache[$0] == nil }
+        }
         while cacheOrder.count > maxCacheEntries {
             let oldest = cacheOrder.removeFirst()
             cache.removeValue(forKey: oldest)
@@ -902,7 +936,17 @@ public actor LayerTextureGenerator {
     #endif
 
     #if canImport(CoreText)
-    private nonisolated static func resolveCTFont(name: String, size: CGFloat) -> CTFont {
+    private nonisolated static func resolveCTFont(name: String, size: CGFloat, url: URL?) -> CTFont {
+        let builtIn = name == "NotoSansTC" || name == "NotoSerifTC"
+        let file = url ?? (builtIn ? Bundle.main.url(forResource: name, withExtension: "ttf") : nil)
+        if let file, let provider = CGDataProvider(url: file as CFURL), let font = CGFont(provider) {
+            // Load directly from the project file so identically named fonts never collide.
+            let weights: [NSNumber: NSNumber] = [0x77676874: 600] // OpenType wght
+            let attributes = [kCTFontVariationAttribute: weights] as CFDictionary
+            let descriptor = builtIn ? CTFontDescriptorCreateWithAttributes(attributes) : nil
+            return CTFontCreateWithGraphicsFont(font, size, nil, descriptor)
+        }
+        if builtIn || url != nil { return CTFontCreateWithName("PingFangTC-Semibold" as CFString, size, nil) }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             let candidate = CTFontCreateWithName(trimmed as CFString, size, nil)

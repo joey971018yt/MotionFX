@@ -3,6 +3,20 @@ import XCTest
 import CurveMath
 
 final class EditorCoreTests: XCTestCase {
+    func testTextLayerStyleAndLegacyDecoding() throws {
+        let payload = LayerPayload.text(content: "字幕\n第二行", fontName: "PingFangTC-Semibold",
+                                        fontSize: 60, color: .white)
+        var layer = Layer(name: "字幕", type: .text, effects: [EffectInstance(effectID: "blur.gaussian")],
+                          payload: payload)
+        let old = try JSONEncoder().encode(layer)
+        XCTAssertNil(try JSONDecoder().decode(Layer.self, from: old).textStyle)
+        layer.textStyle = .init(placement: .bottom, outlined: true, fontAssetID: UUID())
+        XCTAssertEqual(try JSONDecoder().decode(Layer.self, from: JSONEncoder().encode(layer)), layer)
+        let doc = EditorDocument(project: Project(name: "字幕", compositions: [Composition(layers: [layer])]))
+        XCTAssertNotNil(doc.splitLayer(id: layer.id, at: .fromSeconds(1)))
+        XCTAssertEqual(doc.project.compositions[0].layers.last?.textStyle, layer.textStyle)
+    }
+
     func testCompositionEndDrag() {
         let targets = [TimelineSnapTarget(time: 10, kind: .compositionEnd),
                        TimelineSnapTarget(time: 7.125, kind: .clipOut),
