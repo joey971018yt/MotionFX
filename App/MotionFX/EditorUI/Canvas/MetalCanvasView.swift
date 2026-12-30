@@ -381,16 +381,15 @@ public struct MetalCanvasView: View {
             let fitted = fittedSize(for: container.size, aspect: compositionAspect)
 
             ZStack {
-                Color(red: 0.04, green: 0.045, blue: 0.06)
+                Studio.canvas
 
                 canvasFrame(size: fitted)
                     .frame(width: fitted.width, height: fitted.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
+                            .stroke(Color.white.opacity(0.10), lineWidth: 1)
                     )
-                    .shadow(color: .black.opacity(0.55), radius: 18, x: 0, y: 8)
                     .scaleEffect(zoomScale)
                     .offset(panOffset)
                     .allowsHitTesting(!previewOnly)
@@ -419,13 +418,13 @@ public struct MetalCanvasView: View {
                                 Text("磁吸")
                             }
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(store.isCanvasSnapEnabled ? Color.cyan : Color.white.opacity(0.65))
+                            .foregroundStyle(store.isCanvasSnapEnabled ? Studio.accent : Color.white.opacity(0.65))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                             .overlay(
-                                Capsule().stroke(
-                                    store.isCanvasSnapEnabled ? Color.cyan.opacity(0.6) : Color.white.opacity(0.18),
+                                RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(
+                                    store.isCanvasSnapEnabled ? Studio.accent.opacity(0.6) : Color.white.opacity(0.18),
                                     lineWidth: 0.75
                                 )
                             )
@@ -440,12 +439,12 @@ public struct MetalCanvasView: View {
                             } label: {
                                 Label("錨點已解鎖", systemImage: "lock.open.fill")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Color.yellow)
+                                    .foregroundStyle(Studio.keyframe)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                                     .overlay(
-                                        Capsule().stroke(Color.yellow.opacity(0.65), lineWidth: 0.75)
+                                        RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Studio.keyframe.opacity(0.65), lineWidth: 0.75)
                                     )
                             }
                             .buttonStyle(.plain)
@@ -469,8 +468,8 @@ public struct MetalCanvasView: View {
                                     .foregroundStyle(Color.white)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(.ultraThinMaterial, in: Capsule())
-                                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+                                    .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                                    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Color.white.opacity(0.18), lineWidth: 0.75))
                             }
                             .padding(10)
                         }
@@ -555,36 +554,8 @@ public struct MetalCanvasView: View {
 
     private func fallbackCompositionPreview(size: CGSize) -> some View {
         let comp = store.activeComposition
-        let progress = comp.duration.seconds > 0
-            ? (store.playheadTime.seconds / comp.duration.seconds).clamped(to: 0...1)
-            : 0
-
         return ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.08, green: 0.12, blue: 0.22),
-                    Color(red: 0.04, green: 0.06, blue: 0.11),
-                    Color(red: 0.11, green: 0.08, blue: 0.18)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [Color.cyan.opacity(0.28), Color.blue.opacity(0.08), .clear],
-                        center: .center,
-                        startRadius: 8,
-                        endRadius: max(size.width, size.height) * 0.48
-                    )
-                )
-                .frame(width: size.width * 0.9, height: size.width * 0.9)
-                .offset(
-                    x: CGFloat(sin(progress * .pi * 2) * Double(size.width * 0.12)),
-                    y: CGFloat(cos(progress * .pi * 2) * Double(size.height * 0.08))
-                )
-
+            Studio.canvas
             Rectangle()
                 .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
                 .foregroundStyle(Color.white.opacity(0.14))
@@ -602,11 +573,11 @@ public struct MetalCanvasView: View {
                     .foregroundStyle(Color.white.opacity(0.55))
                 Text(store.currentTimecodeFormatted)
                     .font(.footnote.monospacedDigit().weight(.medium))
-                    .foregroundStyle(Color.cyan.opacity(0.95))
+                    .foregroundStyle(Studio.accent.opacity(0.95))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous))
         }
     }
 
@@ -627,7 +598,7 @@ public struct MetalCanvasView: View {
         )
         let viewCorners = bounds.corners.map { CGPoint(x: $0.x * scaleX, y: $0.y * scaleY) }
         let centerPt = CGPoint(x: bounds.centerX * scaleX, y: bounds.centerY * scaleY)
-        let strokeColor = isDraggingLayer ? Color.cyan : Color.cyan.opacity(0.65)
+        let strokeColor = isDraggingLayer ? Studio.accent : Studio.accent.opacity(0.65)
 
         return Canvas { context, _ in
             guard viewCorners.count == 4 else { return }
@@ -695,7 +666,7 @@ public struct MetalCanvasView: View {
                         )
                         context.fill(
                             Path(ellipseIn: dotRect),
-                            with: .color(isMatched ? Color.cyan : Color.white.opacity(0.68))
+                            with: .color(isMatched ? Studio.accent : Color.white.opacity(0.68))
                         )
                         context.stroke(
                             Path(ellipseIn: dotRect),
@@ -712,7 +683,7 @@ public struct MetalCanvasView: View {
                             )
                             context.stroke(
                                 Path(ellipseIn: haloRect),
-                                with: .color(Color.cyan.opacity(0.95)),
+                                with: .color(Studio.accent.opacity(0.95)),
                                 lineWidth: 1.8
                             )
                         }
@@ -737,7 +708,7 @@ public struct MetalCanvasView: View {
                 let dashBgStyle = StrokeStyle(lineWidth: 2.2, dash: [6, 4])
                 let dashFgStyle = StrokeStyle(lineWidth: 1.2, dash: [6, 4])
                 context.stroke(crossRays, with: .color(Color.black.opacity(0.45)), style: dashBgStyle)
-                context.stroke(crossRays, with: .color(Color.yellow.opacity(0.95)), style: dashFgStyle)
+                context.stroke(crossRays, with: .color(Studio.keyframe.opacity(0.95)), style: dashFgStyle)
 
                 // 3. 外圍小空心圓
                 let ringRect = CGRect(
@@ -747,7 +718,7 @@ public struct MetalCanvasView: View {
                     height: rRing * 2.0
                 )
                 context.stroke(Path(ellipseIn: ringRect), with: .color(Color.black.opacity(0.55)), lineWidth: 3.0)
-                context.stroke(Path(ellipseIn: ringRect), with: .color(Color.yellow), lineWidth: 1.6)
+                context.stroke(Path(ellipseIn: ringRect), with: .color(Studio.keyframe), lineWidth: 1.6)
 
                 // 4. 中央實心圓點
                 let centerDotRect = CGRect(
@@ -757,7 +728,7 @@ public struct MetalCanvasView: View {
                     height: rDot * 2.0
                 )
                 context.stroke(Path(ellipseIn: centerDotRect), with: .color(Color.black.opacity(0.65)), lineWidth: 1.2)
-                context.fill(Path(ellipseIn: centerDotRect), with: .color(Color.yellow))
+                context.fill(Path(ellipseIn: centerDotRect), with: .color(Studio.keyframe))
             }
 
             if isDraggingAnchor {
@@ -768,13 +739,13 @@ public struct MetalCanvasView: View {
                     if let snapped = store.activeAnchorSnapPoint {
                         Text("· \(snapped.kind.displayName)")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.yellow)
+                            .foregroundStyle(Studio.keyframe)
                     }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.yellow.opacity(0.45), lineWidth: 0.75))
+                .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Studio.keyframe.opacity(0.45), lineWidth: 0.75))
                 .padding(.bottom, 10)
             }
         }
@@ -839,7 +810,7 @@ public struct MetalCanvasView: View {
         return Canvas { context, canvasSize in
             for guide in guides {
                 let isCenter = (guide.kind == .centerX || guide.kind == .centerY)
-                let color = isCenter ? Color.yellow : Color.cyan
+                let color = isCenter ? Studio.keyframe : Studio.accent
                 var line = Path()
                 switch guide.axis {
                 case .vertical:
@@ -964,14 +935,14 @@ public struct MetalCanvasView: View {
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                 Spacer()
                 Text(engineLabel(for: store.upscalerConfig.engine))
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.cyan)
+                    .foregroundStyle(Studio.accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
             }
             .padding(8)
             .allowsHitTesting(false)
@@ -979,16 +950,15 @@ public struct MetalCanvasView: View {
             Rectangle()
                 .fill(Color.white.opacity(0.92))
                 .frame(width: 2, height: size.height)
-                .shadow(color: .cyan.opacity(0.9), radius: 5)
                 .offset(x: max(0, min(size.width - 2, splitX - 1)))
                 .allowsHitTesting(false)
 
             ZStack {
                 Circle()
-                    .fill(.ultraThinMaterial)
+                    .fill(Studio.panel)
                     .frame(width: 34, height: 34)
                 Circle()
-                    .stroke(Color.cyan, lineWidth: 2)
+                    .stroke(Studio.accent, lineWidth: 2)
                     .frame(width: 34, height: 34)
                 Image(systemName: "arrow.left.and.right")
                     .font(.caption2.weight(.bold))

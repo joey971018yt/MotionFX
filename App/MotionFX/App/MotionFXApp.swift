@@ -17,6 +17,7 @@ public struct MotionFXApp: App {
         WindowGroup {
             rootContainer
                 .preferredColorScheme(.dark)
+                .tint(Studio.accent)
                 .onOpenURL { url in
                     store.stageZipImport(url: url)
                     // 若已在編輯器內收到外部 ZIP，回到大廳以統一呈現驗證確認卡片

@@ -369,7 +369,7 @@ public struct GraphEditorView: View {
             .padding(.top, 6)
             controls
         }
-        .background(Color(red: 0.08, green: 0.08, blue: 0.10))
+        .background(Studio.panel)
         .foregroundStyle(Color.white)
         .onChange(of: store.project.updatedAt) { _, _ in
             if !isDragging { loadCurveFromSelection() }
@@ -457,7 +457,7 @@ public struct GraphEditorView: View {
             .padding(14)
         }
         .scrollDisabled(isDragging || isScrubbingMiniTimeline)
-        .background(Color(red: 0.08, green: 0.08, blue: 0.10))
+        .background(Studio.panel)
         .foregroundStyle(Color.white)
         .onAppear {
             focusSegmentForCurrentPlayhead()
@@ -1269,7 +1269,7 @@ private struct GraphEditorTargetAndModeRow: View {
                     if activeKeyframeCount > 0 {
                         Text("◆ \(activeKeyframeCount)")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color.yellow)
+                            .foregroundStyle(Studio.keyframe)
                             .lineLimit(1)
                     }
 
@@ -1320,7 +1320,7 @@ private struct GraphEditorTargetAndModeRow: View {
                         }
                         .toggleStyle(.button)
                         .controlSize(.small)
-                        .tint(layer.transform.separateDimensions ? .cyan : .gray)
+                        .tint(layer.transform.separateDimensions ? Studio.accent : .gray)
                     } else if isScaleTarget, let layer = currentLayer {
                         Toggle(isOn: Binding(
                             get: { layer.transform.separateScaleDimensions },
@@ -1335,15 +1335,15 @@ private struct GraphEditorTargetAndModeRow: View {
                         }
                         .toggleStyle(.button)
                         .controlSize(.small)
-                        .tint(layer.transform.separateScaleDimensions ? .cyan : .gray)
+                        .tint(layer.transform.separateScaleDimensions ? Studio.accent : .gray)
                     } else if let badge = activeEffectBadge {
                         Text(badge)
                             .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Color.cyan.opacity(0.18), in: Capsule())
-                            .foregroundStyle(Color.cyan)
+                            .background(Studio.accent.opacity(0.18), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                            .foregroundStyle(Studio.accent)
                     }
                 }
             }
@@ -1378,7 +1378,7 @@ private struct GraphEditorMiniTimelineSection: View {
             }
             .frame(maxWidth: .infinity)
             .padding(10)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
         }
     }
 
@@ -1389,8 +1389,8 @@ private func miniTimelineCard(layer: Layer) -> some View {
     let chips = activeKeyframeChips
     let clampedSegIdx = chips.count >= 2 ? min(max(0, segmentIndex), chips.count - 2) : 0
     let snapEnabled = store.isTimelineSnapEnabled
-    let snapFill: Color = snapEnabled ? Color.cyan.opacity(0.20) : Color.white.opacity(0.07)
-    let snapFg: Color = snapEnabled ? Color.cyan : Color.secondary
+    let snapFill: Color = snapEnabled ? Studio.accent.opacity(0.20) : Color.white.opacity(0.07)
+    let snapFg: Color = snapEnabled ? Studio.accent : Color.secondary
     let footerHint: String = chips.isEmpty ? "拖曳白色指針移動播放頭" : (layer.isLocked ? "圖層已鎖定" : "點按選取 · 長按 ◆ 拖曳改時間")
 
     return VStack(spacing: 6) {
@@ -1403,11 +1403,11 @@ private func miniTimelineCard(layer: Layer) -> some View {
             if chips.count >= 2 {
                 Text("◆\(clampedSegIdx + 1) ──► ◆\(clampedSegIdx + 2)")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Color.cyan)
+                    .foregroundStyle(Studio.accent)
                     .lineLimit(1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.cyan.opacity(0.16), in: Capsule())
+                    .background(Studio.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
             }
 
             Spacer(minLength: 4)
@@ -1419,7 +1419,7 @@ private func miniTimelineCard(layer: Layer) -> some View {
                     .lineLimit(1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.cyan, in: Capsule())
+                    .background(Studio.accent, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
             }
 
             Button {
@@ -1434,7 +1434,7 @@ private func miniTimelineCard(layer: Layer) -> some View {
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(snapFill, in: Capsule())
+                .background(snapFill, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                 .foregroundStyle(snapFg)
             }
             .buttonStyle(.plain)
@@ -1472,9 +1472,9 @@ private func miniTimelineCard(layer: Layer) -> some View {
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 8)
-    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
     .overlay(
-        RoundedRectangle(cornerRadius: 10)
+        RoundedRectangle(cornerRadius: Studio.radiusPanel)
             .stroke(Color.white.opacity(0.10), lineWidth: 0.8)
     )
 }
@@ -1580,7 +1580,7 @@ private func drawMiniTimelineCanvas(
 ) {
     // 背景軌道條
     let trackRect = CGRect(x: trackMinX, y: trackCenterY - 11, width: trackWidth, height: 22)
-    let trackPath = Path(roundedRect: trackRect, cornerRadius: 6)
+    let trackPath = Path(roundedRect: trackRect, cornerRadius: Studio.radiusControl)
     context.fill(trackPath, with: .color(.black.opacity(0.48)))
     context.stroke(trackPath, with: .color(.white.opacity(0.14)), lineWidth: 1)
 
@@ -1608,12 +1608,12 @@ private func drawMiniTimelineCanvas(
             )
             let spanPath = Path(roundedRect: spanRect, cornerRadius: 4)
             if idx == clampedSegIdx {
-                context.fill(spanPath, with: .color(.cyan.opacity(0.32)))
-                context.stroke(spanPath, with: .color(.cyan), lineWidth: 1.5)
+                context.fill(spanPath, with: .color(Studio.accent.opacity(0.32)))
+                context.stroke(spanPath, with: .color(Studio.accent), lineWidth: 1.5)
                 var centerLine = Path()
                 centerLine.move(to: CGPoint(x: x0, y: trackCenterY))
                 centerLine.addLine(to: CGPoint(x: x1, y: trackCenterY))
-                context.stroke(centerLine, with: .color(.cyan.opacity(0.85)), lineWidth: 2)
+                context.stroke(centerLine, with: .color(Studio.accent.opacity(0.85)), lineWidth: 2)
             } else {
                 context.fill(spanPath, with: .color(.white.opacity(0.08)))
                 var centerLine = Path()
@@ -1630,18 +1630,17 @@ private func drawMiniTimelineCanvas(
         var halo = Path()
         halo.move(to: CGPoint(x: sx, y: 2))
         halo.addLine(to: CGPoint(x: sx, y: 46))
-        context.stroke(halo, with: .color(.cyan.opacity(0.30)), lineWidth: 6)
+        context.stroke(halo, with: .color(Studio.accent.opacity(0.30)), lineWidth: 6)
 
         var snapLine = Path()
         snapLine.move(to: CGPoint(x: sx, y: 2))
         snapLine.addLine(to: CGPoint(x: sx, y: 46))
-        context.stroke(snapLine, with: .color(.cyan), lineWidth: 1.6)
+        context.stroke(snapLine, with: .color(Studio.accent), lineWidth: 1.6)
     }
 }
 
 private func miniTimelinePlayheadNeedle(playheadX: CGFloat, isSnapped: Bool) -> some View {
-    let needleColor: Color = isSnapped ? .cyan : .white
-    let shadowColor: Color = needleColor.opacity(0.45)
+    let needleColor: Color = isSnapped ? Studio.accent : .white
 
     return ZStack(alignment: .top) {
         RoundedRectangle(cornerRadius: 3)
@@ -1651,7 +1650,6 @@ private func miniTimelinePlayheadNeedle(playheadX: CGFloat, isSnapped: Bool) -> 
                 RoundedRectangle(cornerRadius: 3)
                     .stroke(Color.black.opacity(0.45), lineWidth: 0.8)
             )
-            .shadow(color: shadowColor, radius: 3)
 
         Rectangle()
             .fill(needleColor)
@@ -1816,11 +1814,10 @@ private struct GraphTimelineDiamond: View {
             store.selectedTimelineKeyframeMembers.contains(owner) && abs(time - store.playheadTime.seconds) < 0.005)
         let side: CGFloat = active ? 14 : (isEndpoint ? 11 : 9)
         Rectangle()
-            .fill(active ? Color.orange : Color.yellow)
-            .overlay(Rectangle().stroke(active ? Color.white : (isEndpoint ? Color.cyan : Color.black), lineWidth: 2))
+            .fill(active ? Color.orange : Studio.keyframe)
+            .overlay(Rectangle().stroke(active ? Color.white : (isEndpoint ? Studio.accent : Color.black), lineWidth: 2))
             .frame(width: side, height: side)
             .rotationEffect(.degrees(45))
-            .shadow(color: active ? .orange : .cyan.opacity(0.5), radius: active ? 6 : 2)
             .frame(width: hitWidth, height: 32)
             .contentShape(Rectangle())
             .gesture(retime.exclusively(before: TapGesture().onEnded { select() }))
@@ -1902,9 +1899,9 @@ private struct GraphEditorValueControlSection: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: Studio.radiusPanel)
                 .stroke(Color.white.opacity(0.10), lineWidth: 0.8)
         )
     }
@@ -1914,7 +1911,7 @@ private func valueControlHeader(
     unit: String,
     hasKFAtPlayhead: Bool
 ) -> some View {
-    let accentColor: Color = hasKFAtPlayhead ? .yellow : .cyan
+    let accentColor: Color = hasKFAtPlayhead ? .yellow : Studio.accent
     let badgeFill: Color = accentColor.opacity(0.16)
     let formattedValue = GraphEditorView.formattedScalarValue(currentVal, unit: unit)
 
@@ -1932,7 +1929,7 @@ private func valueControlHeader(
             .lineLimit(1)
             .padding(.horizontal, 9)
             .padding(.vertical, 3)
-            .background(badgeFill, in: Capsule())
+            .background(badgeFill, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
     }
 }
 
@@ -1945,7 +1942,7 @@ private func valueControlSlider(
     hasKFAtPlayhead: Bool,
     hasAnyKeyframes: Bool
 ) -> some View {
-    let tintColor: Color = hasKFAtPlayhead ? .yellow : .cyan
+    let tintColor: Color = hasKFAtPlayhead ? .yellow : Studio.accent
     let hintText: String = hasAnyKeyframes
         ? "移動播放頭後拉動此滑桿，將自動新增／更新關鍵幀"
         : "先建立起點關鍵幀，再移至別的時間拉動滑桿即可自動插幀"
@@ -1963,7 +1960,7 @@ private func valueControlSlider(
     )
 
     return VStack(alignment: .leading, spacing: 3) {
-        Slider(
+        StudioMicroSlider(
             value: sliderBinding,
             in: sliderMin...sliderMax,
             onEditingChanged: { editing in
@@ -2016,7 +2013,7 @@ private func keyframeActionRow(
 ) -> some View {
     let prevFg: Color = hasPrev ? .white : Color.white.opacity(0.3)
     let nextFg: Color = hasNext ? .white : Color.white.opacity(0.3)
-    let primaryTint: Color = hasKFAtPlayhead ? .orange : .cyan
+    let primaryTint: Color = hasKFAtPlayhead ? .orange : Studio.accent
     let primaryFill: Color = primaryTint.opacity(0.22)
     let primaryStroke: Color = primaryTint.opacity(0.85)
     let primaryIcon: String = hasKFAtPlayhead ? "trash" : "diamond.fill"
@@ -2033,7 +2030,7 @@ private func keyframeActionRow(
             Image(systemName: "chevron.left")
                 .font(.system(size: 12, weight: .bold))
                 .frame(minWidth: 32, minHeight: 32)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2056,8 +2053,8 @@ private func keyframeActionRow(
             }
             .frame(maxWidth: .infinity, minHeight: 32)
             .padding(.horizontal, 8)
-            .background(primaryFill, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(primaryStroke, lineWidth: 1))
+            .background(primaryFill, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+            .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(primaryStroke, lineWidth: 1))
             .foregroundStyle(primaryTint)
             .contentShape(Rectangle())
         }
@@ -2070,7 +2067,7 @@ private func keyframeActionRow(
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .bold))
                 .frame(minWidth: 32, minHeight: 32)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2086,8 +2083,8 @@ private func keyframeActionRow(
                 .lineLimit(1)
                 .frame(minWidth: 42, minHeight: 32)
                 .padding(.horizontal, 6)
-                .background(clearFill, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(clearStroke, lineWidth: 0.9))
+                .background(clearFill, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(clearStroke, lineWidth: 0.9))
                 .foregroundStyle(clearFg)
                 .contentShape(Rectangle())
         }
@@ -2166,10 +2163,10 @@ private var graphCanvasContainer: some View {
             : speedToCanvas((1.0 - speedHandles.inInfluence) * dt, speedHandles.inSpeed)
 
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: Studio.radiusPanel)
                 .fill(Color.black.opacity(0.45))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12)
+                    RoundedRectangle(cornerRadius: Studio.radiusPanel)
                         .stroke(Color.white.opacity(0.12), lineWidth: 1)
                 )
 
@@ -2192,7 +2189,7 @@ private var graphCanvasContainer: some View {
 
             if segmentInterpolation == .bezier {
                 // 拖曳手把 1 (Out Influence)
-                handleKnob(color: .cyan, isActive: activeHandle == .p1)
+                handleKnob(color: Studio.accent, isActive: activeHandle == .p1)
                     .position(p1Pos)
                     .highPriorityGesture(
                         DragGesture(minimumDistance: 0)
@@ -2236,7 +2233,7 @@ private var graphCanvasContainer: some View {
                     magnifierLoupe(
                         outPct: Int((workingCurve.p1.x * 100).rounded()),
                         inPct: Int(((1.0 - workingCurve.p2.x) * 100).rounded()),
-                        handleColor: activeHandle == .p1 ? .cyan : .orange
+                        handleColor: activeHandle == .p1 ? Studio.accent : .orange
                     )
                     .position(
                         x: min(max(64, dragPointInCanvas.x), geo.size.width - 64),
@@ -2252,7 +2249,7 @@ private var graphCanvasContainer: some View {
             // 起點 P0（左下）與終點 P3（右上）真實時間與數值角標
             if let seg {
                 cornerValueTag(
-                    dotColor: .cyan,
+                    dotColor: Studio.accent,
                     text: "\(String(format: "%.2fs", seg.startCompTime)) · \(GraphEditorView.formattedScalarValue(seg.startValue, unit: unit))"
                 )
                 .padding(8)
@@ -2320,7 +2317,7 @@ private func drawCurveCanvas(
             var linePath = Path()
             linePath.move(to: p0)
             linePath.addLine(to: p3)
-            context.stroke(linePath, with: .color(.cyan), lineWidth: 2.8)
+            context.stroke(linePath, with: .color(Studio.accent), lineWidth: 2.8)
 
         case .hold:
             let corner = CGPoint(x: p3.x, y: p0.y)
@@ -2334,12 +2331,12 @@ private func drawCurveCanvas(
             var curvePath = Path()
             curvePath.move(to: p0)
             curvePath.addCurve(to: p3, control1: p1Pos, control2: p2Pos)
-            context.stroke(curvePath, with: .color(.cyan), lineWidth: 2.8)
+            context.stroke(curvePath, with: .color(Studio.accent), lineWidth: 2.8)
 
             var t1 = Path()
             t1.move(to: p0)
             t1.addLine(to: p1Pos)
-            context.stroke(t1, with: .color(.cyan.opacity(0.65)), lineWidth: 1.4)
+            context.stroke(t1, with: .color(Studio.accent.opacity(0.65)), lineWidth: 1.4)
 
             var t2 = Path()
             t2.move(to: p3)
@@ -2349,7 +2346,7 @@ private func drawCurveCanvas(
 
         // 起終點 P0 / P3 端點圓點
         let p0Rect = CGRect(x: p0.x - 4, y: p0.y - 4, width: 8, height: 8)
-        context.fill(Path(ellipseIn: p0Rect), with: .color(.cyan))
+        context.fill(Path(ellipseIn: p0Rect), with: .color(Studio.accent))
         context.stroke(Path(ellipseIn: p0Rect), with: .color(.white), lineWidth: 1.4)
 
         let p3Rect = CGRect(x: p3.x - 4, y: p3.y - 4, width: 8, height: 8)
@@ -2414,7 +2411,7 @@ private func drawCurveCanvas(
             var h1 = Path()
             h1.move(to: s0)
             h1.addLine(to: p1Pos)
-            context.stroke(h1, with: .color(.cyan.opacity(0.75)), lineWidth: 1.4)
+            context.stroke(h1, with: .color(Studio.accent.opacity(0.75)), lineWidth: 1.4)
 
             var h2 = Path()
             h2.move(to: s1)
@@ -2496,7 +2493,7 @@ private func canvasTopLeftReadout(linearSpeed: Double) -> some View {
         case .hold:
             Text("Hold (定格跳變)")
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Color.yellow)
+                .foregroundStyle(Studio.keyframe)
             Text("於下一關鍵幀瞬間切換")
                 .font(.system(size: 9, design: .monospaced))
                 .foregroundStyle(Color.secondary)
@@ -2520,8 +2517,8 @@ private func cornerValueTag(dotColor: Color, text: String) -> some View {
     }
     .padding(.horizontal, 7)
     .padding(.vertical, 3.5)
-    .background(Color.black.opacity(0.72), in: Capsule())
-    .overlay(Capsule().stroke(dotColor.opacity(0.55), lineWidth: 0.8))
+    .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(dotColor.opacity(0.55), lineWidth: 0.8))
     .foregroundStyle(Color.white)
 }
 
@@ -2530,7 +2527,6 @@ private func handleKnob(color: Color, isActive: Bool) -> some View {
         .fill(color)
         .frame(width: isActive ? 20 : 16, height: isActive ? 20 : 16)
         .overlay(Circle().stroke(Color.white, lineWidth: 2))
-        .shadow(color: color.opacity(0.55), radius: isActive ? 8 : 3)
         .padding(10)
         .contentShape(Circle())
 }
@@ -2557,7 +2553,7 @@ private func magnifierLoupe(outPct: Int, inPct: Int, handleColor: Color) -> some
         VStack(alignment: .leading, spacing: 2) {
             Text("Out \(outPct)%")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(Color.cyan)
+                .foregroundStyle(Studio.accent)
             Text("In \(inPct)%")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(Color.orange)
@@ -2565,9 +2561,8 @@ private func magnifierLoupe(outPct: Int, inPct: Int, handleColor: Color) -> some
         .padding(.trailing, 6)
     }
     .padding(4)
-    .background(.ultraThinMaterial, in: Capsule())
-    .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
-    .shadow(radius: 10)
+    .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Color.white.opacity(0.22), lineWidth: 1))
 }
 
 }
@@ -2621,8 +2616,8 @@ private var interpolationModeBar: some View {
 
 private func interpolationModePill(option: GraphInterpolationOption, hasSegment: Bool) -> some View {
     let isSelected = segmentInterpolation == option.mode
-    let pillFill: Color = isSelected ? Color.cyan.opacity(0.26) : Color.white.opacity(0.07)
-    let pillStroke: Color = isSelected ? Color.cyan : Color.white.opacity(0.14)
+    let pillFill: Color = isSelected ? Studio.accent.opacity(0.26) : Color.white.opacity(0.07)
+    let pillStroke: Color = isSelected ? Studio.accent : Color.white.opacity(0.14)
 
     return Button {
         segmentInterpolation = option.mode
@@ -2633,8 +2628,8 @@ private func interpolationModePill(option: GraphInterpolationOption, hasSegment:
             .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background(pillFill, in: Capsule())
-            .overlay(Capsule().stroke(pillStroke, lineWidth: 1))
+            .background(pillFill, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+            .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(pillStroke, lineWidth: 1))
     }
     .buttonStyle(.plain)
     .disabled(!hasSegment)
@@ -2646,7 +2641,7 @@ private var guidedEmptyStateBanner: some View {
         HStack(spacing: 6) {
             Image(systemName: "sparkles")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(Color.cyan)
+                .foregroundStyle(Studio.accent)
             Text(count == 0 ? "需至少 2 顆關鍵幀才能編輯曲線（3 步上手）" : "已建立 1 顆關鍵幀，再新增第 2 顆即可調整曲線")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(Color.white)
@@ -2678,21 +2673,21 @@ private var guidedEmptyStateBanner: some View {
                 .padding(.vertical, 5)
         }
         .buttonStyle(.borderedProminent)
-        .tint(.cyan)
+        .tint(Studio.accent)
         .controlSize(.small)
     }
     .padding(10)
-    .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    .background(Studio.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
     .overlay(
-        RoundedRectangle(cornerRadius: 10)
-            .stroke(Color.cyan.opacity(0.32), lineWidth: 1)
+        RoundedRectangle(cornerRadius: Studio.radiusPanel)
+            .stroke(Studio.accent.opacity(0.32), lineWidth: 1)
     )
 }
 
 private func guideStepRow(text: String, isHighlighted: Bool) -> some View {
     Text(text)
         .font(.system(size: 11, weight: isHighlighted ? .semibold : .regular))
-        .foregroundStyle(isHighlighted ? Color.cyan : Color.white.opacity(0.80))
+        .foregroundStyle(isHighlighted ? Studio.accent : Color.white.opacity(0.80))
         .fixedSize(horizontal: false, vertical: true)
 }
 
@@ -2708,8 +2703,8 @@ private var presetStrip: some View {
 
 private func presetPill(preset: GraphPresetItem) -> some View {
     let isSelected = segmentInterpolation == .bezier && workingCurve == preset.curve
-    let pillFill: Color = isSelected ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08)
-    let pillStroke: Color = isSelected ? Color.cyan : Color.white.opacity(0.14)
+    let pillFill: Color = isSelected ? Studio.accent.opacity(0.28) : Color.white.opacity(0.08)
+    let pillStroke: Color = isSelected ? Studio.accent : Color.white.opacity(0.14)
 
     return Button {
         workingCurve = preset.curve
@@ -2721,8 +2716,8 @@ private func presetPill(preset: GraphPresetItem) -> some View {
             .lineLimit(1)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(pillFill, in: Capsule())
-            .overlay(Capsule().stroke(pillStroke, lineWidth: 1))
+            .background(pillFill, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+            .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(pillStroke, lineWidth: 1))
     }
     .buttonStyle(.plain)
 }
@@ -2731,7 +2726,7 @@ private var bottomToolBar: some View {
     let isSmooth = handleLock == .smooth
     let lockTitle: String = isSmooth ? "Smooth 鎖定" : "Broken 獨立"
     let lockIcon: String = isSmooth ? "link" : "scissors"
-    let lockTint: Color = isSmooth ? .cyan : .orange
+    let lockTint: Color = isSmooth ? Studio.accent : .orange
 
     return HStack(spacing: 10) {
         Button {

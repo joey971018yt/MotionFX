@@ -81,7 +81,7 @@ public struct ProjectLobbyView: View {
                     }
                 }
             }
-            .background(Color(red: 0.05, green: 0.055, blue: 0.07))
+            .background(Studio.base)
             .navigationTitle("MotionFX")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -117,7 +117,7 @@ public struct ProjectLobbyView: View {
                     ScrollView {
                         rifeModelManagementContent
                     }
-                    .background(Color(red: 0.05, green: 0.055, blue: 0.07))
+                    .background(Studio.base)
                     .navigationTitle("RIFE 模型管理")
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
@@ -176,7 +176,7 @@ public struct ProjectLobbyView: View {
                     .font(.system(size: 42))
                     .foregroundStyle(Color.secondary)
                 Text("尚無本地專案")
-                    .font(.headline)
+                    .font(Studio.title)
                     .foregroundStyle(Color.white)
                 Text("建立一個新專案，或從「範本預設」一鍵套用內建特效組。")
                     .font(.caption)
@@ -213,21 +213,12 @@ public struct ProjectLobbyView: View {
                 store.openProject(project)
             } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.11, green: 0.16, blue: 0.28),
-                                    Color(red: 0.06, green: 0.08, blue: 0.14)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                    RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous)
+                        .fill(Studio.control)
                         .frame(height: 152)
 
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(Color.cyan.opacity(0.45), lineWidth: 1.2)
+                    RoundedRectangle(cornerRadius: Studio.radiusControl, style: .continuous)
+                        .stroke(Studio.strong, lineWidth: 1)
                         .frame(width: previewFrame.width, height: previewFrame.height)
                         .overlay {
                             VStack(spacing: 4) {
@@ -236,7 +227,7 @@ public struct ProjectLobbyView: View {
                                     .foregroundStyle(Color.white.opacity(0.85))
                                 Text(ratioLabel)
                                     .font(.caption2.monospaced().weight(.semibold))
-                                    .foregroundStyle(Color.cyan.opacity(0.9))
+                                    .foregroundStyle(Studio.accent.opacity(0.9))
                             }
                         }
                 }
@@ -246,17 +237,13 @@ public struct ProjectLobbyView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(project.name)
-                        .font(.headline)
+                        .font(Studio.title)
                         .foregroundStyle(Color.white)
                         .lineLimit(1)
 
-                    Text("\(resolutionTag(comp)) · \(Int(comp.fps))fps · \(Int(comp.duration.seconds.rounded()))s")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Color.secondary)
-
-                    Text("\(comp.layers.count) 軌 · \(project.assets.count) 素材")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(Color.secondary.opacity(0.85))
+                    Text("\(resolutionTag(comp)) · \(Int(comp.fps))fps · \(project.updatedAt.formatted(date: .numeric, time: .omitted))")
+                        .font(Studio.number)
+                        .foregroundStyle(Studio.secondary)
                 }
                 Spacer()
                 Menu {
@@ -285,9 +272,9 @@ public struct ProjectLobbyView: View {
             }
         }
         .padding(12)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous)
                 .stroke(Color.white.opacity(0.09), lineWidth: 1)
         )
     }
@@ -310,20 +297,20 @@ public struct ProjectLobbyView: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
             } else {
                 ForEach(Array(store.builtinPresets.enumerated()), id: \.element.manifest.id) { _, item in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: "shippingbox.fill")
                                 .font(.title2)
-                                .foregroundStyle(Color.cyan)
+                                .foregroundStyle(Studio.accent)
                                 .frame(width: 44, height: 44)
-                                .background(Color.cyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .background(Studio.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.manifest.name)
-                                    .font(.headline)
+                                    .font(Studio.title)
                                     .foregroundStyle(Color.white)
                                 Text(item.manifest.description)
                                     .font(.caption)
@@ -331,7 +318,7 @@ public struct ProjectLobbyView: View {
                                     .lineLimit(2)
                                 Text("\(item.payload.effects.count) 個特效 · \(item.manifest.tags.prefix(3).joined(separator: " / "))")
                                     .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(Color.cyan.opacity(0.85))
+                                    .foregroundStyle(Studio.accent.opacity(0.85))
                             }
 
                             Spacer(minLength: 8)
@@ -364,9 +351,9 @@ public struct ProjectLobbyView: View {
                         }
                     }
                     .padding(14)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous)
                             .stroke(Color.white.opacity(0.08), lineWidth: 1)
                     )
                 }
@@ -394,7 +381,7 @@ public struct ProjectLobbyView: View {
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(model.displayName)
-                                .font(.headline)
+                                .font(Studio.title)
                                 .foregroundStyle(Color.white)
                             Text(model.description)
                                 .font(.caption)
@@ -420,7 +407,7 @@ public struct ProjectLobbyView: View {
                             HStack(spacing: 6) {
                                 Text("\(Int((model.downloadProgress * 100).rounded()))%")
                                     .font(.caption.monospacedDigit())
-                                    .foregroundStyle(Color.cyan)
+                                    .foregroundStyle(Studio.accent)
                                 Button("取消", role: .cancel) {
                                     store.cancelRIFEModelDownload(id: model.id)
                                 }
@@ -438,7 +425,7 @@ public struct ProjectLobbyView: View {
 
                     if model.isDownloading {
                         ProgressView(value: model.downloadProgress)
-                            .tint(Color.cyan)
+                            .tint(Studio.accent)
                     }
 
                     if let errorMessage = model.errorMessage {
@@ -456,7 +443,7 @@ public struct ProjectLobbyView: View {
                     .foregroundStyle(Color.secondary)
                 }
                 .padding(14)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
             }
 
             Divider().padding(.vertical, 4)
@@ -480,7 +467,7 @@ public struct ProjectLobbyView: View {
                 .disabled(store.prebakeCacheSizeBytes <= 0)
             }
             .padding(14)
-            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(alignment: .bottom) { Divider().overlay(Studio.subtle) }
         }
         .padding(16)
         .task {
@@ -546,9 +533,9 @@ public struct ProjectLobbyView: View {
                     HStack(spacing: 14) {
                         Image(systemName: isPreset ? "wand.and.stars" : "doc.zipper")
                             .font(.largeTitle)
-                            .foregroundStyle(Color.cyan)
+                            .foregroundStyle(Studio.accent)
                             .frame(width: 64, height: 64)
-                            .background(Color.cyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Studio.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous))
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text(manifest.name)
@@ -558,7 +545,7 @@ public struct ProjectLobbyView: View {
                                 .foregroundStyle(Color.secondary)
                             Text(isPreset ? "預設包 (.mfxpreset.zip)" : "完整專案 (.mfxproj.zip)")
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(Color.cyan)
+                                .foregroundStyle(Studio.accent)
                         }
                     }
 
@@ -577,7 +564,7 @@ public struct ProjectLobbyView: View {
                         Spacer()
                     }
                     .padding(12)
-                    .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous))
 
                     HStack(spacing: 12) {
                         summaryMetric(title: "特效數", value: "\(store.pendingImportEffectCount)")
@@ -640,7 +627,7 @@ public struct ProjectLobbyView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous))
     }
 
     private func warningDescription(_ warning: ArchiveWarning) -> String {

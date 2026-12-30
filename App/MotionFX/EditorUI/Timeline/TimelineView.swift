@@ -84,7 +84,7 @@ public struct TimelineView: View {
             Divider().overlay(Color.white.opacity(0.08))
             timelineBody
         }
-        .background(Color(red: 0.08, green: 0.08, blue: 0.10))
+        .background(Studio.base)
         .foregroundStyle(.white)
         .onDisappear {
             if let activeID = trimmingLayerID {
@@ -150,7 +150,7 @@ public struct TimelineView: View {
                 }
             }
             .frame(width: headerWidth)
-            .background(Color(red: 0.10, green: 0.10, blue: 0.12))
+            .background(Studio.panel)
 
             Divider().overlay(Color.white.opacity(0.12))
 
@@ -272,9 +272,8 @@ public struct TimelineView: View {
                         // 全域時間軸磁吸垂直輔助線（播放頭／片段移動／修剪／關鍵幀共用）
                         if let snapTime = activeTimelineSnapLineTime {
                             Rectangle()
-                                .fill(Color.cyan)
+                                .fill(Studio.accent)
                                 .frame(width: 1.5, height: max(80, trackCanvasHeight))
-                                .shadow(color: Color.cyan.opacity(0.85), radius: 3)
                                 .offset(x: CGFloat(max(0, snapTime)) * pixelsPerSecond - 0.75, y: 0)
                                 .zIndex(30)
                                 .allowsHitTesting(false)
@@ -296,7 +295,7 @@ public struct TimelineView: View {
         return HStack(spacing: 6) {
             Image(systemName: iconName(for: layer.type))
                 .font(.system(size: 11))
-                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                .foregroundStyle(isSelected ? Studio.accent : Color.secondary)
                 .frame(width: 14)
 
             Text(layer.name)
@@ -317,7 +316,7 @@ public struct TimelineView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: trackHeight)
-        .background(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+        .background(isSelected ? Studio.accent.opacity(0.18) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture {
             store.selectedLayerID = layer.id
@@ -689,20 +688,15 @@ public struct TimelineView: View {
         return ZStack(alignment: .top) {
             Rectangle()
                 .fill(Color.white)
-                .frame(width: 1.5, height: lineHeight)
+                .frame(width: 1, height: lineHeight)
                 .allowsHitTesting(false)
 
             ZStack(alignment: .top) {
                 Color.clear
                     .frame(width: 24, height: rulerHeight)
                     .contentShape(Rectangle())
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.accentColor)
-                    .frame(width: 12, height: 14)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 3)
-                            .stroke(Color.white.opacity(0.85), lineWidth: 1)
-                    )
+                Image(systemName: "arrowtriangle.down.fill")
+                    .font(.system(size: 12)).foregroundStyle(Studio.primary)
             }
             .frame(width: 24, height: rulerHeight, alignment: .top)
             .contentShape(Rectangle())
@@ -810,19 +804,12 @@ private struct TimelineFixedActions: View {
 
     var body: some View {
         if let layer = store.selectedLayer, layer.supportsReverse {
-            Button {
+            StudioToolButton(title: "倒放", icon: "backward.fill", active: layer.isReversed) {
                 store.toggleReverseLayer(layerID: layer.id)
-            } label: {
-                Label("倒放", systemImage: "backward.fill")
-                    .font(.caption2.bold()).padding(6)
-                    .background(layer.isReversed ? Color.purple : Color.white.opacity(0.09), in: Capsule())
-            }.buttonStyle(.plain).fixedSize()
+            }
         }
-        Button { store.enterTimelineMultiSelectMode() } label: {
-            Label("選取", systemImage: "checkmark.circle")
-                .font(.caption2.bold()).padding(6).background(.white.opacity(0.09), in: Capsule())
-        }.buttonStyle(.plain).fixedSize()
-        TimelineSnapToggleButton(isEnabled: store.isTimelineSnapEnabled) {
+        StudioToolButton(title: "選取", icon: "checkmark.circle") { store.enterTimelineMultiSelectMode() }
+        StudioToolButton(title: "磁吸", icon: "scope", active: store.isTimelineSnapEnabled) {
             store.isTimelineSnapEnabled.toggle()
             haptic()
         }
@@ -842,7 +829,7 @@ private struct TimelineSpeedActions: View {
         }
         Button { store.openInspector(tab: .speed) } label: {
             Label("變速", systemImage: "speedometer").font(.caption2.bold())
-                .foregroundStyle(.mint).padding(6).background(.mint.opacity(0.13), in: Capsule())
+                .foregroundStyle(.mint).padding(6).background(.mint.opacity(0.13), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
         }.buttonStyle(.plain)
     }
 }
@@ -857,13 +844,13 @@ private struct TimelineChoice: View {
         Button { store.toggleLayerMultiSelection(layer.id) } label: {
             HStack(spacing: 4) {
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(checked ? Color.cyan : Color.secondary)
+                    .foregroundStyle(checked ? Studio.accent : Color.secondary)
                 Text(layer.name).font(.caption2).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 4).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(checked ? Color.cyan.opacity(0.18) : Color.white.opacity(0.06))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(checked ? Color.cyan : Color.clear, lineWidth: 2))
+            .background(checked ? Studio.accent.opacity(0.18) : Color.white.opacity(0.06))
+            .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(checked ? Studio.accent : Color.clear, lineWidth: 2))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).padding(.vertical, 3)
     }
@@ -875,8 +862,8 @@ private struct TimelineSelectionBar: View {
 
     var body: some View {
         HStack {
-            Text("已選 \(store.selectedLayerIDs.count) 個").foregroundStyle(.cyan)
-                .padding(6).background(.cyan.opacity(0.13), in: Capsule())
+            Text("已選 \(store.selectedLayerIDs.count) 個").foregroundStyle(Studio.accent)
+                .padding(6).background(Studio.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
             Spacer(minLength: 0)
             Button { store.createCompoundClipFromSelection() } label: {
                 Label("建立複合片段", systemImage: "rectangle.stack.badge.plus")
@@ -904,38 +891,6 @@ private struct TimelineBreadcrumb: View {
 }
 
 @MainActor
-private struct TimelineSnapToggleButton: View {
-    let isEnabled: Bool
-    let onToggle: () -> Void
-
-    var body: some View {
-        let fgColor: Color = isEnabled ? .cyan : Color.white.opacity(0.68)
-        let bgColor: Color = isEnabled ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08)
-        let borderColor: Color = isEnabled ? Color.cyan.opacity(0.6) : Color.white.opacity(0.20)
-        let labelText: String = isEnabled ? "關閉時間軸磁吸" : "開啟時間軸磁吸"
-
-        Button(action: onToggle) {
-            HStack(spacing: 4) {
-                Image(systemName: "scope")
-                    .font(.system(size: 11, weight: .semibold))
-                Text("磁吸")
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(fgColor)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(bgColor, in: Capsule())
-            .overlay(Capsule().stroke(borderColor, lineWidth: 0.75))
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .accessibilityLabel(labelText)
-        .help("時間軸磁吸")
-    }
-}
-
-@MainActor
 private struct TimelineZoomControl: View {
     @Binding var pixelsPerSecond: CGFloat
     var compact = false
@@ -948,16 +903,16 @@ private struct TimelineZoomControl: View {
                 Image(systemName: "minus.magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
                     .frame(width: 28, height: 26)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("縮小時間軸")
 
-            Slider(value: $pixelsPerSecond, in: 28...260)
+            StudioMicroSlider(value: $pixelsPerSecond, in: 28...260)
                 .frame(minWidth: compact ? 36 : 116, idealWidth: 156, maxWidth: 180)
                 .controlSize(.small)
-                .tint(.cyan)
+                .tint(Studio.accent)
                 .accessibilityLabel("時間軸縮放")
 
             Button {
@@ -966,7 +921,7 @@ private struct TimelineZoomControl: View {
                 Image(systemName: "plus.magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
                     .frame(width: 28, height: 26)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1026,9 +981,9 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
             store.detectBeatsForAudioLayer(layerID: layer.id)
         } label: {
             quickBarPill(
-                title: "🎵 自動偵測節拍點",
-                icon: "waveform.path.ecg",
-                tint: .cyan,
+                title: "自動偵測節拍點",
+                icon: "waveform",
+                tint: Studio.accent,
                 isActive: store.isAnalyzingAudio || hasAutoBeatsForLayer
             )
         }
@@ -1079,7 +1034,7 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
         Button {
             store.activeSheet = .graphEditor
         } label: {
-            quickBarPill(title: "曲線", icon: "point.topleft.down.to.point.bottomright.curvepath", tint: .cyan, isActive: false)
+            quickBarPill(title: "曲線", icon: "point.topleft.down.to.point.bottomright.curvepath", tint: Studio.accent, isActive: false)
         }
         .buttonStyle(.plain)
 
@@ -1171,7 +1126,7 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
             quickBarPill(
                 title: "超分",
                 icon: "sparkles.tv",
-                tint: store.upscalerConfig.engine != .none ? .cyan : .white.opacity(0.88),
+                tint: store.upscalerConfig.engine != .none ? Studio.accent : .white.opacity(0.88),
                 isActive: store.upscalerConfig.engine != .none
             )
         }
@@ -1202,7 +1157,7 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
         } label: {
             quickBarPill(
                 title: "補幀",
-                icon: "waveform.path.ecg",
+                icon: "waveform",
                 tint: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x ? .green : .white.opacity(0.88),
                 isActive: layer.frameInterpolation.mode == .rife || layer.frameInterpolation.mode == .metalFX2x
             )
@@ -1228,8 +1183,8 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.9))
                     .frame(width: 22, height: 24)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Color.white.opacity(0.12), lineWidth: 0.75))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1274,7 +1229,7 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                     quickBarPill(
                         title: "＋關鍵幀",
                         icon: "diamond",
-                        tint: .cyan,
+                        tint: Studio.accent,
                         isActive: true
                     )
                 }
@@ -1291,8 +1246,8 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.9))
                     .frame(width: 22, height: 24)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Color.white.opacity(0.12), lineWidth: 0.75))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1312,9 +1267,9 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
         .foregroundStyle(isActive ? tint : Color.white.opacity(0.88))
         .padding(.horizontal, 8)
         .frame(height: 24)
-        .background(isActive ? tint.opacity(0.20) : Color.white.opacity(0.08), in: Capsule())
+        .background(isActive ? tint.opacity(0.20) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
         .overlay(
-            Capsule().stroke(isActive ? tint.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(isActive ? tint.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.75)
         )
     }
 
@@ -1470,15 +1425,14 @@ private struct TimelineTrackRowView: View {
 
             // 片段條
             ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(barColor.opacity(isActiveClip ? 0.56 : (layer.isEnabled ? 0.34 : 0.14)))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(
-                                isActiveClip ? Color.cyan : (isSelected ? Color.white : barColor.opacity(0.75)),
-                                lineWidth: isActiveClip ? 2.2 : (isSelected ? 1.5 : 1)
-                            )
-                    )
+                RoundedRectangle(cornerRadius: Studio.radiusControl)
+                    .fill(Studio.control)
+                    .overlay(alignment: .leading) { Rectangle().fill(barColor).frame(width: 3) }
+                    .clipShape(RoundedRectangle(cornerRadius: Studio.radiusControl))
+                    .opacity(layer.isEnabled ? 1 : 0.48)
+                    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl)
+                        .strokeBorder(isActiveClip || isSelected ? Studio.accent : Studio.strong,
+                                      lineWidth: isActiveClip || isSelected ? 1.5 : 0.5))
 
                 // 片段名稱與插值徽章
                 HStack(spacing: 5) {
@@ -1488,12 +1442,7 @@ private struct TimelineTrackRowView: View {
                         .foregroundStyle(.white.opacity(layer.isEnabled ? 0.92 : 0.45))
 
                     if layer.supportsReverse && layer.isReversed {
-                        Text("倒放")
-                            .font(.system(size: 8, weight: .bold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Color.purple.opacity(0.38), in: Capsule())
-                            .foregroundStyle(.purple)
+                        StudioBadge(text: "倒放")
                     }
 
                     if layer.transform.flipHorizontal || layer.transform.flipVertical {
@@ -1501,7 +1450,7 @@ private struct TimelineTrackRowView: View {
                             .font(.system(size: 8, weight: .bold))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background(Color.teal.opacity(0.32), in: Capsule())
+                            .background(Color.teal.opacity(0.32), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                             .foregroundStyle(.teal)
                     }
 
@@ -1510,7 +1459,7 @@ private struct TimelineTrackRowView: View {
                             .font(.system(size: 8, weight: .bold))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background(Color.yellow.opacity(0.28), in: Capsule())
+                            .background(Studio.keyframe.opacity(0.28), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                             .foregroundStyle(.yellow)
                     }
 
@@ -1519,15 +1468,15 @@ private struct TimelineTrackRowView: View {
                             .font(.system(size: 8, weight: .bold))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background((isBaked ? Color.green : Color.orange).opacity(0.32), in: Capsule())
+                            .background((isBaked ? Color.green : Color.orange).opacity(0.32), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                             .foregroundStyle(isBaked ? .green : .orange)
                     } else if layer.frameInterpolation.mode == .metalFX2x {
                         Text("MFX 2x")
                             .font(.system(size: 8, weight: .bold))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background(Color.cyan.opacity(0.28), in: Capsule())
-                            .foregroundStyle(.cyan)
+                            .background(Studio.accent.opacity(0.28), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                            .foregroundStyle(Studio.accent)
                     }
 
                     if !keyframeClusters.isEmpty {
@@ -1535,8 +1484,8 @@ private struct TimelineTrackRowView: View {
                             .font(.system(size: 8, weight: .bold, design: .monospaced))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background(Color.yellow.opacity(0.26), in: Capsule())
-                            .foregroundStyle(Color.yellow)
+                            .background(Studio.keyframe.opacity(0.26), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                            .foregroundStyle(Studio.keyframe)
                     }
                     Spacer(minLength: 4)
                 }
@@ -1573,7 +1522,6 @@ private struct TimelineTrackRowView: View {
                 }
             }
             .scaleEffect(isDragging ? 1.02 : 1.0)
-            .shadow(color: isActiveClip ? Color.cyan.opacity(0.45) : .clear, radius: isDragging ? 8 : (isTrimming ? 6 : 0))
             .overlay(alignment: .topLeading) {
                 if isDragging, let label = draggingTimeLabel {
                     Text(label)
@@ -1581,7 +1529,7 @@ private struct TimelineTrackRowView: View {
                         .foregroundStyle(Color.black)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.cyan, in: Capsule())
+                        .background(Studio.accent, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                         .offset(y: -18)
                         .fixedSize()
                         .allowsHitTesting(false)
@@ -1594,8 +1542,7 @@ private struct TimelineTrackRowView: View {
                         .foregroundStyle(Color.black)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
-                        .background(Color.cyan, in: Capsule())
-                        .shadow(color: Color.black.opacity(0.45), radius: 3, y: 1)
+                        .background(Studio.accent, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                         .offset(y: -20)
                         .fixedSize()
                         .allowsHitTesting(false)
@@ -1654,7 +1601,7 @@ private struct TimelineTrackRowView: View {
                 .contentShape(Rectangle())
 
             Rectangle()
-                .fill(isHighlighted ? Color.cyan : Color.yellow)
+                .fill(Studio.keyframe)
                 .overlay(
                     Rectangle()
                         .stroke(
@@ -1664,7 +1611,6 @@ private struct TimelineTrackRowView: View {
                 )
                 .frame(width: diamondSize, height: diamondSize)
                 .rotationEffect(.degrees(45))
-                .shadow(color: isHighlighted ? Color.cyan.opacity(0.85) : .clear, radius: isHighlighted ? 5 : 0)
                 .allowsHitTesting(false)
         }
         .frame(width: 26, height: 26)
@@ -1682,8 +1628,7 @@ private struct TimelineTrackRowView: View {
                     .foregroundStyle(Color.black)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.cyan, in: Capsule())
-                    .shadow(color: Color.black.opacity(0.45), radius: 3, y: 1)
+                    .background(Studio.accent, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     .offset(x: hudShiftX, y: -20)
                     .fixedSize()
                     .allowsHitTesting(false)
@@ -1700,7 +1645,7 @@ private struct TimelineTrackRowView: View {
         let isHighlighted = isSelected || isTrimming
         let bracketWidth: CGFloat = isActiveEdge ? 9 : (isHighlighted ? 7 : 4)
         let bracketFill: Color = isActiveEdge
-            ? Color.cyan
+            ? Studio.accent
             : (isHighlighted ? Color.white.opacity(0.92) : Color.white.opacity(0.28))
         let gripColor: Color = isActiveEdge
             ? Color.black.opacity(0.85)
@@ -1718,11 +1663,10 @@ private struct TimelineTrackRowView: View {
             .fill(bracketFill)
             .frame(width: bracketWidth, height: rowHeight - 8)
             .overlay {
-                Capsule()
+                RoundedRectangle(cornerRadius: Studio.radiusControl)
                     .fill(gripColor)
                     .frame(width: isHighlighted ? 2 : 1.5, height: isActiveEdge ? 16 : (isHighlighted ? 14 : 10))
             }
-            .shadow(color: isActiveEdge ? Color.cyan.opacity(0.65) : .clear, radius: isActiveEdge ? 4 : 0)
         }
         .frame(width: hitWidth, height: rowHeight - 8)
         .contentShape(Rectangle())
@@ -1752,15 +1696,15 @@ private struct TimelineTrackRowView: View {
 
     private func trackColor(for type: LayerType) -> Color {
         switch type {
-        case .video: return .indigo
-        case .image: return .blue
-        case .solid: return .gray
-        case .shape: return .pink
-        case .text: return .purple
-        case .audio: return .teal
-        case .null: return .orange
-        case .adjustment: return .mint
-        case .precomp: return .brown
+        case .video: return Studio.rgb(0x4C6EF5)
+        case .image: return Studio.rgb(0x4F9DA6)
+        case .solid: return Studio.rgb(0x868E96)
+        case .shape: return Studio.rgb(0x868E96)
+        case .text: return Studio.rgb(0xD97706)
+        case .audio: return Studio.rgb(0x2F9E44)
+        case .null: return Studio.rgb(0x868E96)
+        case .adjustment: return Studio.rgb(0x9C6ADE)
+        case .precomp: return Studio.rgb(0xB08968)
         }
     }
 }

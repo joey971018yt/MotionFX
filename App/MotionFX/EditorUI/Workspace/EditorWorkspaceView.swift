@@ -70,7 +70,7 @@ public struct EditorWorkspaceView: View {
             let isWidePad = horizontalSizeClass == .regular && geo.size.width >= Self.wideBreakpoint && !isCompactHeight
 
             ZStack {
-                Color(red: 0.04, green: 0.045, blue: 0.06)
+                Studio.base
                     .ignoresSafeArea()
 
                 if inlineGraph {
@@ -155,8 +155,8 @@ public struct EditorWorkspaceView: View {
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.75))
+                    .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Color.white.opacity(0.16), lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
 
@@ -180,7 +180,7 @@ public struct EditorWorkspaceView: View {
                 }
                 .disabled(!store.canUndo)
                 .buttonStyle(.plain)
-                .background(.ultraThinMaterial, in: Circle())
+                .background(Studio.panel, in: Circle())
 
                 Button {
                     store.redo()
@@ -190,7 +190,7 @@ public struct EditorWorkspaceView: View {
                 }
                 .disabled(!store.canRedo)
                 .buttonStyle(.plain)
-                .background(.ultraThinMaterial, in: Circle())
+                .background(Studio.panel, in: Circle())
 
                 Menu {
                     addMediaAndLayerMenuItems
@@ -199,7 +199,7 @@ public struct EditorWorkspaceView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.white)
                         .frame(width: 30, height: 30)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .background(Studio.panel, in: Circle())
                 }
                 .accessibilityLabel("匯入素材或新增圖層")
                 .disabled(store.isTimelineMultiSelectMode)
@@ -249,7 +249,7 @@ public struct EditorWorkspaceView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                             .frame(width: 30, height: 30)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .background(Studio.panel, in: Circle())
                     }
                 } else {
                     Button {
@@ -260,7 +260,7 @@ public struct EditorWorkspaceView: View {
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
                     .buttonStyle(.plain)
 
@@ -272,7 +272,7 @@ public struct EditorWorkspaceView: View {
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
 
                     Button {
@@ -282,10 +282,10 @@ public struct EditorWorkspaceView: View {
                     } label: {
                         Text("MB")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(store.selectedLayer?.isMotionBlurEnabled == true ? Color.cyan : Color.secondary)
+                            .foregroundStyle(store.selectedLayer?.isMotionBlurEnabled == true ? Studio.accent : Color.secondary)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
                     .buttonStyle(.plain)
 
@@ -294,10 +294,10 @@ public struct EditorWorkspaceView: View {
                     } label: {
                         Label("對比", systemImage: "rectangle.split.2x1")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(store.upscalerConfig.splitCompareEnabled ? Color.cyan : Color.white)
+                            .foregroundStyle(store.upscalerConfig.splitCompareEnabled ? Studio.accent : Color.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
                     .buttonStyle(.plain)
 
@@ -327,7 +327,7 @@ public struct EditorWorkspaceView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                             .frame(width: 30, height: 30)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .background(Studio.panel, in: Circle())
                     }
                 }
 
@@ -339,7 +339,7 @@ public struct EditorWorkspaceView: View {
                         .foregroundStyle(Color.black)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(Color.cyan, in: Capsule())
+                        .background(Studio.accent, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                 }
                 .buttonStyle(.plain)
             }
@@ -347,7 +347,8 @@ public struct EditorWorkspaceView: View {
         .padding(.leading, max(12, windowControlsLeadingInset))
         .padding(.trailing, 12)
         .padding(.vertical, 8)
-        .background(Color.black.opacity(0.28))
+        .background(Studio.panel)
+        .overlay(alignment: .bottom) { Divider().overlay(Studio.strong) }
     }
 
     @ViewBuilder
@@ -510,8 +511,8 @@ public struct EditorWorkspaceView: View {
                     .font(.title3)
                     .foregroundStyle(Color.white)
                     .frame(width: 38, height: 38)
-                    .background(Color.cyan.opacity(0.25), in: Circle())
-                    .overlay(Circle().stroke(Color.cyan.opacity(0.65), lineWidth: 1))
+                    .background(Studio.control, in: Circle())
+                    .overlay(Circle().stroke(Studio.strong, lineWidth: 1))
             }
             .buttonStyle(.plain)
 
@@ -607,7 +608,7 @@ public struct EditorWorkspaceView: View {
 
             TimelineView(store: store)
                 .frame(height: currentTimelineH)
-                .background(Color(red: 0.06, green: 0.065, blue: 0.085))
+                .background(Studio.base)
 
             if showNarrowInspectorDrawer {
                 DockedPortraitInspectorContainer(
@@ -665,7 +666,7 @@ public struct EditorWorkspaceView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 8)
-            .background(.ultraThinMaterial)
+            .background(Studio.panel)
             .disabled(store.isTimelineMultiSelectMode)
         }
     }
@@ -696,7 +697,7 @@ public struct EditorWorkspaceView: View {
                 if showLandscapeTimeline {
                     TimelineView(store: store)
                         .frame(height: 120)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusPanel, style: .continuous))
                         .padding(.horizontal, 12)
                 }
 
@@ -716,7 +717,7 @@ public struct EditorWorkspaceView: View {
                         store.upscalerConfig.splitCompareEnabled.toggle()
                     } label: {
                         Image(systemName: "rectangle.split.2x1")
-                            .foregroundStyle(store.upscalerConfig.splitCompareEnabled ? Color.cyan : Color.white)
+                            .foregroundStyle(store.upscalerConfig.splitCompareEnabled ? Studio.accent : Color.white)
                     }
                     .buttonStyle(.plain)
 
@@ -732,8 +733,8 @@ public struct EditorWorkspaceView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.75))
+                .background(Studio.panel, in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Color.white.opacity(0.2), lineWidth: 0.75))
                 .padding(.bottom, 12)
             }
         }
@@ -772,7 +773,7 @@ public struct EditorWorkspaceView: View {
                 InspectorPanelView(store: store)
                 .disabled(store.isTimelineMultiSelectMode)
                     .frame(width: currentInspectorW)
-                    .background(Color(red: 0.065, green: 0.07, blue: 0.09))
+                    .background(Studio.base)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -787,7 +788,7 @@ public struct EditorWorkspaceView: View {
 
             TimelineView(store: store)
                 .frame(height: currentTimelineH)
-                .background(Color(red: 0.055, green: 0.06, blue: 0.078))
+                .background(Studio.base)
         }
     }
 
@@ -829,16 +830,16 @@ public struct EditorWorkspaceView: View {
                         systemImage: showNarrowInspectorDrawer ? "chevron.down" : "slider.horizontal.3"
                     )
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(showNarrowInspectorDrawer ? Color.cyan : Color.white)
+                    .foregroundStyle(showNarrowInspectorDrawer ? Studio.accent : Color.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(
-                        showNarrowInspectorDrawer ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08),
-                        in: Capsule()
+                        showNarrowInspectorDrawer ? Studio.accent.opacity(0.18) : Color.white.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: Studio.radiusControl)
                     )
                     .overlay(
-                        Capsule().stroke(
-                            showNarrowInspectorDrawer ? Color.cyan.opacity(0.6) : Color.white.opacity(0.16),
+                        RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(
+                            showNarrowInspectorDrawer ? Studio.accent.opacity(0.6) : Color.white.opacity(0.16),
                             lineWidth: 0.75
                         )
                     )
@@ -858,7 +859,7 @@ public struct EditorWorkspaceView: View {
 
             TimelineView(store: store)
                 .frame(height: currentTimelineH)
-                .background(Color(red: 0.055, green: 0.06, blue: 0.078))
+                .background(Studio.base)
 
             if showNarrowInspectorDrawer {
                 DockedPortraitInspectorContainer(
@@ -888,12 +889,12 @@ public struct EditorWorkspaceView: View {
     ) -> some View {
         ZStack {
             Rectangle()
-                .fill(isResizingInspector ? Color.cyan.opacity(0.18) : Color.white.opacity(0.03))
+                .fill(isResizingInspector ? Studio.accent.opacity(0.18) : Color.white.opacity(0.03))
             Rectangle()
-                .fill(isResizingInspector ? Color.cyan.opacity(0.75) : Color.white.opacity(0.10))
+                .fill(isResizingInspector ? Studio.accent.opacity(0.75) : Color.white.opacity(0.10))
                 .frame(width: 1)
-            Capsule()
-                .fill(isResizingInspector ? Color.cyan : Color.white.opacity(0.38))
+            RoundedRectangle(cornerRadius: Studio.radiusControl)
+                .fill(isResizingInspector ? Studio.accent : Color.white.opacity(0.38))
                 .frame(width: 3, height: 32)
         }
         .frame(width: 12)
@@ -933,12 +934,12 @@ public struct EditorWorkspaceView: View {
     ) -> some View {
         ZStack {
             Rectangle()
-                .fill(isResizingTimeline ? Color.cyan.opacity(0.18) : Color.white.opacity(0.03))
+                .fill(isResizingTimeline ? Studio.accent.opacity(0.18) : Color.white.opacity(0.03))
             Rectangle()
-                .fill(isResizingTimeline ? Color.cyan.opacity(0.75) : Color.white.opacity(0.10))
+                .fill(isResizingTimeline ? Studio.accent.opacity(0.75) : Color.white.opacity(0.10))
                 .frame(height: 1)
-            Capsule()
-                .fill(isResizingTimeline ? Color.cyan : Color.white.opacity(0.38))
+            RoundedRectangle(cornerRadius: Studio.radiusControl)
+                .fill(isResizingTimeline ? Studio.accent : Color.white.opacity(0.38))
                 .frame(width: 36, height: 3.5)
         }
         .frame(height: 14)
@@ -976,11 +977,11 @@ public struct EditorWorkspaceView: View {
                 Text(title)
                     .font(.caption2.weight(isActive ? .semibold : .regular))
             }
-            .foregroundStyle(isActive ? Color.cyan : Color.white.opacity(0.9))
+            .foregroundStyle(isActive ? Studio.accent : Color.white.opacity(0.9))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .background(
-                isActive ? Color.cyan.opacity(0.14) : Color.clear,
+                isActive ? Studio.accent.opacity(0.14) : Color.clear,
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
         }
@@ -1087,7 +1088,7 @@ public struct EditorWorkspaceView: View {
             VStack(spacing: 16) {
                 Image(systemName: "shippingbox.circle.fill")
                     .font(.system(size: 54))
-                    .foregroundStyle(Color.cyan)
+                    .foregroundStyle(Studio.accent)
 
                 Text("匯出為 .mfxpreset.zip")
                     .font(.title3.weight(.bold))
@@ -1268,8 +1269,8 @@ private struct CanvasSettingsSheetView: View {
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 5)
                                             .background(
-                                                isActive ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08),
-                                                in: Capsule()
+                                                isActive ? Studio.accent.opacity(0.28) : Color.white.opacity(0.08),
+                                                in: RoundedRectangle(cornerRadius: Studio.radiusControl)
                                             )
                                     }
                                     .buttonStyle(.plain)
@@ -1459,7 +1460,7 @@ private struct ExportSheetView: View {
                                 .controlSize(.mini)
                             }
 
-                            Slider(
+                            StudioMicroSlider(
                                 value: Binding(
                                     get: { Double(settings.customBitrateKbps) },
                                     set: { newVal in
@@ -1482,8 +1483,8 @@ private struct ExportSheetView: View {
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 5)
                                                 .background(
-                                                    isActive ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08),
-                                                    in: Capsule()
+                                                    isActive ? Studio.accent.opacity(0.28) : Color.white.opacity(0.08),
+                                                    in: RoundedRectangle(cornerRadius: Studio.radiusControl)
                                                 )
                                         }
                                         .buttonStyle(.plain)
@@ -1532,7 +1533,7 @@ private struct ExportSheetView: View {
                 if store.isExporting {
                     Section("匯出進度") {
                         ProgressView(value: store.exportProgress)
-                            .tint(Color.cyan)
+                            .tint(Studio.accent)
                         HStack {
                             Text("正在以 Metal / AVAssetWriter 渲染 \(Int((store.exportProgress * 100).rounded()))%")
                                 .font(.caption)
@@ -1648,17 +1649,17 @@ private struct DockedPortraitInspectorContainer: View {
         VStack(spacing: 0) {
             ZStack {
                 Rectangle()
-                    .fill(isResizing ? Color.cyan.opacity(0.16) : Color(red: 0.08, green: 0.085, blue: 0.11))
+                    .fill(isResizing ? Studio.accent.opacity(0.16) : Studio.panel)
 
                 VStack {
                     Rectangle()
-                        .fill(isResizing ? Color.cyan.opacity(0.8) : Color.white.opacity(0.12))
+                        .fill(isResizing ? Studio.accent.opacity(0.8) : Color.white.opacity(0.12))
                         .frame(height: 1)
                     Spacer()
                 }
 
-                Capsule()
-                    .fill(isResizing ? Color.cyan : Color.white.opacity(0.38))
+                RoundedRectangle(cornerRadius: Studio.radiusControl)
+                    .fill(isResizing ? Studio.accent : Color.white.opacity(0.38))
                     .frame(width: 38, height: 3.5)
 
                 HStack {
@@ -1672,7 +1673,7 @@ private struct DockedPortraitInspectorContainer: View {
                         .foregroundStyle(Color.white.opacity(0.75))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("收合檢視器面板")
@@ -1710,7 +1711,7 @@ private struct DockedPortraitInspectorContainer: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(height: currentHeight)
-        .background(Color(red: 0.09, green: 0.09, blue: 0.11))
+        .background(Studio.panel)
     }
 }
 
@@ -1882,7 +1883,7 @@ private struct MediaImportProgress: View {
                 Button("取消", role: .cancel, action: cancel).buttonStyle(.bordered)
             }
             .padding(24)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
         }
     }
 }
