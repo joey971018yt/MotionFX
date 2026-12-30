@@ -15,6 +15,20 @@ let package = Package(
         .library(name: "PresetArchive", targets: ["PresetArchive"])
     ],
     targets: [
+        // Exercise the app's actual picker staging and AVFoundation export on macOS CI.
+        .target(
+            name: "MediaImport",
+            dependencies: ["CurveMath", "EditorCore", "EffectRegistry", "PresetArchive"],
+            path: "App/MotionFX/MediaIO",
+            exclude: ["AudioWaveformAnalyzer.swift", "MediaDecodeActor.swift", "VideoExporter.swift"]
+        ),
+        .testTarget(
+            name: "MediaImportTests",
+            dependencies: ["MediaImport", "EditorCore"],
+            path: "Tests/MediaImportTests",
+            resources: [.copy("Fixtures")]
+        ),
+
         .target(
             name: "CurveMath",
             path: "Packages/CurveMath/Sources/CurveMath"

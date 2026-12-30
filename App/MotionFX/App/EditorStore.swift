@@ -2297,7 +2297,7 @@ public final class EditorStore {
     // MARK: - Media & LUT Import
 
     /// 匯入真實媒體檔案（影片/圖片/音訊/LUT/字體）至本地專案儲存並自動建立對應圖層；音訊檔預設僅分析波形與時長（節拍標記由使用者手動觸發）。
-    public func importMedia(from url: URL, kind: AssetKind) {
+    public func importMedia(from url: URL, kind: AssetKind, extractAudio: Bool = false) async throws {
         if kind == .lut {
             importLUT(from: url)
             return
@@ -2305,100 +2305,98 @@ public final class EditorStore {
 
         lastMediaImportError = nil
         let targetProjectID = project.id
+        let targetCompositionID = activeComposition.id
         let compDuration = activeComposition.duration
+        let asset: AssetReference
+        let localURL: URL
+        try Task.checkCancellation()
+        if extractAudio {
+            (asset, localURL) = try await storage.importSoundtrack(from: url, projectID: targetProjectID)
+        } else {
+            (asset, localURL) = try await storage.importAssetFile(from: url, kind: kind, projectID: targetProjectID)
+        }
+        guard !Task.isCancelled, project.id == targetProjectID, activeComposition.id == targetCompositionID else {
+            try? FileManager.default.removeItem(at: localURL)
+            throw CancellationError()
+        }
 
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let (asset, localURL) = try await self.storage.importAssetFile(
-                    from: url,
-                    kind: kind,
-                    projectID: targetProjectID
+        let displayName = (asset.originalFilename as NSString).deletingPathExtension
+        let clipDuration: RationalTime = {
+            if let d = asset.duration, d.seconds > 0 {
+                return d
+            }
+            return min(max(compDuration, .fromSeconds(5.0)), .fromSeconds(10.0))
+        }()
+
+        var createdLayer: Layer?
+        self.document.mutate(label: extractAudio ? "從影片提取音訊" : "匯入素材") { proj in
+            proj.assets.append(asset)
+            guard let cIdx = Self.activeCompositionIndex(in: proj) else { return }
+
+            switch asset.kind {
+            case .video:
+                let layer = Layer(
+                    name: displayName.isEmpty ? "影片圖層" : displayName,
+                    type: .video,
+                    inPoint: .zero,
+                    outPoint: clipDuration,
+                    isMotionBlurEnabled: true,
+                    payload: .video(assetID: asset.id, sourceDuration: clipDuration)
                 )
-
-                guard self.project.id == targetProjectID else { return }
-
-                let displayName = (asset.originalFilename as NSString).deletingPathExtension
-                let clipDuration: RationalTime = {
-                    if let d = asset.duration, d.seconds > 0.05 {
-                        return d
-                    }
-                    return min(max(compDuration, .fromSeconds(5.0)), .fromSeconds(10.0))
-                }()
-
-                var createdLayer: Layer?
-                self.document.mutate(label: "匯入素材") { proj in
-                    proj.assets.append(asset)
-                    guard let cIdx = Self.activeCompositionIndex(in: proj) else { return }
-
-                    switch kind {
-                    case .video:
-                        let layer = Layer(
-                            name: displayName.isEmpty ? "影片圖層" : displayName,
-                            type: .video,
-                            inPoint: .zero,
-                            outPoint: clipDuration,
-                            isMotionBlurEnabled: true,
-                            payload: .video(assetID: asset.id, sourceDuration: clipDuration)
-                        )
-                        proj.compositions[cIdx].layers.append(layer)
-                        if clipDuration > proj.compositions[cIdx].duration {
-                            proj.compositions[cIdx].duration = clipDuration
-                        }
-                        createdLayer = layer
-
-                    case .image:
-                        let dur = min(max(proj.compositions[cIdx].duration, .fromSeconds(1.0)), .fromSeconds(5.0))
-                        let layer = Layer(
-                            name: displayName.isEmpty ? "圖片圖層" : displayName,
-                            type: .image,
-                            inPoint: .zero,
-                            outPoint: dur,
-                            payload: .image(assetID: asset.id)
-                        )
-                        proj.compositions[cIdx].layers.append(layer)
-                        createdLayer = layer
-
-                    case .audio:
-                        let layer = Layer(
-                            name: displayName.isEmpty ? "音訊軌" : displayName,
-                            type: .audio,
-                            inPoint: .zero,
-                            outPoint: clipDuration,
-                            payload: .audio(assetID: asset.id, volumeDB: 0.0)
-                        )
-                        proj.compositions[cIdx].layers.append(layer)
-                        if clipDuration > proj.compositions[cIdx].duration {
-                            proj.compositions[cIdx].duration = clipDuration
-                        }
-                        createdLayer = layer
-
-                    case .lut, .font:
-                        break
-                    }
+                proj.compositions[cIdx].layers.append(layer)
+                if clipDuration > proj.compositions[cIdx].duration {
+                    proj.compositions[cIdx].duration = clipDuration
                 }
-                self.documentRevision &+= 1
-                if let createdLayer {
-                    self.selectedLayerID = createdLayer.id
-                    self.selectedEffectID = createdLayer.effects.first?.id
-                }
-                self.syncCurrentProjectInLobby()
-                self.scheduleAutoSave()
+                createdLayer = layer
 
-                if kind == .audio {
-                    let createdLayerID = createdLayer?.id
-                    self.audioAnalysisTask?.cancel()
-                    self.audioAnalysisTask = Task { @MainActor [weak self] in
-                        await self?.analyzeAudioAsset(
-                            assetID: asset.id,
-                            layerID: createdLayerID,
-                            url: localURL,
-                            replaceAutoBeats: false
-                        )
-                    }
+            case .image:
+                let dur = min(max(proj.compositions[cIdx].duration, .fromSeconds(1.0)), .fromSeconds(5.0))
+                let layer = Layer(
+                    name: displayName.isEmpty ? "圖片圖層" : displayName,
+                    type: .image,
+                    inPoint: .zero,
+                    outPoint: dur,
+                    payload: .image(assetID: asset.id)
+                )
+                proj.compositions[cIdx].layers.append(layer)
+                createdLayer = layer
+
+            case .audio:
+                let layer = Layer(
+                    name: displayName.isEmpty ? "音訊軌" : displayName,
+                    type: .audio,
+                    inPoint: .zero,
+                    outPoint: clipDuration,
+                    payload: .audio(assetID: asset.id, volumeDB: 0.0)
+                )
+                proj.compositions[cIdx].layers.append(layer)
+                if clipDuration > proj.compositions[cIdx].duration {
+                    proj.compositions[cIdx].duration = clipDuration
                 }
-            } catch {
-                self.lastMediaImportError = error.localizedDescription
+                createdLayer = layer
+
+            case .lut, .font:
+                break
+            }
+        }
+        self.documentRevision &+= 1
+        if let createdLayer {
+            self.selectedLayerID = createdLayer.id
+            self.selectedEffectID = createdLayer.effects.first?.id
+        }
+        self.syncCurrentProjectInLobby()
+        self.scheduleAutoSave()
+
+        if asset.kind == .audio {
+            let createdLayerID = createdLayer?.id
+            self.audioAnalysisTask?.cancel()
+            self.audioAnalysisTask = Task { @MainActor [weak self] in
+                await self?.analyzeAudioAsset(
+                    assetID: asset.id,
+                    layerID: createdLayerID,
+                    url: localURL,
+                    replaceAutoBeats: false
+                )
             }
         }
     }

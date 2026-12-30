@@ -7,8 +7,9 @@ import PresetArchive
 #if canImport(SwiftUI)
 import SwiftUI
 
-#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#if canImport(PhotosUI)
+import PhotosUI
 #endif
 
 /// 雙端自適應剪輯工作區（iPhone 直式 / 橫式全螢幕預覽 / iPad 寬視窗三區 / iPad 窄視窗摺疊面板）。
@@ -30,8 +31,7 @@ public struct EditorWorkspaceView: View {
     @State private var exportedPresetURL: URL?
     @State private var exportPresetError: String?
 
-    @State private var showingMediaImporter: Bool = false
-    @State private var mediaImportKind: AssetKind = .video
+    @State private var mediaPicker = MediaPickerState()
     @State private var showingNewTextSheet: Bool = false
     @State private var newTextContent: String = "MotionFX 標題"
     private var inlineGraph: Bool {
@@ -129,52 +129,13 @@ public struct EditorWorkspaceView: View {
         } message: {
             Text(store.lastMediaImportError ?? "未知錯誤")
         }
-        #if canImport(UniformTypeIdentifiers)
-        .fileImporter(
-            isPresented: $showingMediaImporter,
-            allowedContentTypes: Self.allowedContentTypes(for: mediaImportKind),
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                if mediaImportKind == .lut {
-                    store.importLUT(from: url)
-                } else {
-                    store.importMedia(from: url, kind: mediaImportKind)
-                }
-            case .failure(let error):
-                store.lastMediaImportError = error.localizedDescription
-            }
-        }
-        #endif
+        .overlay { WorkspaceMediaPicker(store: store, picker: $mediaPicker) }
         .onChange(of: store.selectedLayerID) { _, _ in
             exportedPresetData = nil
             exportedPresetURL = nil
             exportPresetError = nil
         }
     }
-
-    #if canImport(UniformTypeIdentifiers)
-    private static func allowedContentTypes(for kind: AssetKind) -> [UTType] {
-        switch kind {
-        case .video:
-            return [.movie, .mpeg4Movie, .quickTimeMovie]
-        case .image:
-            return [.image]
-        case .audio:
-            return [.audio]
-        case .lut:
-            var types: [UTType] = [.data, .plainText]
-            if let cube = UTType(filenameExtension: "cube") {
-                types.insert(cube, at: 0)
-            }
-            return types
-        case .font:
-            return [.font]
-        }
-    }
-    #endif
 
     // MARK: - Top Liquid Glass Toolbar (Window Controls Avoidance)
 
@@ -241,6 +202,7 @@ public struct EditorWorkspaceView: View {
                         .background(.ultraThinMaterial, in: Circle())
                 }
                 .accessibilityLabel("匯入素材或新增圖層")
+                .disabled(store.isTimelineMultiSelectMode)
 
                 if isNarrow {
                     Menu {
@@ -390,32 +352,7 @@ public struct EditorWorkspaceView: View {
 
     @ViewBuilder
     private var addMediaAndLayerMenuItems: some View {
-        Section("匯入素材") {
-            Button {
-                mediaImportKind = .video
-                showingMediaImporter = true
-            } label: {
-                Label("匯入影片", systemImage: "film")
-            }
-            Button {
-                mediaImportKind = .image
-                showingMediaImporter = true
-            } label: {
-                Label("匯入圖片", systemImage: "photo")
-            }
-            Button {
-                mediaImportKind = .audio
-                showingMediaImporter = true
-            } label: {
-                Label("匯入音訊（自動分析波形與節拍）", systemImage: "waveform")
-            }
-            Button {
-                mediaImportKind = .lut
-                showingMediaImporter = true
-            } label: {
-                Label("匯入 .cube LUT", systemImage: "camera.filters")
-            }
-        }
+        MediaImportMenu(picker: $mediaPicker)
 
         Section("新增圖層") {
             Button {
@@ -1776,4 +1713,178 @@ private struct DockedPortraitInspectorContainer: View {
         .background(Color(red: 0.09, green: 0.09, blue: 0.11))
     }
 }
+
+// MARK: - 素材來源與匯入進度
+
+private enum MediaImportAction {
+    case video, image, audio, soundtrack, lut
+
+    var kind: AssetKind {
+        switch self {
+        case .video: .video
+        case .image: .image
+        case .audio, .soundtrack: .audio
+        case .lut: .lut
+        }
+    }
+
+    var types: [UTType] {
+        switch self {
+        case .video, .soundtrack: [.movie, .mpeg4Movie, .quickTimeMovie]
+        case .image: [.image]
+        case .audio: [.audio]
+        case .lut: [UTType.data, UTType.plainText] + [UTType(filenameExtension: "cube")].compactMap { $0 }
+        }
+    }
+}
+
+private struct MediaPickerState {
+    var action: MediaImportAction = .video
+    var files = false
+    var photos = false
+}
+
+@MainActor
+private struct MediaImportMenu: View {
+    @Binding var picker: MediaPickerState
+
+    var body: some View {
+        Section("匯入素材") {
+            MovieSourceMenu(picker: $picker, action: .video)
+            Button {
+                picker = MediaPickerState(action: .image, files: true)
+            } label: {
+                Label("匯入圖片", systemImage: "photo")
+            }
+            Button {
+                picker = MediaPickerState(action: .audio, files: true)
+            } label: {
+                Label("匯入音訊檔案", systemImage: "music.note")
+            }
+            MovieSourceMenu(picker: $picker, action: .soundtrack)
+            Button {
+                picker = MediaPickerState(action: .lut, files: true)
+            } label: {
+                Label("匯入 .cube LUT", systemImage: "camera.filters")
+            }
+        }
+    }
+}
+
+@MainActor
+private struct MovieSourceMenu: View {
+    @Binding var picker: MediaPickerState
+    let action: MediaImportAction
+
+    var body: some View {
+        Menu {
+            #if canImport(PhotosUI)
+            Button {
+                picker = MediaPickerState(action: action, photos: true)
+            } label: {
+                Label("照片圖庫", systemImage: "photo.on.rectangle")
+            }
+            #endif
+            Button {
+                picker = MediaPickerState(action: action, files: true)
+            } label: {
+                Label("檔案", systemImage: "folder")
+            }
+        } label: {
+            if action == .soundtrack {
+                Label("從影片提取音訊", systemImage: "waveform")
+            } else {
+                Label("匯入影片", systemImage: "film")
+            }
+        }
+    }
+}
+
+@MainActor
+private struct WorkspaceMediaPicker: View {
+    let store: EditorStore
+    @Binding var picker: MediaPickerState
+    @State private var importTask: Task<Void, Never>?
+    #if canImport(PhotosUI)
+    @State private var selection: PhotosPickerItem?
+    #endif
+
+    var body: some View {
+        ZStack {
+            Color.clear.allowsHitTesting(false)
+            if importTask != nil {
+                MediaImportProgress(extracting: picker.action == .soundtrack) {
+                    importTask?.cancel()
+                }
+            }
+        }
+        .fileImporter(isPresented: $picker.files, allowedContentTypes: picker.action.types) { result in
+            switch result {
+            case .success(let url):
+                start { try await importFile(url, action: picker.action) }
+            case .failure(let error):
+                store.lastMediaImportError = error.localizedDescription
+            }
+        }
+        #if canImport(PhotosUI)
+        .photosPicker(isPresented: $picker.photos, selection: $selection,
+                      matching: .videos, preferredItemEncoding: .current)
+        .onChange(of: selection) { _, item in
+            guard let item else { return }
+            selection = nil
+            let action = picker.action
+            start {
+                guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
+                    throw ProjectStorageError.invalidSourceFile("無法從照片圖庫載入影片，請確認影片已下載。")
+                }
+                defer { withExtendedLifetime(movie) {} }
+                try await importFile(movie.file.url, action: action)
+            }
+        }
+        #endif
+        .onDisappear { importTask?.cancel() }
+    }
+
+    private func importFile(_ url: URL, action: MediaImportAction) async throws {
+        try Task.checkCancellation()
+        try await store.importMedia(from: url, kind: action.kind, extractAudio: action == .soundtrack)
+    }
+
+    private func start(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard importTask == nil else { return }
+        store.pause()
+        store.lastMediaImportError = nil
+        importTask = Task { @MainActor in
+            defer { importTask = nil }
+            do {
+                try await operation()
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled { store.lastMediaImportError = error.localizedDescription }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct MediaImportProgress: View {
+    let extracting: Bool
+    let cancel: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.38).ignoresSafeArea()
+            VStack(spacing: 14) {
+                ProgressView()
+                Text(extracting ? "正在從影片提取音訊…" : "正在匯入素材…")
+                    .font(.subheadline.weight(.medium))
+                Button("取消", role: .cancel, action: cancel).buttonStyle(.bordered)
+            }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        }
+    }
+}
+
 #endif
