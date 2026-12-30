@@ -1134,7 +1134,7 @@ public actor FrameInterpolatorEngine {
                 let rhsAspect = Double(rhs.w) / Double(rhs.h)
                 return abs(lhsAspect - srcAspect) < abs(rhsAspect - srcAspect)
             }) {
-                return best
+                return (height: best.h, width: best.w)
             }
         }
 
