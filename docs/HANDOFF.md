@@ -1,15 +1,15 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 UTC。PR #13 已合併，GitHub Release 與 BariStore 已發布 **v2.0.0**。
+> 最後更新於 2026-12-30 UTC。PR #14 已合併，GitHub Release 與 BariStore 已發布 **v2.0.1**。
 
 ## 1. 當前最新狀態
 
-- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`5e8ede4`](https://github.com/joey971018yt/MotionFX/commit/5e8ede43f589cd21b40e741f2d9c927d112d8485)。
-- [MotionFX v2.0.0（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.0) 使用獨立版本標籤 `v2.0.0`（build `51`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
-- 建置環境為 Apple Silicon `macos-26` / `arm64`，Xcode 26。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.0.0/MotionFX-unsigned.ipa) 共 5,371,674 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
-- SHA-256 為 `c5433d6d65b27ea60b5721a5ed26cdacb6b80d76aa3350b1bf9a9fadc467d8e6`。
-- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v2.0.0`（`altsource` 提交 `f54cc16`，共保留 14 個 SemVer 版本）。
+- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`6193e00`](https://github.com/joey971018yt/MotionFX/commit/6193e00cd54fccd00fa8e63d55b7542fadc628d7)。
+- [MotionFX v2.0.1（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.1) 使用獨立版本標籤 `v2.0.1`（build `54`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
+- 建置環境為 Apple Silicon `macos-26` / `arm64`，Xcode 26.6。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.0.1/MotionFX-unsigned.ipa) 共 4,758,570 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
+- SHA-256 為 `63cb683def3e2bcf5e6f9f9723857b480723ee00c3b96f402f741ce734bb0e95`。
+- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v2.0.1`（`altsource` 提交 `defeddc`，共保留 15 個 SemVer 版本，且 `altsource/icon.png` 已同步新 AppIcon）。
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
@@ -24,6 +24,7 @@
   - [PR #11](https://github.com/joey971018yt/MotionFX/pull/11) 已合併為 `042a04b`，v1.0.43 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52644320500) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52646472211)。
   - [PR #12](https://github.com/joey971018yt/MotionFX/pull/12) 已合併為 `f199af9`，v1.0.45 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52662880819) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52674521809)。
   - [PR #13](https://github.com/joey971018yt/MotionFX/pull/13) 已合併為 `5e8ede4`，**v2.0.0**（build `51`）的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52686807743)（`arm64` / Xcode 26，45/46 特效、46 Metal kernels、0 HLSL、69/69 測試通過）與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52688238390)。
+  - [PR #14](https://github.com/joey971018yt/MotionFX/pull/14) 已合併為 `6193e00`，**v2.0.1**（build `54`）的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52691217128)（`arm64` / Xcode 26.6，45/46 特效、46 Metal kernels、0 HLSL、75/75 測試通過）與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52692085832)。
 
 ---
 
@@ -220,6 +221,6 @@
 
 ## 6. 任務狀態
 
-PR #1 至 #13 已合併並發布。**PR #13（`v2.0.0`，build `51`）**完成 Studio Cobalt UI 美術大改版、Phase 1 特效與圖層蒙版、Phase 2 新特效「顏色遮罩」與 3×3 畫布吸管，並修復音訊尾端 MP4 匯出，Xcode 26 Apple Silicon 建置成功、69 項測試全部通過。
+PR #1 至 #14 已合併並發布。**PR #14（`v2.0.1`，build `54`）**替換全新 AppIcon 並同步 BariStore / AltStore `altsource/icon.png`、修復 RIFE 模型下載卡在 0%（改用固定 Commit 的 MIT 開源 Core ML FP16 模型 `jc-builds/LiquidInbetween` 與 `singletonstudio/RIFE-CoreML`、完整 SHA-256 校驗、修正 `URLSession` 無限等待與多檔／ZIP `.mlpackage` 驗證安裝、升級動態 Core ML 推論），並修復時間軸「選取→取消」後工具列按鈕消失的問題，Xcode 26.6 Apple Silicon 建置成功、75 項測試全部通過。
 
-實機驗收時可試用「湍流置換 → 特效蒙版」、調整圖層／透明棋盤格、「顏色遮罩」吸管取色與 4 種輸出模式，以及 Studio Cobalt 新介面對比度。
+實機驗收時可確認新 AppIcon、大廳 RIFE 模型下載進度與安裝後補幀推論、時間軸「選取→取消」還原選取與工具列，以及 `v2.0.0` 新增的蒙版與「顏色遮罩」吸管。
