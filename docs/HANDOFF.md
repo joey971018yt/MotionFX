@@ -1,15 +1,15 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 UTC。PR #14 已合併，GitHub Release 與 BariStore 已發布 **v2.0.1**。
+> 最後更新於 2026-12-30 UTC。PR #15 已合併，GitHub Release 與 BariStore 已發布 **v2.1.0**。
 
 ## 1. 當前最新狀態
 
-- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`6193e00`](https://github.com/joey971018yt/MotionFX/commit/6193e00cd54fccd00fa8e63d55b7542fadc628d7)。
-- [MotionFX v2.0.1（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.1) 使用獨立版本標籤 `v2.0.1`（build `54`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
+- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`b705fa8`](https://github.com/joey971018yt/MotionFX/commit/b705fa8a01fa4ef11b2a654e8477510525408b32)。
+- [MotionFX v2.1.0（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v2.1.0) 使用獨立版本標籤 `v2.1.0`（build `56`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
 - 建置環境為 Apple Silicon `macos-26` / `arm64`，Xcode 26.6。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.0.1/MotionFX-unsigned.ipa) 共 4,758,570 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
-- SHA-256 為 `63cb683def3e2bcf5e6f9f9723857b480723ee00c3b96f402f741ce734bb0e95`。
-- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v2.0.1`（`altsource` 提交 `defeddc`，共保留 15 個 SemVer 版本，且 `altsource/icon.png` 已同步新 AppIcon）。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.1.0/MotionFX-unsigned.ipa) 共 4,818,471 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
+- SHA-256 為 `b474f3ee582243e8f48edf43b876e0655f17380f589fbf31dff94626d2d65f7a`。
+- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v2.1.0`（`altsource` 提交 `8775dbd`，共保留 16 個 SemVer 版本，且 `altsource/icon.png` 已同步新 AppIcon）。
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
@@ -25,6 +25,7 @@
   - [PR #12](https://github.com/joey971018yt/MotionFX/pull/12) 已合併為 `f199af9`，v1.0.45 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52662880819) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52674521809)。
   - [PR #13](https://github.com/joey971018yt/MotionFX/pull/13) 已合併為 `5e8ede4`，**v2.0.0**（build `51`）的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52686807743)（`arm64` / Xcode 26，45/46 特效、46 Metal kernels、0 HLSL、69/69 測試通過）與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52688238390)。
   - [PR #14](https://github.com/joey971018yt/MotionFX/pull/14) 已合併為 `6193e00`，**v2.0.1**（build `54`）的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52691217128)（`arm64` / Xcode 26.6，45/46 特效、46 Metal kernels、0 HLSL、75/75 測試通過）與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52692085832)。
+  - [PR #15](https://github.com/joey971018yt/MotionFX/pull/15) 已合併為 `b705fa8`，**v2.1.0**（build `56`）的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52694583429)（`arm64` / Xcode 26.6，45/46 特效、46 Metal kernels、0 HLSL、77/77 測試通過）與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52695357977)。
 
 ---
 
@@ -221,6 +222,13 @@
 
 ## 6. 任務狀態
 
-PR #1 至 #14 已合併並發布。**PR #14（`v2.0.1`，build `54`）**替換全新 AppIcon 並同步 BariStore / AltStore `altsource/icon.png`、修復 RIFE 模型下載卡在 0%（改用固定 Commit 的 MIT 開源 Core ML FP16 模型 `jc-builds/LiquidInbetween` 與 `singletonstudio/RIFE-CoreML`、完整 SHA-256 校驗、修正 `URLSession` 無限等待與多檔／ZIP `.mlpackage` 驗證安裝、升級動態 Core ML 推論），並修復時間軸「選取→取消」後工具列按鈕消失的問題，Xcode 26.6 Apple Silicon 建置成功、75 項測試全部通過。
+PR #1 至 #15 已合併並發布。**PR #15（`v2.1.0`，build `56`）**完成：
+- 移除新建專案預設「主背景圖層」（空時間軸附引導提示）。
+- 修正圖層堆疊邏輯為 AE 標準由上而下（`layers[0]` 為時間軸最上方／畫面最前景，`UndoHistory.addLayer` 插入 index `0`，`RenderActor.renderComposition` 以 `comp.layers.reversed()` 由底層畫至頂層）。
+- 強化時間軸關鍵幀與播放頭雙向磁吸（納入蒙版關鍵幀至 `TimelineKeyframeOwner` 與磁吸目標、`14pt` 半徑、`34pt` `highPriorityGesture` 播放頭熱區、拖曳關鍵幀時播放頭保持靜止 `syncPlayhead: false`、對齊／吸附外框高亮）。
+- 修正 RIFE 模型 Lite（`4.8 MB` `singletonstudio/RIFE-CoreML`）與進階變速版（`9.0 MB` `jc-builds/LiquidInbetween`）容量順序。
+- 範本預設「套用」改為開啟 `PresetApplyTargetSheet`，可指定套用至哪個專案與哪個畫面圖層（或新增置頂調整圖層）。
 
-實機驗收時可確認新 AppIcon、大廳 RIFE 模型下載進度與安裝後補幀推論、時間軸「選取→取消」還原選取與工具列，以及 `v2.0.0` 新增的蒙版與「顏色遮罩」吸管。
+Xcode 26.6 Apple Silicon 建置成功、**77/77** 測試全部通過。
+
+實機驗收時可確認：新建專案無「主背景圖層」、多圖層疊放上下順序與調整圖層效果、關鍵幀與時間線雙向磁吸高亮、RIFE 模型大小順序（Lite 4.8 MB < 進階 9.0 MB），以及範本套用選擇目標專案與圖層流程。
