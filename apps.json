@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.1",
+          "buildVersion": "54",
+          "date": "2026-12-30T06:07:59Z",
+          "localizedDescription": "替換全新 MotionFX App Icon：更新 `AppIcon-1024.png`（不透明 RGB 1024×1024 PNG），並修改發布流程使 BariStore / AltStore 來源圖示（`altsource/icon.png`）每次發布自動由真實 AppIcon 縮放同步。 修復 RIFE 光流補幀模型下載卡在 0%：將無效的佔位網…（Xcode 26 Apple Silicon，build 54，commit 6193e00，CI Run 52691217128）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.0.1/MotionFX-unsigned.ipa",
+          "size": 4758570,
+          "sha256": "63cb683def3e2bcf5e6f9f9723857b480723ee00c3b96f402f741ce734bb0e95",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.0.0",
           "buildVersion": "51",
           "date": "2026-12-30T05:38:20Z",
@@ -169,13 +179,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.0.0 已發布",
-      "identifier": "motionfx-2.0.0-5e8ede4",
-      "caption": "PR：[#13](https://github.com/joey971018yt/MotionFX/pull/13) · 建置：Xcode 26 (Apple Silicon `arm64`) Studio Cobalt 全介面美術大改版：新增集中式 `DesignTokens.swift`、`StudioMicroSlider.swift` 與 `S…（commit 5e8ede4）",
-      "date": "2026-12-30T05:38:20Z",
+      "title": "MotionFX v2.0.1 已發布",
+      "identifier": "motionfx-2.0.1-6193e00",
+      "caption": "替換全新 MotionFX App Icon：更新 `AppIcon-1024.png`（不透明 RGB 1024×1024 PNG），並修改發布流程使 BariStore / AltStore 來源圖示（`altsource/icon.png`）每次發布自動由真實 AppIcon 縮放同步。 修復 RIFE 光流補幀模型下載卡在 0%：將無效的佔位網…（commit 6193e00）",
+      "date": "2026-12-30T06:07:59Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.1",
       "appID": "com.motionfx.editor",
       "notify": true
     }
