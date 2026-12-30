@@ -544,6 +544,12 @@ private struct RIFESelectionControls: View {
             )).tint(Studio.accent)
             choice("預覽與預烘焙", .preview, config.rifePreviewVariant ?? config.rifeModelVariant, policy)
             choice("最終匯出", .export, config.rifeModelVariant, policy)
+            Toggle("快速補幀", isOn: Binding(
+                get: { config.fastRIFE ?? true },
+                set: { value in store.editSpeed(layer.id) { $0.frameInterpolation.fastRIFE = value } }
+            )).tint(Studio.accent)
+            Text("僅適用 v4.25 Lite 和 v4.26。快速模式將推論長邊限制為預覽與預烘焙 640、匯出 896 像素。關閉可保留更多細節。")
+                .font(.caption2).foregroundStyle(.secondary)
             Text("自動模式從已安裝模型中選擇。預覽逾時會顯示原始影格，匯出會重新補幀。")
                 .font(.caption2).foregroundStyle(.secondary)
         }

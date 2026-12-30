@@ -66,6 +66,7 @@ public struct FrameInterpolationConfig: Codable, Sendable, Equatable {
     public var sceneCutThreshold: Double
     public var rifeModelVariant: String
     public var rifePreviewVariant: String?
+    public var fastRIFE: Bool?
     public var previewEnabled: Bool
     public var prebakeCacheKey: String?
 
@@ -89,6 +90,7 @@ public struct FrameInterpolationConfig: Codable, Sendable, Equatable {
 public enum ColorSpacePreset: String, Codable, Sendable {
     case rec709
     case displayP3
+    case hdrHLG
 }
 
 public enum VideoCodecPreset: String, Codable, Sendable {

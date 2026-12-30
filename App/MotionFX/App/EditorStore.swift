@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import Photos
 import CurveMath
 import EditorCore
 import EffectRegistry
@@ -304,6 +305,30 @@ public final class EditorStore {
     public var prebakeCacheSizeBytes: Int64 = 0
     public var builtinPresets: [(manifest: ArchiveManifest, payload: PresetPayload)] = []
     public var lastExportedVideoURL: URL?
+    public var saveExportsToPhotos = false
+    public private(set) var photoMessage: String?
+    public private(set) var savingPhoto = false
+    public private(set) var savedPhotoURL: URL?
+
+    public func saveVideoToPhotos(_ url: URL) async {
+        guard !savingPhoto, savedPhotoURL != url else { return }
+        savingPhoto = true
+        defer { savingPhoto = false }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            photoMessage = "未取得新增照片權限。可在設定中允許，或使用分享功能。"
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: nil)
+            }
+            savedPhotoURL = url
+            photoMessage = "已儲存至相簿"
+        } catch {
+            photoMessage = "儲存失敗：" + error.localizedDescription
+        }
+    }
     public var lastExportError: String?
     public var exportETA: Double?
     public var isExportThermalThrottled: Bool = false
@@ -4727,7 +4752,8 @@ public final class EditorStore {
     // MARK: - Real Video Export Pipeline
 
     public func startExport() {
-        guard !isExporting else { return }
+        guard !isExporting, !savingPhoto else { return }
+        photoMessage = nil
         exportTask?.cancel()
         lastExportError = nil
         lastExportedVideoURL = nil
@@ -4794,6 +4820,7 @@ public final class EditorStore {
                 self.lastExportedVideoURL = outputURL
                 self.lastExportError = nil
                 self.exportProgress = 1.0
+                if self.saveExportsToPhotos { await self.saveVideoToPhotos(outputURL) }
             } else {
                 self.lastExportedVideoURL = nil
                 self.lastExportError = error?.localizedDescription ?? "匯出失敗：未產生有效的影片檔案。"

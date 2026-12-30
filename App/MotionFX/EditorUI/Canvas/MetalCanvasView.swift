@@ -42,7 +42,11 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         let device = MTLCreateSystemDefaultDevice()
         view.device = device
         view.framebufferOnly = false
-        view.colorPixelFormat = .bgra8Unorm
+        view.colorPixelFormat = .rgba16Float
+        if let surface = view.layer as? CAMetalLayer {
+            surface.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+            surface.wantsExtendedDynamicRangeContent = true
+        }
         view.clearColor = MTLClearColor(
             red: snapshot.composition.backgroundColor.r,
             green: snapshot.composition.backgroundColor.g,

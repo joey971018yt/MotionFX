@@ -367,6 +367,18 @@ public actor FrameInterpolatorEngine {
 
     #if canImport(CoreML)
     private var loadedModel: MLModel?
+    private var resizedInputs: [(source: CVPixelBuffer, scaled: CVPixelBuffer)] = []
+
+    private func scaledInput(_ frame: CVPixelBuffer, width: Int, height: Int) throws -> CVPixelBuffer {
+        if CVPixelBufferGetWidth(frame) == width && CVPixelBufferGetHeight(frame) == height { return frame }
+        if let hit = resizedInputs.first(where: {
+            $0.source === frame && CVPixelBufferGetWidth($0.scaled) == width && CVPixelBufferGetHeight($0.scaled) == height
+        }) { return hit.scaled }
+        let scaled = try Self.resizeBilinear(frame, toWidth: width, height: height)
+        if resizedInputs.count >= 2 { resizedInputs.removeFirst() }
+        resizedInputs.append((frame, scaled))
+        return scaled
+    }
     private var loadedVariant: RIFEModelVariant?
     private var loadedModelModifiedDate: Date?
     #endif
@@ -479,6 +491,7 @@ public actor FrameInterpolatorEngine {
     /// 釋放記憶體中的 Core ML 模型實例。
     public func unloadModels() {
         #if canImport(CoreML)
+        resizedInputs.removeAll()
         loadedModel = nil
         loadedVariant = nil
         loadedModelModifiedDate = nil
@@ -589,6 +602,18 @@ public actor FrameInterpolatorEngine {
             )
         }
 
+        if HDRFrames.isLinear(frame0), config.mode != .nearest {
+            if config.mode == .frameBlend {
+                return PixelBufferInterpolationResult(pixelBuffer: try HDRFrames.blend(frame0, frame1, fraction: t),
+                    diagnostics: InterpolationDiagnostics(requestedMode: .frameBlend, effectiveMode: .frameBlend))
+            }
+            let proxy = try await interpolate(frame0: HDRFrames.convert(frame0, proxy: true),
+                frame1: HDRFrames.convert(frame1, proxy: true), fractionT: t, config: config,
+                use: use, previewLongEdge: previewLongEdge)
+            let restored = proxy.diagnostics.effectiveMode == .nearest
+                ? (t < 0.5 ? frame0 : frame1) : try HDRFrames.convert(proxy.pixelBuffer, fromProxy: true)
+            return PixelBufferInterpolationResult(pixelBuffer: restored, diagnostics: proxy.diagnostics)
+        }
         switch config.mode {
         case .nearest:
             return PixelBufferInterpolationResult(
@@ -681,7 +706,8 @@ public actor FrameInterpolatorEngine {
         if ProcessInfo.processInfo.thermalState == .critical {
             throw InterpolationError.inferenceFailed("裝置溫度過高，請待冷卻後再試。")
         }
-        let maxEdge = use == .preview ? previewLongEdge : 1920
+        let fast = config.fastRIFE ?? true
+        let maxEdge = use == .preview ? min(previewLongEdge, fast ? 640 : 1280) : (fast ? 896 : 1920)
         let size = RIFEPolicy.dimensions(for: variant, width: srcW, height: srcH, maxLongEdge: maxEdge)
         let plan = size.map {
             InferenceResolutionPlan(width: $0.width, height: $0.height,
@@ -859,12 +885,8 @@ public actor FrameInterpolatorEngine {
             let targetW = !usePlannedSize && (constraint?.pixelsWide ?? 0) > 0 ? constraint!.pixelsWide : fallbackWidth
             let targetH = !usePlannedSize && (constraint?.pixelsHigh ?? 0) > 0 ? constraint!.pixelsHigh : fallbackHeight
 
-            let input0 = (srcW != targetW || srcH != targetH)
-                ? try Self.resizeBilinear(frame0, toWidth: targetW, height: targetH)
-                : frame0
-            let input1 = (srcW != targetW || srcH != targetH)
-                ? try Self.resizeBilinear(frame1, toWidth: targetW, height: targetH)
-                : frame1
+            let input0 = try scaledInput(frame0, width: targetW, height: targetH)
+            let input1 = try scaledInput(frame1, width: targetW, height: targetH)
 
             if let timeEntry = Self.findTimestepInput(in: descriptions, excluding: [firstKey, secondKey]) {
                 var dict: [String: Any] = [

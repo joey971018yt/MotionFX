@@ -64,7 +64,9 @@ enum TimeRemapResolver {
 
     static func cacheKey(for layer: Layer, assetID: UUID) -> String {
         let variant = RIFEModelVariant.from(rawOrFallback: layer.frameInterpolation.rifeModelVariant)
-        return BakeCacheManager.makeCacheKey(
+        let fast = layer.frameInterpolation.fastRIFE ?? true
+        let prefix = layer.frameInterpolation.mode == .rife ? (fast ? "f3-" : "a3-") : ""
+        return prefix + BakeCacheManager.makeCacheKey(
             assetID: assetID,
             timeRange: clipTimeRange(for: layer),
             timeRemap: layer.timeRemap,
@@ -126,6 +128,7 @@ public actor MediaDecodeActor {
     private final class AssetEntry {
         let url: URL
         let asset: AVURLAsset
+        var hdr = false
         var videoTrack: AVAssetTrack?
         var videoBounds: ClosedRange<Double>?
         var durationSeconds: Double?
@@ -190,6 +193,8 @@ public actor MediaDecodeActor {
     }
 
     /// 當前 LRU 快取的影格數量。
+    func isHDR(_ assetID: UUID) -> Bool { assets[assetID]?.hdr == true }
+
     public var currentCachedFrameCount: Int {
         frameCache.count
     }
@@ -453,7 +458,8 @@ public actor MediaDecodeActor {
             throw MediaDecodeError.frameNotFound(seconds: safeTargetSeconds)
         }
 
-        let cachedFrame = try makeZeroCopyTexture(from: pixelBuffer, key: key)
+        let working = entry.hdr ? try HDRFrames.convert(pixelBuffer) : pixelBuffer
+        let cachedFrame = try makeZeroCopyTexture(from: working, key: key)
         storeInCache(cachedFrame)
         return cachedFrame
     }
@@ -484,6 +490,13 @@ public actor MediaDecodeActor {
             }
         }
         try ensureActive(assetID: assetID, token: token)
+        if let formats = try? await first.load(.formatDescriptions) {
+            entry.hdr = formats.contains { format in
+                let value = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+                return value == kCVImageBufferTransferFunction_ITU_R_2100_HLG as String ||
+                    value == kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String
+            }
+        }
         entry.videoTrack = first
         return first
     }
@@ -636,9 +649,9 @@ public actor MediaDecodeActor {
             reader.timeRange = CMTimeRange(start: startTime, duration: .positiveInfinity)
         }
 
-        // 要求 IOSurface 相容的 32BGRA 緩衝區以達成零拷貝 GPU 共享。
+        let hdr = assets.values.contains { $0.asset === asset && $0.hdr }
         let outputSettings: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA,
             kCVPixelBufferMetalCompatibilityKey as String: true,
             kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
         ]

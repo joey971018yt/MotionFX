@@ -718,7 +718,7 @@ public actor RenderActor {
         encoder.setTexture(output, index: 1)
         var params = OutputTransformParams(
             colorSpace: colorSpace == .displayP3 ? 1 : 0,
-            enableToneMap: 1,
+            enableToneMap: output.pixelFormat == .rgba16Float ? 0 : 1,
             ditherAmount: 1.0 / 512.0, checker: checker ? 1 : 0
         )
         encoder.setBytes(&params, length: MemoryLayout<OutputTransformParams>.stride, index: 0)

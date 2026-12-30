@@ -167,6 +167,10 @@ kernel void output_transform_kernel(
         rgb += square * (1.0f - float(src.a));
         src.a = 1.0h;
     }
+    if (params.enableToneMap == 0) {
+        outputTex.write(half4(half3(rgb), src.a), gid);
+        return;
+    }
     if (params.enableToneMap != 0) {
         rgb = softCompressHDR(rgb);
     }

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>將您選擇匯出的影片儲存到相簿。</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>zh-Hant</string>
     <key>CFBundleDisplayName</key>
