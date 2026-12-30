@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.41",
+          "buildVersion": "41",
+          "date": "2026-12-30T03:51:57Z",
+          "localizedDescription": "檢視器「曲線」分頁升級為 「變速」專欄（保留屬性／特效曲線入口）： `ClipTimeMap` 統一預覽、匯出、預合成與音訊之來源時間映射；預烘焙快取金鑰納入時間原點與伸縮倍率。（Xcode 26 Apple Silicon，build 41，commit f221849，CI Run 52634067561）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v1.0.41/MotionFX-unsigned.ipa",
+          "size": 5053398,
+          "sha256": "ddda19ea34620fe30ae57119372e07088bf454514a43c66db5bea62914d9a603",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.38",
           "buildVersion": "38",
           "date": "2026-12-30T03:51:19Z",
@@ -129,13 +139,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.38 已發布",
-      "identifier": "motionfx-1.0.38-ac4c54d",
-      "caption": "新增 `GraphWorkspace`：屬性曲線編輯器改為單一 Metal 預覽工作區（寬螢幕左右並排、窄螢幕上下排列），支援播放、逐格、固定時間軸與復原／重做。 支援點按菱形選取、長按 `0.22s` 水平拖曳移動目前屬性之關鍵幀（含磁吸與相鄰幀／片段邊界保護）。（commit ac4c54d）",
-      "date": "2026-12-30T03:51:19Z",
+      "title": "MotionFX v1.0.41 已發布",
+      "identifier": "motionfx-1.0.41-f221849",
+      "caption": "檢視器「曲線」分頁升級為 「變速」專欄（保留屬性／特效曲線入口）： `ClipTimeMap` 統一預覽、匯出、預合成與音訊之來源時間映射；預烘焙快取金鑰納入時間原點與伸縮倍率。（commit f221849）",
+      "date": "2026-12-30T03:51:57Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.38",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.41",
       "appID": "com.motionfx.editor",
       "notify": true
     }
