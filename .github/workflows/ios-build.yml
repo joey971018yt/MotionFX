@@ -72,6 +72,9 @@ jobs:
             exit 1
           fi
           FOUND_XCODE="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            FOUND_XCODE=/Applications/Xcode_27.2.app
+          fi
           if [ -n "$FOUND_XCODE" ] && [ -d "$FOUND_XCODE" ]; then
             sudo xcode-select -s "$FOUND_XCODE"
           fi
