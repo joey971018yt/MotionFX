@@ -26,12 +26,17 @@ public struct RIFEPolicy: Sendable {
 
     public static func current(installed: Set<RIFEModelVariant>, aliases: [String: String] = [:]) -> Self {
         let info = ProcessInfo.processInfo
+        #if os(iOS) || os(macOS)
         let thermal = info.thermalState
+        let constrained = info.isLowPowerModeEnabled || thermal == .serious || thermal == .critical
+        #else
+        let constrained = false
+        #endif
         var tier = FrameInterpolatorEngine.detectHardwareTier()
         #if canImport(Metal)
         if let gpu = MTLCreateSystemDefaultDevice(), !gpu.supportsFamily(.apple7) { tier = .tierC }
         #endif
-        return Self(tier: tier, constrained: info.isLowPowerModeEnabled || thermal == .serious || thermal == .critical,
+        return Self(tier: tier, constrained: constrained,
                     installed: installed, aliases: aliases)
     }
 

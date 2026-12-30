@@ -929,6 +929,22 @@ public actor RIFEModelManager {
         stagingDirectory: URL,
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async -> Result<(url: URL, bytes: Int64), RIFEModelError> {
+        if url.isFileURL {
+            // URLSession on Linux does not support file URLs. Stage a private
+            // copy so cleanup never removes the original package or archive.
+            let target = stagingDirectory.appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension(url.pathExtension)
+            do {
+                try FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: url, to: target)
+                let bytes = Self.computePathSize(at: target)
+                onProgress(bytes, bytes)
+                return .success((target, bytes))
+            } catch {
+                try? FileManager.default.removeItem(at: target)
+                return .failure(.fileSystemError(error.localizedDescription))
+            }
+        }
         let eventStream = AsyncStream<DownloadDelegateEvent> { eventCont in
             let delegate = ModelDownloadSessionDelegate(
                 stagingDirectory: stagingDirectory,
