@@ -1252,7 +1252,6 @@ private struct CanvasSettingsSheetView: View {
                                     set: { setDuration($0) }
                                 ),
                                 in: Self.durationRange,
-                                step: 1.0
                             )
                             .labelsHidden()
                         }
@@ -1467,8 +1466,7 @@ private struct ExportSheetView: View {
                                         setCustomBitrateKbps(Int(newVal.rounded()))
                                     }
                                 ),
-                                in: Double(ExportSettings.minVideoBitrateKbps)...Double(ExportSettings.maxVideoBitrateKbps),
-                                step: 1.0
+                                in: Double(ExportSettings.minVideoBitrateKbps)...Double(ExportSettings.maxVideoBitrateKbps)
                             )
 
                             ScrollView(.horizontal, showsIndicators: false) {

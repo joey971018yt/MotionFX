@@ -7,7 +7,7 @@ struct StudioMicroSlider: View {
     let onEditingChanged: (Bool) -> Void
     @State private var dragging = false
 
-    init(value: Binding<Double>, in range: ClosedRange<Double>, onEditingChanged: @escaping (Bool) -> Void) {
+    init(value: Binding<Double>, in range: ClosedRange<Double>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
         self.value = value
         self.range = range
         self.onEditingChanged = onEditingChanged

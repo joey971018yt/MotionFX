@@ -44,6 +44,7 @@ public actor RenderActor {
         var colorSpace: Int32
         var enableToneMap: Int32
         var ditherAmount: Float
+        var checker: Int32
     }
 
     private struct SplitCompareParams {
@@ -89,7 +90,8 @@ public actor RenderActor {
         colorSpace: ColorSpacePreset = .rec709,
         allCompositions: [Composition] = [],
         lutTextures: [String: SendableTextureBox] = [:],
-        lutDomains: [String: LUTDomain] = [:]
+        lutDomains: [String: LUTDomain] = [:],
+        showTransparency: Bool = false
     ) throws {
         let destTex = destination.texture
         let mvTex = motionVectors?.texture
@@ -97,7 +99,9 @@ public actor RenderActor {
         guard let commandBuffer = commandQueue.makeCommandBuffer() else { return }
         commandBuffer.label = snapshot.isExporting ? "MotionFX Export Frame" : "MotionFX Preview Frame"
 
-        let comp = snapshot.composition
+        var comp = snapshot.composition
+        let checker = showTransparency && !snapshot.isExporting
+        if checker { comp.backgroundColor = RGBA(r: 0, g: 0, b: 0, a: 0) }
         let scale = snapshot.isExporting ? 1.0 : effectivePreviewScale(requested: snapshot.previewScale)
 
         var compositionsByID: [UUID: Composition] = [:]
@@ -172,7 +176,7 @@ public actor RenderActor {
             commandBuffer: commandBuffer,
             input: finalLinear,
             output: destTex,
-            colorSpace: colorSpace
+            colorSpace: colorSpace, checker: checker
         )
 
         let boxedBorrowed = ctx.borrowedTextures.map { SendableTextureBox($0) }
@@ -191,6 +195,7 @@ public actor RenderActor {
     }
 
     public func purgeCaches() {
+        maskCache.removeAll()
         texturePool.purgeUnused()
     }
 
@@ -223,12 +228,12 @@ public actor RenderActor {
             let localTime = evaluationTime - layer.startTime
 
             if layer.type == .adjustment {
-                canvas = try applyEffectStack(
-                    layer.effects,
-                    at: localTime,
-                    input: canvas,
-                    context: &context
-                )
+                let adjusted = try applyEffectStack(layer, at: localTime, input: canvas,
+                                                    width: comp.width, height: comp.height, scale: scale,
+                                                    context: &context, retained: &transientMaskTextures)
+                canvas = try blend(before: canvas, after: adjusted, masks: layer.masks,
+                                   opacity: 1, width: comp.width, height: comp.height, scale: scale,
+                                   at: localTime, context: &context, retained: &transientMaskTextures)
                 continue
             }
 
@@ -266,21 +271,12 @@ public actor RenderActor {
             }
 
             var processed = try applyEffectStack(
-                layer.effects,
-                at: localTime,
-                input: rawSource,
-                context: &context
+                layer, at: localTime, input: rawSource, width: logicalWidth, height: logicalHeight,
+                scale: scale, context: &context, retained: &transientMaskTextures
             )
 
-            // 套用圖層貝茲遮罩（add / subtract / intersect、反轉、羽化、擴張、不透明度）
-            if !layer.masks.isEmpty,
-               let maskTex = try LayerTextureGenerator.rasterizeMasksTexture(
-                   device: device,
-                   masks: layer.masks,
-                   width: processed.width,
-                   height: processed.height,
-                   at: localTime
-               ) {
+            if let maskTex = try maskTexture(layer.masks, width: logicalWidth, height: logicalHeight,
+                                             scale: scale, at: localTime) {
                 transientMaskTextures.append(SendableTextureBox(maskTex))
                 let masked = context.borrowTexture(width: processed.width, height: processed.height)
                 try kernelRegistry.encodeMaskApply(
@@ -315,16 +311,17 @@ public actor RenderActor {
     }
 
     private func applyEffectStack(
-        _ effects: [EffectInstance],
-        at localTime: RationalTime,
-        input: any MTLTexture,
-        context: inout RenderContext
+        _ layer: Layer, at localTime: RationalTime, input: any MTLTexture,
+        width: Int, height: Int, scale: Double,
+        context: inout RenderContext, retained: inout [SendableTextureBox]
     ) throws -> any MTLTexture {
         var current = input
         let frameStep = RationalTime.fromSeconds(1.0 / max(context.fps, 1.0))
         let prevTime = localTime - frameStep
 
-        for fx in effects where fx.isEnabled {
+        for fx in layer.effects where fx.isEnabled {
+            let opacity = Float(min(1, max(0, fx.effectOpacity.evaluate(at: localTime) / 100)))
+            if opacity == 0 { continue }
             let evaluated = EffectRegistry.shared.evaluate(instance: fx, at: localTime)
             let prevEvaluated = EffectRegistry.shared.evaluate(instance: fx, at: prevTime)
             let next = context.borrowTexture(width: current.width, height: current.height)
@@ -337,10 +334,53 @@ public actor RenderActor {
                 output: next
             )
             if handled {
-                current = next
+                current = try blend(before: current, after: next, masks: fx.activeMasks(in: layer),
+                                    opacity: opacity, width: width, height: height, scale: scale,
+                                    at: localTime, context: &context, retained: &retained)
             }
         }
         return current
+    }
+
+    private func blend(before: any MTLTexture, after: any MTLTexture, masks: [MaskPath],
+                       opacity: Float, width: Int, height: Int, scale: Double, at time: RationalTime,
+                       context: inout RenderContext, retained: inout [SendableTextureBox]) throws -> any MTLTexture {
+        let mask = try maskTexture(masks, width: width, height: height, scale: scale, at: time)
+        guard mask != nil || opacity < 1 else { return after }
+        if let mask { retained.append(SendableTextureBox(mask)) }
+        let result = context.borrowTexture(width: after.width, height: after.height)
+        try kernelRegistry.encodeEffectBlend(context: context, before: before, after: after,
+                                             mask: mask, opacity: opacity, output: result)
+        return result
+    }
+
+    // Small bounded cache. Keep just the latest evaluation of each animated stack.
+    private struct MaskEntry {
+        let masks: [MaskPath]
+        let width, height: Int
+        let scale: Double
+        let time: RationalTime?
+        let texture: any MTLTexture
+    }
+    private var maskCache: [MaskEntry] = []
+
+    private func maskTexture(_ masks: [MaskPath], width: Int, height: Int, scale: Double,
+                             at time: RationalTime) throws -> (any MTLTexture)? {
+        guard masks.contains(where: \.isEnabled) else { return nil }
+        let stamp = masks.contains(where: \.isAnimatedMask) ? time : nil
+        if let entry = maskCache.first(where: {
+            $0.width == width && $0.height == height && $0.scale == scale && $0.time == stamp && $0.masks == masks
+        }) { return entry.texture }
+        guard let texture = try LayerTextureGenerator.rasterizeMasksTexture(
+            device: device, masks: masks, width: width, height: height, at: time, scale: scale
+        ) else { return nil }
+        maskCache.removeAll { $0.masks.first?.id == masks.first?.id }
+        maskCache.append(MaskEntry(masks: masks, width: width, height: height, scale: scale,
+                                   time: stamp, texture: texture))
+        while maskCache.count > 8 || maskCache.reduce(0, { $0 + $1.texture.allocatedSize }) > 32 * 1024 * 1024 {
+            maskCache.removeFirst()
+        }
+        return texture
     }
 
     private func resolveMotionBlurSamples(for layer: Layer, in comp: Composition, isExporting: Bool) -> Int {
@@ -639,7 +679,7 @@ public actor RenderActor {
         commandBuffer: any MTLCommandBuffer,
         input: any MTLTexture,
         output: any MTLTexture,
-        colorSpace: ColorSpacePreset
+        colorSpace: ColorSpacePreset, checker: Bool
     ) throws {
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return }
         encoder.label = "Output Transform"
@@ -649,7 +689,7 @@ public actor RenderActor {
         var params = OutputTransformParams(
             colorSpace: colorSpace == .displayP3 ? 1 : 0,
             enableToneMap: 1,
-            ditherAmount: 1.0 / 512.0
+            ditherAmount: 1.0 / 512.0, checker: checker ? 1 : 0
         )
         encoder.setBytes(&params, length: MemoryLayout<OutputTransformParams>.stride, index: 0)
         let group = MTLSize(width: 16, height: 16, depth: 1)

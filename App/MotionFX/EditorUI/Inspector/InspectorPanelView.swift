@@ -83,6 +83,9 @@ private struct InspectorPropertiesTabView: View {
                 StudioSectionHeader(title: "變形", expanded: $transform)
                 if transform { InspectorTransformCard(store: store, layer: layer) }
                 InspectorFlipReverseCard(store: store, layer: layer)
+                if layer.type != .null {
+                    InspectorMaskSection(store: store, layer: layer, effect: nil)
+                }
 
                 if layer.type != .null && layer.type != .adjustment {
                     InspectorCropCard(store: store, layer: layer)
@@ -1785,6 +1788,9 @@ private struct InspectorEffectStackCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(desc.parameters, id: \.key) { param in
                     InspectorEffectParameterRow(store: store, layer: layer, effect: effect, descriptor: param)
+                }
+                if effect.effectID != "time.optical_flow_retime" {
+                    InspectorMaskSection(store: store, layer: layer, effect: effect)
                 }
             }
         }

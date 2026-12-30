@@ -369,6 +369,15 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         }
     }
 
+    func encodeEffectBlend(context: RenderContext, before: any MTLTexture, after: any MTLTexture,
+                           mask: (any MTLTexture)?, opacity: Float, output: any MTLTexture) throws {
+        struct Params { var opacity: Float; var hasMask: Int32 }
+        var p = Params(opacity: opacity, hasMask: mask == nil ? 0 : 1)
+        try dispatchCompute(name: "effect_mask_blend_kernel", context: context,
+                            textures: [before, after, mask ?? before, output],
+                            bytes: &p, length: MemoryLayout<Params>.stride)
+    }
+
     /// 供 `RenderActor` 套用柵格化後的遮罩紋理（Premultiplied Alpha）。
     public func encodeMaskApply(
         context: RenderContext,

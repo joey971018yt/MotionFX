@@ -909,7 +909,7 @@ private struct TimelineZoomControl: View {
             .buttonStyle(.plain)
             .accessibilityLabel("縮小時間軸")
 
-            StudioMicroSlider(value: $pixelsPerSecond, in: 28...260)
+            StudioMicroSlider(value: Binding(get: { Double(pixelsPerSecond) }, set: { pixelsPerSecond = CGFloat($0) }), in: 28...260)
                 .frame(minWidth: compact ? 36 : 116, idealWidth: 156, maxWidth: 180)
                 .controlSize(.small)
                 .tint(Studio.accent)

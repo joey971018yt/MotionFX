@@ -238,3 +238,18 @@ public extension AnimatableProperty where T == PropertyValue {
         }
     }
 }
+
+public extension AnimatableProperty where T == BezierShapePath {
+    func evaluate(at time: RationalTime) -> BezierShapePath {
+        guard let first = keyframes.first else { return staticValue }
+        if time <= first.time { return first.value }
+        if let last = keyframes.last, time >= last.time { return last.value }
+        guard let (a, b, t) = bracket(at: time) else { return first.value }
+        guard a.value.vertices.count == b.value.vertices.count else { return t < 0.5 ? a.value : b.value }
+        return BezierShapePath(vertices: zip(a.value.vertices, b.value.vertices).map { p, q in
+            BezierVertex(position: p.position.lerp(to: q.position, t: t),
+                         inTangent: p.inTangent.lerp(to: q.inTangent, t: t),
+                         outTangent: p.outTangent.lerp(to: q.outTangent, t: t))
+        }, isClosed: a.value.isClosed)
+    }
+}

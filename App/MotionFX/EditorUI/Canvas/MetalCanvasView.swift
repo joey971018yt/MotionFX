@@ -11,6 +11,7 @@ import MetalKit
 @preconcurrency import Metal
 
 private struct MetalViewportRepresentable: UIViewRepresentable {
+    let showTransparency: Bool
     let snapshot: CompositionSnapshot
     let allCompositions: [Composition]
     let assetURLs: [UUID: URL]
@@ -62,6 +63,10 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         let sizeChanged =
             snapshot.composition.width != context.coordinator.snapshot.composition.width ||
             snapshot.composition.height != context.coordinator.snapshot.composition.height
+        if context.coordinator.checker != showTransparency {
+            context.coordinator.checker = showTransparency
+            context.coordinator.pendingReset = true
+        }
         context.coordinator.snapshot = snapshot
         context.coordinator.allCompositions = allCompositions
         context.coordinator.assetURLs = assetURLs
@@ -92,6 +97,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         var snapshot: CompositionSnapshot
         var allCompositions: [Composition]
         var assetURLs: [UUID: URL]
+        var checker = false
         var pendingReset: Bool = false
         var mediaDecoder: MediaDecodeActor?
         var textureGenerator: LayerTextureGenerator?
@@ -164,6 +170,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                 return
             }
 
+            let showChecker = checker
             let frameSnapshot = snapshot
             let frameCompositions = allCompositions
             let frameAssetURLs = assetURLs
@@ -224,7 +231,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                         colorSpace: colorSpace,
                         allCompositions: frameCompositions,
                         lutTextures: lutTextures,
-                        lutDomains: lutDomains
+                        lutDomains: lutDomains, showTransparency: showChecker
                     )
                     boxedDrawable.value.present()
                     self?.lastRenderedSnapshot = frameSnapshot
@@ -371,6 +378,11 @@ public struct MetalCanvasView: View {
         abs(store.playheadTime.seconds - lastSeekTime.seconds) > 0.25
     }
 
+    private var editingMask: Bool {
+        guard let layer = store.selectedLayer, !layer.isLocked else { return false }
+        return store.editingMask?.mask(in: layer)?.geometry != nil
+    }
+
     private var canDragSelectedLayer: Bool {
         guard let layer = store.selectedLayer else { return false }
         return !layer.isLocked && layer.type != .audio
@@ -393,7 +405,7 @@ public struct MetalCanvasView: View {
                     .scaleEffect(zoomScale)
                     .offset(panOffset)
                     .allowsHitTesting(!previewOnly)
-                    .gesture(canvasZoomGesture)
+                    .gesture(canvasZoomGesture, isEnabled: !editingMask)
                     .simultaneousGesture(canvasPanGesture)
                     .onTapGesture(count: 2) {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -407,6 +419,8 @@ public struct MetalCanvasView: View {
                 // 頂部左側磁吸開關 / 右側縮放比例膠囊
                 VStack {
                     HStack {
+                        StudioToolButton(title: "透明棋盤格", icon: "checkerboard.rectangle",
+                                         active: store.showsTransparency) { store.showsTransparency.toggle() }
                         Button {
                             store.isCanvasSnapEnabled.toggle()
                             if !store.isCanvasSnapEnabled {
@@ -497,6 +511,7 @@ public struct MetalCanvasView: View {
         ZStack {
             #if canImport(UIKit) && canImport(MetalKit) && canImport(Metal)
             MetalViewportRepresentable(
+                showTransparency: store.showsTransparency,
                 snapshot: snapshot,
                 allCompositions: compositions,
                 assetURLs: assetURLs,
@@ -516,7 +531,12 @@ public struct MetalCanvasView: View {
             }
 
             // 可拖曳選取圖層或旋轉錨點的透明互動層（解鎖錨點時優先拖曳旋轉錨點並啟用九點磁吸）
-            if !previewOnly && canDragSelectedLayer {
+            if !previewOnly, editingMask, let selection = store.editingMask,
+               let layer = store.selectedLayer, let mask = selection.mask(in: layer), let g = mask.geometry {
+                CanvasMaskEditorOverlay(store: store, layer: layer, selection: selection, mask: mask,
+                                        geometry: g, mapping: CanvasMapping(store: store, layer: layer, size: size))
+                    .id(selection.id)
+            } else if !previewOnly && canDragSelectedLayer {
                 if store.isAnchorPointUnlocked {
                     Color.clear
                         .contentShape(Rectangle())
@@ -529,7 +549,7 @@ public struct MetalCanvasView: View {
             }
 
             // 選取圖層真實世界空間外框與中心點
-            if !previewOnly, let layer = store.selectedLayer {
+            if !previewOnly, !editingMask, let layer = store.selectedLayer {
                 selectedLayerOverlay(layer: layer, size: size)
             }
 
@@ -539,7 +559,7 @@ public struct MetalCanvasView: View {
             }
 
             // 旋轉錨點疊層：僅於「解除錨點鎖定」或「正在旋轉」時顯示，且不隨畫面旋轉
-            if !previewOnly, let layer = store.selectedLayer,
+            if !previewOnly, !editingMask, let layer = store.selectedLayer,
                layer.type != .audio,
                (store.isAnchorPointUnlocked || store.isActivelyRotating) {
                 rotationAnchorOverlay(layer: layer, size: size)

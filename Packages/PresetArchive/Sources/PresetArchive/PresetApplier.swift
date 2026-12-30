@@ -42,6 +42,32 @@ public enum PresetApplier {
             }
         }()
 
+        func shifted<T>(_ input: AnimatableProperty<T>) -> AnimatableProperty<T> {
+            var result = input
+            for i in result.keyframes.indices {
+                let t = input.keyframes[i].time.seconds
+                result.keyframes[i].time = .fromSeconds(baseOffsetSeconds + t * timeScaleFactor)
+            }
+            return result
+        }
+
+        func shiftedMask(_ source: MaskPath) -> MaskPath {
+            var m = source
+            m.opacity = shifted(m.opacity)
+            m.feather = shifted(m.feather)
+            m.expansion = shifted(m.expansion)
+            m.path = shifted(m.path)
+            if var g = m.geometry {
+                g.center = shifted(g.center)
+                g.size = shifted(g.size)
+                g.rotation = shifted(g.rotation)
+                g.cornerRadius = shifted(g.cornerRadius)
+                g.freeformPath = g.freeformPath.map(shifted)
+                m.geometry = g
+            }
+            return m
+        }
+
         var warnings: [ArchiveWarning] = []
         var appended: [EffectInstance] = []
         appended.reserveCapacity(preset.effects.count)
@@ -78,7 +104,11 @@ public enum PresetApplier {
                     effectID: fx.effectID,
                     displayName: fx.displayName,
                     isEnabled: fx.isEnabled,
-                    parameters: remappedParams
+                    parameters: remappedParams,
+                    isEffectMaskEnabled: fx.isEffectMaskEnabled,
+                    effectMasks: fx.effectMasks.map(shiftedMask),
+                    effectOpacity: shifted(fx.effectOpacity),
+                    linkedLayerMaskIDs: fx.linkedLayerMaskIDs.filter { id in layer.masks.contains { $0.id == id } }
                 )
             )
         }

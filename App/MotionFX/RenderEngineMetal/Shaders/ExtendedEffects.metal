@@ -503,3 +503,21 @@ kernel void mask_apply_kernel(
     m *= clamp(params.opacityMultiplier, 0.0f, 1.0f);
     outputTex.write(src * half(m), gid);
 }
+
+struct EffectMaskBlendParams { float opacity; int hasMask; };
+
+kernel void effect_mask_blend_kernel(
+    texture2d<half, access::read> before [[texture(0)]],
+    texture2d<half, access::read> after [[texture(1)]],
+    texture2d<half, access::sample> mask [[texture(2)]],
+    texture2d<half, access::write> result [[texture(3)]],
+    constant EffectMaskBlendParams &p [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint2 size = uint2(result.get_width(), result.get_height());
+    if (any(gid >= size)) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5f) / float2(size);
+    float coverage = p.hasMask ? float(mask.sample(s, uv).r) : 1.0f;
+    result.write(mix(before.read(gid), after.read(gid), half(saturate(coverage * p.opacity))), gid);
+}
