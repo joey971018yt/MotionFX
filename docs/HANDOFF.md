@@ -52,6 +52,18 @@
 
 ### 交接紀錄（最新在前）
 
+#### 2026-12-30 21:25 (UTC+8) — Codex（本地 macOS / Apple M3）
+- **狀態**：基準 `263715a`，保留前一筆縮放修正，兩項均未提交、未發布。
+- **修正**：v2.2.0 build 68 閃退報告顯示 Photos 寫入佇列觸發 `EditorStore.saveVideoToPhotos` 的主執行緒斷言。`EditorStore.swift` 將手動與自動儲存共用的寫入閉包明確宣告為 `@Sendable`，只捕獲影片 URL，UI 狀態留在 MainActor。
+- **驗證**：抽取修改前後方法，以 iOS SDK 編譯比對 Swift SIL，寫入閉包由 MainActor 改為 nonisolated。iOS Release 未簽名建置成功。SwiftPM 84/84 通過（不含 EditorStore）。
+- **待驗收**：iPad 上以首次授權、已授權與拒絕權限測試手動及自動儲存，確認相簿影片能播放。
+
+#### 2026-12-30 21:23 (UTC+8) — Codex（本地 macOS / Apple M3）
+- **狀態**：基準 `263715a`，本地未提交，未發布。
+- **修正**：`RenderActor.swift` 將素材資料傳入各層合成，與藍框共用 `TransformMatrix.swift` 的影片原始尺寸。預烘焙或即時補幀的紋理尺寸不再改變圖層比例。素材尺寸缺失時仍使用紋理尺寸。
+- **驗證**：`VideoExportTests.swift` 新增 Metal 像素測試，4:3 素材搭配 16:9 代理影格，分離縮放後回到 100% 時，修正前左右邊界失敗，修正後通過。SwiftPM 84/84 通過，iOS Release 未簽名編譯成功。
+- **待驗收**：M4 iPad Pro 使用既有補幀快取，在 1/2 預覽下分離 X/Y、縮放並重設，確認影像對齊藍框。
+
 #### 2026-12-30 21:05 (UTC+8) — Antigravity（本地 macOS / Apple M3）
 - **Commit / 狀態**：`e718d87` → `907b2be`（已從 `origin/main` 快進更新至 `v2.2.0`）；本份 `docs/HANDOFF.md` 更新已透過 GitHub 推送至 `main`（`[skip ci]`），本地工作區同步對齊。
 - **完成內容**：

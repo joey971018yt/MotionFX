@@ -180,6 +180,11 @@ public enum LayerTransformResolver {
         return parentWorld * local
     }
 
+    public static func videoSourceSize(_ asset: AssetReference?) -> (width: Int, height: Int)? {
+        guard let w = asset?.width, let h = asset?.height, w > 0, h > 0 else { return nil }
+        return (w, h)
+    }
+
     /// 計算圖層在局部座標中的原始邏輯尺寸（像素），供選取框、吸附與貼合畫布使用。
     public static func logicalSize(
         for layer: Layer,
@@ -192,8 +197,8 @@ public enum LayerTransformResolver {
         case .solid(_, let width, let height):
             return Vec2(x: Double(max(1, width)), y: Double(max(1, height)))
         case .video(let assetID, _):
-            if let asset = assetsByID[assetID], let w = asset.width, let h = asset.height, w > 0, h > 0 {
-                return Vec2(x: Double(w), y: Double(h))
+            if let size = videoSourceSize(assetsByID[assetID]) {
+                return Vec2(x: Double(size.width), y: Double(size.height))
             }
             return compFallback
         case .image(let assetID):

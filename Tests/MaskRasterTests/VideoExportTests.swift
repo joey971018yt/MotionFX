@@ -9,7 +9,7 @@ import EditorCore
 final class VideoExportTests: XCTestCase {
     // SwiftPM doesn't build the app's default.metallib. Compile the same compositor
     // and effect sources for the host and exercise the real writer and decoder.
-    private func exporter() throws -> ExportBakeActor {
+    private func renderer() throws -> RenderActor {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
@@ -19,8 +19,53 @@ final class VideoExportTests: XCTestCase {
                 .replacingOccurrences(of: "#include \"CommonTypes.metal\"", with: "")
         }.joined(separator: "\n")
         let library = try device.makeLibrary(source: source, options: nil)
-        let renderer = try XCTUnwrap(RenderActor(device: device, library: library))
+        return try XCTUnwrap(RenderActor(device: device, library: library))
+    }
+
+    private func exporter() throws -> ExportBakeActor {
+        let renderer = try renderer()
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         return try XCTUnwrap(ExportBakeActor(renderActor: renderer, device: device))
+    }
+
+    func testBakedVideoScaleReset() async throws {
+        let renderer = try renderer()
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        // A 4:3 source baked into a 16:9 proxy must still occupy x = 20..<140.
+        let asset = AssetReference(kind: .video, originalFilename: "clip.mp4", relativePath: "clip.mp4",
+                                   width: 1200, height: 900)
+        let duration = RationalTime.fromSeconds(1)
+        var layer = Layer(name: "Proxy", type: .video, inPoint: .zero, outPoint: duration, startTime: .zero,
+                          payload: .video(assetID: asset.id, sourceDuration: duration))
+        layer.transform.setSeparateScaleDimensions(true)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
+                                                                  width: 160, height: 90, mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = [.shaderRead, .shaderWrite]
+        let proxy = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        let output = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        let region = MTLRegionMake2D(0, 0, 160, 90)
+        let white = [UInt8](repeating: 255, count: 160 * 90 * 4)
+        proxy.replace(region: region, mipmapLevel: 0, withBytes: white, bytesPerRow: 640)
+        for (x, y) in [(150.0, 50.0), (100.0, 100.0)] {
+            layer.transform.scaleX.staticValue = x
+            layer.transform.scaleY.staticValue = y
+            let comp = Composition(width: 160, height: 90, fps: 30, duration: duration,
+                                   backgroundColor: .init(r: 0, g: 0, b: 0, a: 1), layers: [layer])
+            // Export mode waits for GPU completion before CPU readback.
+            let snapshot = CompositionSnapshot(composition: comp, assetsByID: [asset.id: asset],
+                                               evaluationTime: .zero, isExporting: true)
+            try await renderer.render(snapshot: snapshot, sourceTextures: [layer.id: SendableTextureBox(proxy)],
+                                      destination: SendableTextureBox(output))
+            var pixels = [UInt8](repeating: 0, count: white.count)
+            output.getBytes(&pixels, bytesPerRow: 640, from: region, mipmapLevel: 0)
+            func lit(_ col: Int, _ row: Int) -> Bool { pixels[(row * 160 + col) * 4] > 128 }
+            XCTAssertEqual(lit(19, 45), x == 150)
+            XCTAssertTrue(lit(20, 45))
+            XCTAssertTrue(lit(139, 45))
+            XCTAssertEqual(lit(140, 45), x == 150)
+            XCTAssertEqual(lit(80, 5), y == 100)
+        }
     }
 
     func testMain10HLGExportAndDecode() async throws {

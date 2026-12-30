@@ -1,5 +1,5 @@
 import Foundation
-@preconcurrency import Photos
+import Photos
 import CurveMath
 import EditorCore
 import EffectRegistry
@@ -320,9 +320,11 @@ public final class EditorStore {
             return
         }
         do {
-            try await PHPhotoLibrary.shared().performChanges {
+            // PhotoKit runs this block on its own queue. Never inherit EditorStore's MainActor.
+            let changes: @Sendable () -> Void = { [url] in
                 PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: nil)
             }
+            try await PHPhotoLibrary.shared().performChanges(changes)
             savedPhotoURL = url
             photoMessage = "已儲存至相簿"
         } catch {

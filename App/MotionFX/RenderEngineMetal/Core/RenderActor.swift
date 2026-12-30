@@ -133,6 +133,7 @@ public actor RenderActor {
             at: snapshot.evaluationTime,
             scale: scale,
             sourceTextures: sourceTextures,
+            assetsByID: snapshot.assetsByID,
             compositionsByID: compositionsByID,
             context: &ctx,
             transientMaskTextures: &transientMaskTextures,
@@ -228,6 +229,7 @@ public actor RenderActor {
         at evaluationTime: RationalTime,
         scale: Double,
         sourceTextures: [UUID: SendableTextureBox],
+        assetsByID: [UUID: AssetReference],
         compositionsByID: [UUID: Composition],
         context: inout RenderContext,
         transientMaskTextures: inout [SendableTextureBox],
@@ -279,6 +281,7 @@ public actor RenderActor {
                     at: childTime,
                     scale: scale,
                     sourceTextures: sourceTextures,
+                    assetsByID: assetsByID,
                     compositionsByID: compositionsByID,
                     context: &context,
                     transientMaskTextures: &transientMaskTextures,
@@ -290,8 +293,16 @@ public actor RenderActor {
             } else {
                 guard let provided = sourceTextures[layer.id]?.texture else { continue }
                 rawSource = provided
-                logicalWidth = max(1, provided.width)
-                logicalHeight = max(1, provided.height)
+                // Baked and live interpolation textures can have different dimensions
+                // from the source. Keep geometry in the selection overlay's coordinates.
+                if case let .video(assetID, _) = layer.payload,
+                   let size = LayerTransformResolver.videoSourceSize(assetsByID[assetID]) {
+                    logicalWidth = size.width
+                    logicalHeight = size.height
+                } else {
+                    logicalWidth = max(1, provided.width)
+                    logicalHeight = max(1, provided.height)
+                }
             }
 
             var processed = try applyEffectStack(
