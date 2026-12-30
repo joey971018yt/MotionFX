@@ -1,16 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 21:05 (UTC+8)。RIFE 與 HDR 改版已合併，GitHub Release 與 BariStore 已發布 **v2.2.0**；已啟用**跨 Agent 接力日誌**並完成**本地 Xcode 27.3 編譯環境建置與驗證**。
+> 最後更新於 2026-12-30 21:37 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.2.1**。
 
 ## 1. 當前最新狀態
 
-- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`d24a792`](https://github.com/joey971018yt/MotionFX/commit/d24a7929ff9ab587ffd56bcef9ff03a3bfc6e003)。
-- [MotionFX v2.2.0（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.0) 使用獨立版本標籤 `v2.2.0`（build `68`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
-- 建置環境為 Apple Silicon `macos-26` / `arm64`，Xcode 26.6。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.2.0/MotionFX-unsigned.ipa) 共 4,906,795 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
-- SHA-256 為 `b43ecbfa79460d86eac77f002ede4bc729432ed5eff5a677ff737926a12c792d`。
-- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v2.2.0`（`altsource` 提交 `d497362`，共保留 17 個 SemVer 版本，且 `altsource/icon.png` 已同步新 AppIcon）。
-- v2.2.0 [建置及測試](https://github.com/joey971018yt/MotionFX/actions/runs/52750966737) 83/83 通過，含 Main 10 HLG 匯出及解碼。[發布流程](https://github.com/joey971018yt/MotionFX/actions/runs/52753559490) 已完成。M4 iPad Pro 的補幀速度與 HDR 顯示仍待實機驗證。
+- [MotionFX v2.2.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.1)（build 71，iOS / iPadOS 26.0 起）對應 [8595355](https://github.com/joey971018yt/MotionFX/commit/85953551557fcfbc1a6ce649486daa22ed6768d6)，修正補幀影片比例與相簿寫入閃退。
+- [建置與測試](https://github.com/joey971018yt/MotionFX/actions/runs/52760404127)（Apple Silicon，Xcode 26.6）與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52761299186)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.2.1/MotionFX-unsigned.ipa) 共 4,907,653 bytes，SHA-256 為 `0954db167fcbb8e125a714028de157d9357cbaf5b933ebaf4f51e6a1361a4662`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`e5190e9`，保留 18 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- 前版 v2.2.0（build 68，`d24a792`）的[建置](https://github.com/joey971018yt/MotionFX/actions/runs/52750966737)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52753559490)。
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
@@ -51,6 +49,11 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2026-12-30 21:37 (UTC+8) — Codex（發布 v2.2.1）
+- **狀態**：`263715a` → `8595355`，已將下列兩筆修正、測試、VERSION、project.yml、CHANGELOG.md 與交接紀錄發布至 main，標籤 v2.2.1。此後只更新交接文件。
+- **驗證**：本機 84/84，GitHub 建置 52760404127 與發布 52761299186 成功。從 Latest 下載並核對 IPA，ZIP 完整，版本 2.2.1、build 71、相簿新增權限說明、大小與 SHA-256 均符合預期，更新來源為 e5190e9。
+- **待驗收**：iPad 實測下列兩項修正，並接續第 7 節清單。
 
 #### 2026-12-30 21:25 (UTC+8) — Codex（本地 macOS / Apple M3）
 - **狀態**：基準 `263715a`，保留前一筆縮放修正，兩項均未提交、未發布。
@@ -343,9 +346,9 @@ xcodebuild build \
 
 ## 7. 任務狀態
 
-PR #1 至 #15 及 **v2.2.0**（commit `d24a792`，build `68`）已合併並發布。
+**v2.2.1**（commit `8595355`，build `71`）已發布。
 
-- **最新狀態（`v2.2.0`）**：
+- **前版功能（`v2.2.0`）**：
   - 新增 RIFE v4.25 Lite 與 v4.26 Core ML 模型，保留 RIFE v4 Classic 與 LiquidInbetween，可分別指定預覽與匯出模型或自動選擇，新模型預設開啟快速補幀。
   - 支援 HDR（PQ / HLG）延伸動態範圍預覽與 HEVC Main 10（BT.2020 HLG）匯出，支援匯出後自動儲存至相簿。
   - GitHub Actions `macos-26` / Apple Silicon `arm64` / Xcode 26.6 建置成功，**83/83** 測試全數通過（含 Main 10 HLG 匯出及解碼）。
@@ -353,5 +356,6 @@ PR #1 至 #15 及 **v2.2.0**（commit `d24a792`，build `68`）已合併並發�
   - BariStore / AltStore / SideStore 來源已同步至 `v2.2.0`（`altsource` 提交 `d497362`）。
 - **當前待辦**：
   - **M4 iPad Pro 實機驗收**：
+    - `v2.2.1`：以既有預烘焙快取重設分離縮放，檢查藍框對齊。手動與自動儲存至相簿後確認可播放，另測拒絕授權。
     - `v2.2.0`：RIFE 四組模型補幀速度、快速補幀畫質／耗時、HDR 延伸動態範圍預覽與 Main 10 HLG 匯出顯示、匯出後直接儲存相簿。
     - `v2.1.0`：新建專案無「主背景圖層」、多圖層疊放上下順序與調整圖層效果、關鍵幀與時間線雙向磁吸高亮、範本套用選擇目標專案與圖層流程。
