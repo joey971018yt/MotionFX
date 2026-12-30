@@ -1,13 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 22:04 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.2.1**。
+> 最後更新於 2026-12-30 22:26 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.3.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
-- [MotionFX v2.2.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.1)（build 71，iOS / iPadOS 26.0 起）對應 [8595355](https://github.com/joey971018yt/MotionFX/commit/85953551557fcfbc1a6ce649486daa22ed6768d6)，修正補幀影片比例與相簿寫入閃退。
-- [建置與測試](https://github.com/joey971018yt/MotionFX/actions/runs/52760404127)（Apple Silicon，Xcode 26.6）與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52761299186)成功。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.2.1/MotionFX-unsigned.ipa) 共 4,907,653 bytes，SHA-256 為 `0954db167fcbb8e125a714028de157d9357cbaf5b933ebaf4f51e6a1361a4662`。
-- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`e5190e9`，保留 18 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [MotionFX v2.3.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.3.0)（build 72，iOS / iPadOS 26.0 起），程式碼 `1bb968a`，發布標籤 `21004bf`。新增合成長度與特效非線性滑桿，移除時間軸補幀快捷鍵。
+- 本機 Xcode 27.3、SwiftPM 87/87 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52769458266)及[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52769458122)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.3.0/MotionFX-unsigned.ipa) 共 4,869,917 bytes，SHA-256 為 `f6746b37937379e194a81962a546fe200b1c273d5af62bc87a7957373be31ba8`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`31a4f93`，保留 19 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [前版 v2.2.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.1)（build 71，`8595355`）修正補幀影片比例與相簿寫入閃退。
 - 前版 v2.2.0（build 68，`d24a792`）的[建置](https://github.com/joey971018yt/MotionFX/actions/runs/52750966737)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52753559490)。
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
@@ -34,7 +35,7 @@
 
 ### 接力規則
 1. **接手前**：先執行 `git status -sb && git log -n 5 --oneline` 確認目前分支、基準 Commit 與是否存在未提交改動，並閱讀本節最新紀錄與第 4 節「核心架構與不可破壞之約定」。
-2. **建置方式**：日常編譯與驗證**一律在本地 Mac 運行**（詳見第 5 節），不要依賴雲端 GitHub Actions 排隊驗證，也不要為了驗證編譯而臨時修改 `.github/workflows/ios-build.yml`。
+2. **建置方式**：所有 Xcode 編譯、測試及正式打包**一律在本地 Mac 運行**（詳見第 5 節），不要依賴雲端 GitHub Actions 排隊驗證，也不要為了驗證編譯而臨時修改 `.github/workflows/ios-build.yml`。
 3. **交接前**：在下方「交接紀錄」最上方新增一筆紀錄（包含：時間、Agent／環境、基準與結束 Commit／未提交狀態、完成內容與主要異動檔案、驗證結果、給下一位 Agent 的待辦與注意事項）。
 4. **純文件提交**：若僅更新文件並推送至 `main`，commit message 請加上 `[skip ci]`，避免觸發不必要的雲端建置。
 
@@ -49,6 +50,12 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2026-12-30 22:26 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.3.0）
+- **狀態**：`858294d` → `1bb968a` → `21004bf`，下列時間軸與特效調整改版已發布。README.md 新增 BariStore 設定、來源、安裝與更新教學。
+- **流程變更**：依使用者要求取消舊 macOS 排隊工作，移除雲端 Xcode 建置。更新 .github/workflows 與 .github/local-ipa.json。初次對較舊提交建立標籤回傳 403，改於發布提交建立標籤，清單保留本機編譯的程式碼 SHA。
+- **驗證**：GitHub Latest 下載檔與本機 build/local72/MotionFX-unsigned.ipa 逐位元組相同。公開來源版本、build 及 SHA-256 均一致。
+- **待驗收**：iPad 從 BariStore 實際更新，驗證時間軸、非線性滑桿及前版兩項修復。
 
 #### 2026-12-30 22:04 (UTC+8) — Codex（本地 macOS / Apple M3）
 - **狀態**：以 `858294d` 為基準，整合下方時間軸改動，準備 v2.3.0。此筆取代 21:58 的拖曳加速方案。
@@ -294,7 +301,7 @@
 
 ## 5. 開發環境、建置與發布流程
 
-> **重要政策更新**：**接下來的日常 Xcode 編譯與驗證一律在本地 Mac 運行**，不再依賴雲端 GitHub Actions 排隊驗證編譯，也不要為了驗證編譯而臨時修改 `.github/workflows/ios-build.yml`。雲端 CI 僅保留供正式 Release 打包或使用者明確指示時使用。
+> **使用者指定所有 Xcode 工作一律使用本機 Mac**，包含測試、正式版建置與 IPA 打包。不得啟動雲端 Xcode。
 
 ### 本地建置環境（已實測驗證通過，2026-12-30）
 - **工作區路徑**：`/Users/zhoujiayun/Desktop/MotionFX/MotionFX`
@@ -325,29 +332,19 @@ xcodebuild build \
   BUILD_DIR="$PWD/build"
 ```
 
-### 雲端 CI 與正式 Release 流程（僅正式發布／明確指示時使用）
-- Linux 可安裝 Swift 執行套件測試。正式 iOS Release 使用 GitHub Actions 的 `macos-26`，工作流程會檢查 `arm64` 與 Xcode 26 主版本。禁止改用 Intel。
-- **工程檔生成**：專案使用 XcodeGen（`project.yml`）產生 `.xcodeproj`，`AppIcon` 位於 `App/MotionFX/Resources/Assets.xcassets/AppIcon.appiconset/`。
-- **CI 與靜態檢查**（`.github/workflows/ios-build.yml`）：
-  - Step 1 會執行靜態特效覆蓋與 MSL 語法檢查（46 款目錄、45 個 GPU 效果分支含 `key.color_mask`、46 個 Metal 核心對齊、0 HLSL 關鍵字）。
-  - 接著執行 `uname -m == arm64` 檢查與 Xcode 26 選取、`swift build --build-tests`、`swift test --skip-build`、`xcodegen generate`、`xcodebuild build`（Release iOS unsigned）並上傳 `MotionFX-unsigned-ipa` artifact。
-- **Release 發布流程**（`.github/workflows/release-ipa.yml`）：
-  - 每次成功建置後會自動建立獨立版本標籤 **`v<APP_VERSION>`**（並標記 `--latest`），保留所有歷史 GitHub Release 與正確的 `published_at` 發布時間（不再覆寫同一個 `latest` tag）。
-  - Release Notes 會優先從根目錄 `CHANGELOG.md` 擷取對應 `## [v<APP_VERSION>]` 區段（發布前建議先補上更新說明），否則自動退回 `$TARGET` 的 commit 標題。
-  - `altsource/apps.json` 會將新版本插入 `versions` 最上方並保留最多 30 筆歷史版本。
-  - 若欲直接複用已通過驗證的 PR 建置產物（確認 PR 驗證過的 commit 與 `main` merge commit git tree SHA 完全相同），可手動觸發並取消重複的 `main` push 建置：
-    ```bash
-    gh workflow run release-ipa.yml -R joey971018yt/MotionFX --ref main \
-      -f run_id=<已通過的_ios-build_run_id> \
-      -f target_commit=<main_merge_commit_sha>
-    ```
-  - **純文件更新推送 `main` 時**，commit message 請加上 `[skip ci]`，避免觸發不必要的雲端建置。
+### 本機打包與正式發布
+
+1. 依下方規則調整 VERSION、project.yml 與 CHANGELOG.md，先推送原始碼並記下完整 SHA。GitHub 的 ios-build.yml 僅執行 Linux 靜態檢查。
+2. 本機執行上述測試和 XcodeGen，Release 建置指令加上 `CURRENT_PROJECT_VERSION=<新 build 編號>`。在空白暫存資料夾中將 .app 複製為 `Payload/MotionFX.app`，以 `zip -qr MotionFX-unsigned.ipa Payload` 打包。驗證 Info.plist、ZIP、Metal 函式庫及 SHA-256。
+3. 透過 GitHub Git Blobs API 以 base64 上傳完整 IPA，核對回傳的 blob SHA 與 `git hash-object` 相同。隨即更新 `.github/local-ipa.json` 的 commit（程式碼 SHA）、version、build、blob、sha256 並推送 main。未被 Git 樹引用的 blob 日後可能清除，應保留本機 IPA 和 Release 附件。
+4. 只有變更此清單才會觸發 release-ipa.yml。Linux 驗證清單與本機 IPA，在發布提交建立版本標籤、上傳附件並更新 altsource。核對 Latest 與本機檔案、apps.json 後更新本文件。純文件提交使用 `[skip ci]`。
+
 - **版本命名規則（SemVer `MAJOR.MINOR.PATCH`）**：
   - 單一來源為根目錄 [`VERSION`](../VERSION)（與 `project.yml` 的 `MARKETING_VERSION` 同步），可透過 `./scripts/bump-version.sh` 調整：
     - **修復 Bug（第二個小數點後 Patch）**：`./scripts/bump-version.sh patch`（例：`1.0.45` → `1.0.46`）
     - **新增少數功能（第一個小數點後 Minor）**：`./scripts/bump-version.sh minor`（例：`1.0.45` → `1.1.0`）
     - **大規模整改／架構與 UI 重塑（第一位大版本號 Major）**：`./scripts/bump-version.sh major`（例：`1.x.y` → `2.0.0`）
-  - `CFBundleVersion`（`buildVersion`）永遠維持 `github.run_number` 單調遞增，`altsource/apps.json` 以 SemVer 數值排序，確保 BariStore / AltStore / SideStore 偵測更新零影響；若忘記更新 `VERSION`，CI 會自動遞增 `PATCH` 避免撞號。
+  - `CFBundleVersion` 必須大於上一版的 buildVersion。版本號與 build 編號都需在本機建置前設定。
 
 ---
 
@@ -365,7 +362,7 @@ xcodebuild build \
 
 ## 7. 任務狀態
 
-**v2.2.1**（commit `8595355`，build `71`）已發布。
+**v2.3.0**（build `72`）已發布。
 
 - **前版功能（`v2.2.0`）**：
   - 新增 RIFE v4.25 Lite 與 v4.26 Core ML 模型，保留 RIFE v4 Classic 與 LiquidInbetween，可分別指定預覽與匯出模型或自動選擇，新模型預設開啟快速補幀。
@@ -375,6 +372,7 @@ xcodebuild build \
   - BariStore / AltStore / SideStore 來源已同步至 `v2.2.0`（`altsource` 提交 `d497362`）。
 - **當前待辦**：
   - **M4 iPad Pro 實機驗收**：
+    - `v2.3.0`：BariStore 安裝與更新、合成長度及特效非線性滑桿。
     - `v2.2.1`：以既有預烘焙快取重設分離縮放，檢查藍框對齊。手動與自動儲存至相簿後確認可播放，另測拒絕授權。
     - `v2.2.0`：RIFE 四組模型補幀速度、快速補幀畫質／耗時、HDR 延伸動態範圍預覽與 Main 10 HLG 匯出顯示、匯出後直接儲存相簿。
     - `v2.1.0`：新建專案無「主背景圖層」、多圖層疊放上下順序與調整圖層效果、關鍵幀與時間線雙向磁吸高亮、範本套用選擇目標專案與圖層流程。

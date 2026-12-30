@@ -2,6 +2,42 @@
 
 專為 **AMV / Velocity / Reels / 卡點轉場** 打造的行動端合成與動態圖形（Motion Graphics）剪輯軟體。鎖定 **iOS 26.0 / iPadOS 26.0** 以上版本，直接吃滿 **Metal 4**、**Apple MetalFX**、**Apple Neural Engine（ANE）** 與 **Studio Cobalt** 深色介面，目標是在 iPhone 與 iPad 上提供接近桌面端 After Effects 的曲線控制、特效堆疊與高畫質輸出體驗。
 
+## 使用 BariStore 安裝 MotionFX
+
+MotionFX 需要 **iOS 26.0 或 iPadOS 26.0 以上**。已設定好 BariStore 的使用者可直接從第 2 步開始。
+
+### 1. 首次設定 BariStore
+
+在要安裝 MotionFX 的 iPhone 或 iPad 上，依照 [BariStore 官方安裝指南](https://barismd.github.io/BariStore/#install) 設定 a-Shell 和本機迴路 VPN，完成開發者模式、裝置配對與簽署設定。使用 iOS／iPadOS 26 時，請先依官方指南用電腦產生配對檔並匯入。
+
+### 2. 加入 MotionFX 官方來源
+
+複製下方完整網址。在 a-Shell 輸入 `baristore` 開啟商店，進入 **Options（選項）**，找到來源匯入功能，貼上網址並確認加入 **MotionFX Official Source**。
+
+```text
+https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json
+```
+
+也可以在 a-Shell 執行下列[開啟來源與 App 的指令](https://barismd.github.io/BariStore/links.html)，依畫面提示確認來源。
+
+```sh
+baristore open sourceapp https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json com.motionfx.editor
+```
+
+### 3. 安裝並開啟
+
+1. 在 BariStore 搜尋 **MotionFX**，確認來源是 **MotionFX Official Source**，App 識別碼為 `com.motionfx.editor`。
+2. 點 **Install（安裝）**，選擇已設定的 Apple ID 或簽署憑證，依系統提示確認安裝。
+3. 保持本機迴路 VPN 連線，讓 a-Shell 留在前景，直到安裝完成。回到主畫面開啟 MotionFX。
+
+### 更新版本與續簽
+
+- **更新版本**：在 BariStore 的 **My Apps** 查看可用更新，選擇 MotionFX 更新。若找不到新版，請先確認來源已啟用，再對照 [最新發布版本](https://github.com/joey971018yt/MotionFX/releases/latest)。
+- **續簽**：免費 Apple ID 的簽署效期為 7 天。請在到期前使用 **Refresh all** 續簽。續簽會保留目前版本，安裝新版仍需執行更新。
+- **手動安裝**：若來源暫時無法載入，可[下載最新未簽名 IPA](https://github.com/joey971018yt/MotionFX/releases/latest/download/MotionFX-unsigned.ipa)，再從 BariStore 匯入「檔案」中的 IPA 簽署安裝。
+
+更多說明請見 [BariStore 官方使用指南](https://github.com/barismd/BariStore#use)。
+
 ---
 
 ## 局部特效與顏色遮罩
@@ -56,8 +92,7 @@
 
 ## 開發環境說明
 
-- 目前工作區為 Linux 環境，適合進行架構設計、規格文件維護、純 Swift 核心套件邏輯與單元測試、以及 Metal Shader 程式碼撰寫與靜態審查。
-- iOS Release 建置與自動打包使用 **Apple Silicon `macos-26`（`arm64` / Xcode 26）**（維持最低部署門檻 **iOS 26.0 / iPadOS 26.0**），並依根目錄 `VERSION` 檔（**SemVer `MAJOR.MINOR.PATCH`**：大改版進第一位、新增少數功能進第二位、修復 Bug 進第三位）發布獨立版本號未簽章 `.ipa`，完整歷史版本與正確發布時間保留於 [GitHub Releases](https://github.com/joey971018yt/MotionFX/releases)（最新版本：[Releases Latest](https://github.com/joey971018yt/MotionFX/releases/latest)）。
+- 開發、測試與正式版打包一律使用本機 Mac 的 Xcode。GitHub Actions 在 Linux 執行靜態檢查、核對本機 IPA 的版本及 SHA-256，並發布至 [GitHub Releases](https://github.com/joey971018yt/MotionFX/releases)。詳見[建置及發布流程](docs/HANDOFF.md)。
 - **BariStore / SideStore / AltStore 自動更新來源（AltSource JSON）**：`https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json`（採用 SemVer 數值排序與單調遞增 `buildVersion`，保留歷史版本清單）。
 
 ---
