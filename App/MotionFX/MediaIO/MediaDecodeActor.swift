@@ -127,6 +127,7 @@ public actor MediaDecodeActor {
         let url: URL
         let asset: AVURLAsset
         var videoTrack: AVAssetTrack?
+        var videoBounds: ClosedRange<Double>?
         var durationSeconds: Double?
         var fps: Double?
         var width: Int?
@@ -350,22 +351,24 @@ public actor MediaDecodeActor {
         let token = generations[assetID, default: 0]
         try ensureActive(assetID: assetID, token: token)
 
-        let clampedSeconds = max(0.0, time.seconds)
-        let bucket = Self.quantize(seconds: clampedSeconds)
-        let key = FrameCacheKey(assetID: assetID, bucket: bucket)
-
-        if let hit = frameCache[key] {
-            touchLRU(key)
-            return hit
-        }
-
         let entry = assetEntry(for: assetID, url: url)
         let track = try await loadVideoTrack(for: entry, assetID: assetID, token: token)
         let durationSeconds = try await loadDurationSeconds(for: entry, assetID: assetID, token: token)
 
-        let safeTargetSeconds = durationSeconds > 0
-            ? min(clampedSeconds, max(0.0, durationSeconds - 0.001))
-            : clampedSeconds
+        // A movie can contain audio after the last picture. Keep the movie's
+        // timeline intact, but hold the last video frame for those requests.
+        let requested = max(0, time.seconds)
+        let safeTargetSeconds: Double
+        if let bounds = entry.videoBounds {
+            safeTargetSeconds = min(bounds.upperBound, max(bounds.lowerBound, requested))
+        } else {
+            safeTargetSeconds = durationSeconds > 0 ? min(requested, max(0, durationSeconds - 0.001)) : requested
+        }
+        let key = FrameCacheKey(assetID: assetID, bucket: Self.quantize(seconds: safeTargetSeconds))
+        if let hit = frameCache[key] {
+            touchLRU(key)
+            return hit
+        }
 
         let sampleBuffer = try nextSampleBuffer(
             assetID: assetID,
@@ -398,6 +401,19 @@ public actor MediaDecodeActor {
         guard let first = loadedTracks.first else {
             throw MediaDecodeError.noVideoTrack
         }
+        // Track ranges can include empty edits. Only sample between the first
+        // and last nonempty edits, in the asset's presentation time coordinates.
+        if let range = try? await first.load(.timeRange) {
+            let segments = (try? await first.load(.segments)) ?? []
+            let start = segments.first(where: { !$0.isEmpty })?.timeMapping.target.start ?? range.start
+            let end = segments.last(where: { !$0.isEmpty })?.timeMapping.target.end ?? range.end
+            if start.seconds.isFinite, end.seconds.isFinite, end.seconds > max(0, start.seconds) {
+                let lower = max(0, start.seconds)
+                // Reads use a 600 Hz timebase. Stay inside the half-open range after rounding.
+                entry.videoBounds = lower...max(lower, end.seconds - 1 / Double(Self.bucketTimescale))
+            }
+        }
+        try ensureActive(assetID: assetID, token: token)
         entry.videoTrack = first
         return first
     }
