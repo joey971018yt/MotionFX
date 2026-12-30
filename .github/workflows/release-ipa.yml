@@ -61,6 +61,7 @@ jobs:
           version = str(info.get("CFBundleShortVersionString") or "1.0.0")
           import json
           manifest = json.loads(pathlib.Path(".github/local-ipa.json").read_text())
+          assert version == manifest["version"]
           assert version == pathlib.Path("VERSION").read_text().strip()
           assert str(info["CFBundleVersion"]) == str(manifest["build"])
           assert info["CFBundleIdentifier"] == "com.motionfx.editor"
@@ -206,11 +207,11 @@ jobs:
           else
             if ! gh release create "$RELEASE_TAG" release_assets/*.ipa \
               -R "$GITHUB_REPOSITORY" \
-              --target "$TARGET" \
+              --target "$GITHUB_SHA" \
               "$LATEST_FLAG" \
               --title "$TITLE" \
               --notes-file release_notes.md; then
-              echo "DIAGNOSTIC: gh release create failed for $RELEASE_TAG (target=$TARGET, latest=$LATEST_FLAG)" >&2
+              echo "DIAGNOSTIC: gh release create failed for $RELEASE_TAG (target=$GITHUB_SHA, latest=$LATEST_FLAG)" >&2
               exit 1
             fi
           fi
