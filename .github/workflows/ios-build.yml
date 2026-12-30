@@ -26,11 +26,13 @@ jobs:
 
           catalog = pathlib.Path("Packages/EffectRegistry/Sources/EffectRegistry/BuiltinEffectCatalog.swift").read_text()
           catalog_ids = sorted(set(re.findall(r'id:\s*"([a-z]+\.[a-z0-9_]+)"', catalog)))
-          if len(catalog_ids) != 45:
-              sys.exit(f"Expected 45 catalog effect IDs, found {len(catalog_ids)}: {catalog_ids}")
+          if len(catalog_ids) != 46:
+              sys.exit(f"Expected 46 catalog effect IDs, found {len(catalog_ids)}: {catalog_ids}")
 
           ekp = pathlib.Path("App/MotionFX/RenderEngineMetal/Core/EffectKernelProtocol.swift").read_text()
           expected_ids = [i for i in catalog_ids if i != "time.optical_flow_retime"]
+          if len(expected_ids) != 45 or "key.color_mask" not in expected_ids:
+              sys.exit("Expected 45 GPU effects including key.color_mask")
           missing_ids = [i for i in expected_ids if f'"{i}"' not in ekp]
           if missing_ids:
               sys.exit(f"Missing effect kernel branches in EffectKernelProtocol.swift: {missing_ids}")
@@ -41,6 +43,8 @@ jobs:
           metal_kernels = set(re.findall(r'\bkernel\s+void\s+([a-zA-Z0-9_]+)\s*\(', metal_src))
           ra = pathlib.Path("App/MotionFX/RenderEngineMetal/Core/RenderActor.swift").read_text()
           referenced_kernels = set(re.findall(r'"([a-z0-9_]+_kernel)"', ekp + "\n" + ra))
+          if not {"color_mask_kernel", "effect_mask_blend_kernel"}.issubset(referenced_kernels):
+              sys.exit("Missing mask kernel dispatch")
           missing_kernels = sorted(referenced_kernels - metal_kernels)
           if missing_kernels:
               sys.exit(f"Referenced kernels missing in .metal files: {missing_kernels}")

@@ -203,13 +203,22 @@ public final class EditorStore {
 
     public var playheadTime: RationalTime
     public var isPlaying: Bool
-    var editingMask: MaskSelection?
+    var pickerTarget: ColorPickerTarget? {
+        didSet { sampleRequest = nil; samplePatch = []; pickedColor = nil }
+    }
+    var sampleRequest: CanvasSampleRequest?
+    var samplePatch: [RGBA] = []
+    var pickedColor: RGBA?
+    var editingMask: MaskSelection? {
+        didSet { if editingMask != nil { pickerTarget = nil } }
+    }
     var showsTransparency = false
 
     public var selectedLayerID: UUID? {
         didSet {
             if selectedLayerID != oldValue {
                 editingMask = nil
+                pickerTarget = nil
                 isActivelyRotating = false
                 activeAnchorSnapPoint = nil
             }

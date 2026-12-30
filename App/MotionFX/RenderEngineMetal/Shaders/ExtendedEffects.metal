@@ -521,3 +521,76 @@ kernel void effect_mask_blend_kernel(
     float coverage = p.hasMask ? float(mask.sample(s, uv).r) : 1.0f;
     result.write(mix(before.read(gid), after.read(gid), half(saturate(coverage * p.opacity))), gid);
 }
+
+struct ColorMaskParams {
+    float4 target, replacement;
+    float hue, saturation, brightness, softness, choke, despill, blend;
+    int space, mode, invert;
+};
+
+static inline float3 maskHSV(float3 c) {
+    float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
+    return float3(rgbToHsl(c).x, (hi-lo) / max(hi, 1e-5f), hi);
+}
+
+static inline float maskWeight(float delta, float tolerance, constant ColorMaskParams &p) {
+    float edge = saturate(tolerance - 0.25f * p.choke);
+    return 1.0f - smoothstep(edge, edge + max(1e-5f, p.softness), delta);
+}
+
+kernel void color_mask_kernel(
+    texture2d<half, access::read> inputTex [[texture(0)]],
+    texture2d<half, access::write> outputTex [[texture(1)]],
+    constant ColorMaskParams &p [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= outputTex.get_width() || gid.y >= outputTex.get_height()) return;
+    float4 src = float4(inputTex.read(gid));
+    float3 rgb = src.rgb / max(src.a, 1e-5f);
+    float3 pixel = linearToSrgb(saturate(rgb));
+    float3 target = linearToSrgb(saturate(p.target.rgb));
+    float m;
+    if (p.space == 0) {
+        float3 a = maskHSV(pixel), b = maskHSV(target);
+        float dh = abs(a.x - b.x);
+        float hue = b.y < 1e-4f ? 1.0f : maskWeight(2.0f * min(dh, 1.0f-dh), p.hue, p);
+        m = hue * maskWeight(abs(a.y-b.y), p.saturation, p) * maskWeight(abs(a.z-b.z), p.brightness, p);
+    } else {
+        float3 d = pixel - target;
+        float2 chroma = float2(dot(d, float3(-0.168736f, -0.331264f, 0.5f)),
+                               dot(d, float3(0.5f, -0.418688f, -0.081312f)));
+        m = maskWeight(p.space == 1 ? length(d) / sqrt(3.0f) : length(chroma), p.hue, p);
+    }
+    if (p.invert) m = 1.0f - m;
+    float lum = luminance(rgb);
+    float3 tint = p.target.rgb - luminance(p.target.rgb);
+    float spill = max(0.0f, dot(rgb - lum, tint) / max(dot(tint, tint), 1e-5f));
+    float3 clean = max(rgb - tint * spill * p.despill * 4.0f * m * (1.0f-m), 0.0f);
+    float4 result;
+    if (p.mode == 1) {
+        result = float4(mix(float3(lum), clean, m), 1.0f);
+    } else if (p.mode == 2) {
+        result = float4(float3(m), 1.0f);
+    } else if (p.mode == 3) {
+        float3 replacement = p.replacement.rgb * (lum / max(0.01f, luminance(p.replacement.rgb)));
+        result = float4(mix(clean, replacement, m * p.replacement.a), 1.0f);
+    } else {
+        result = float4(clean * m, m);
+    }
+    outputTex.write(half4(mix(src, result * src.a, p.blend)), gid);
+}
+
+// Read only the pre-effect neighborhood. The center nine samples drive the picker.
+kernel void picker_patch_kernel(
+    texture2d<half, access::read> source [[texture(0)]],
+    texture2d<half, access::write> patch [[texture(1)]],
+    constant float2 &uv [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= patch.get_width() || gid.y >= patch.get_height()) return;
+    int2 size = int2(source.get_width(), source.get_height());
+    int2 pos = clamp(int2(uv * float2(size)) + int2(gid) - 4, int2(0), size-1);
+    float4 src = float4(source.read(uint2(pos)));
+    float3 c = linearToSrgb(saturate(src.rgb / max(src.a, 1e-5f)));
+    patch.write(half4(half3(c), half(src.a)), gid);
+}

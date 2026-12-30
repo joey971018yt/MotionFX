@@ -2168,7 +2168,7 @@ private struct InspectorEffectParameterRow: View {
                 }
             )) {
                 ForEach(options, id: \.self) { opt in
-                    Text(opt).tag(opt)
+                    Text(effect.effectID == "key.color_mask" ? colorMaskLabel(opt) : opt).tag(opt)
                 }
             }
             .pickerStyle(.menu)
@@ -2366,21 +2366,31 @@ private struct InspectorEffectParameterRow: View {
                 curveComponent: .scalar,
                 isModified: isModified
             )
-            ColorPicker(descriptor.displayName, selection: Binding(
-                get: { Color(red: rgba.r, green: rgba.g, blue: rgba.b, opacity: rgba.a) },
-                set: { newColor in
-                    if let comps = newColor.cgColor?.components, comps.count >= 3 {
-                        let a = comps.count >= 4 ? Double(comps[3]) : 1.0
-                        store.updateEffectParameter(
-                            layerID: layer.id,
-                            effectID: effect.id,
-                            key: descriptor.key,
-                            value: .color(RGBA(r: Double(comps[0]), g: Double(comps[1]), b: Double(comps[2]), a: a))
-                        )
+            HStack {
+                ColorPicker(descriptor.displayName, selection: Binding(
+                    get: { Color(red: rgba.r, green: rgba.g, blue: rgba.b, opacity: rgba.a) },
+                    set: { newColor in
+                        if let comps = newColor.cgColor?.components, comps.count >= 3 {
+                            let a = comps.count >= 4 ? Double(comps[3]) : 1.0
+                            store.updateEffectParameter(
+                                layerID: layer.id,
+                                effectID: effect.id,
+                                key: descriptor.key,
+                                value: .color(RGBA(r: Double(comps[0]), g: Double(comps[1]), b: Double(comps[2]), a: a))
+                            )
+                        }
                     }
+                ))
+                .labelsHidden()
+                if effect.effectID == "key.color_mask" {
+                    let target = ColorPickerTarget(layerID: layer.id, effectID: effect.id, key: descriptor.key)
+                    StudioToolButton(title: "畫布取色", icon: "eyedropper", active: store.pickerTarget == target) {
+                        store.pause()
+                        store.editingMask = nil
+                        store.pickerTarget = store.pickerTarget == target ? nil : target
+                    }.disabled(layer.isLocked)
                 }
-            ))
-            .labelsHidden()
+            }
         }
 
     case .resource:
@@ -2404,6 +2414,11 @@ private struct InspectorEffectParameterRow: View {
             isEditingNumericText = false
             isNumericParamFieldFocused = false
         }
+    }
+
+    private func colorMaskLabel(_ value: String) -> String {
+        ["hsv": "HSV", "rgb": "RGB", "chroma": "色度", "alphaMask": "透明遮罩",
+         "colorIsolation": "局部留色", "mattePreview": "黑白遮罩檢視", "replaceTint": "目標色替換"][value] ?? value
     }
 
     private func commitInlineEffectParamValue(layerID: UUID, effectID: UUID, key: String) {

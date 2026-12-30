@@ -91,7 +91,8 @@ public actor RenderActor {
         allCompositions: [Composition] = [],
         lutTextures: [String: SendableTextureBox] = [:],
         lutDomains: [String: LUTDomain] = [:],
-        showTransparency: Bool = false
+        showTransparency: Bool = false,
+        sample: CanvasSampleRequest? = nil
     ) throws {
         let destTex = destination.texture
         let mvTex = motionVectors?.texture
@@ -123,6 +124,7 @@ public actor RenderActor {
             lutTextures: lutTextures,
             lutDomains: lutDomains
         )
+        if !snapshot.isExporting { ctx.sampleRequest = sample }
         var transientMaskTextures: [SendableTextureBox] = []
 
         let canvas = try renderComposition(
@@ -178,6 +180,25 @@ public actor RenderActor {
             output: destTex,
             colorSpace: colorSpace, checker: checker
         )
+
+        if let request = ctx.sampleRequest {
+            let patch = ctx.samplePatch
+            commandBuffer.addCompletedHandler { buffer in
+                var colors: [RGBA] = []
+                if let patch, buffer.status == .completed {
+                    var bytes = [UInt8](repeating: 0, count: 9 * 9 * 4)
+                    bytes.withUnsafeMutableBytes { raw in
+                        patch.texture.getBytes(raw.baseAddress!, bytesPerRow: 36,
+                                               from: MTLRegionMake2D(0, 0, 9, 9), mipmapLevel: 0)
+                    }
+                    for i in stride(from: 0, to: bytes.count, by: 4) {
+                        colors.append(RGBA(r: Double(bytes[i])/255, g: Double(bytes[i+1])/255,
+                                           b: Double(bytes[i+2])/255, a: Double(bytes[i+3])/255))
+                    }
+                }
+                Task { @MainActor [colors] in request.deliver(request.id, colors) }
+            }
+        }
 
         let boxedBorrowed = ctx.borrowedTextures.map { SendableTextureBox($0) }
         let retainedMasks = transientMaskTextures
@@ -319,7 +340,13 @@ public actor RenderActor {
         let frameStep = RationalTime.fromSeconds(1.0 / max(context.fps, 1.0))
         let prevTime = localTime - frameStep
 
-        for fx in layer.effects where fx.isEnabled {
+        for fx in layer.effects {
+            if let request = context.sampleRequest, request.target.layerID == layer.id,
+               request.target.effectID == fx.id, request.localTime == localTime {
+                let patch = try kernelRegistry.encodeSample(context: context, input: current, uv: request.uv)
+                context.samplePatch = patch
+            }
+            guard fx.isEnabled else { continue }
             let opacity = Float(min(1, max(0, fx.effectOpacity.evaluate(at: localTime) / 100)))
             if opacity == 0 { continue }
             let evaluated = EffectRegistry.shared.evaluate(instance: fx, at: localTime)

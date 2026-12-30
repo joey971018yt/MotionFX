@@ -11,6 +11,7 @@ import MetalKit
 @preconcurrency import Metal
 
 private struct MetalViewportRepresentable: UIViewRepresentable {
+    let sample: CanvasSampleRequest?
     let showTransparency: Bool
     let snapshot: CompositionSnapshot
     let allCompositions: [Composition]
@@ -63,6 +64,10 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         let sizeChanged =
             snapshot.composition.width != context.coordinator.snapshot.composition.width ||
             snapshot.composition.height != context.coordinator.snapshot.composition.height
+        if context.coordinator.sample?.id != sample?.id {
+            context.coordinator.sample = sample
+            context.coordinator.pendingReset = true
+        }
         if context.coordinator.checker != showTransparency {
             context.coordinator.checker = showTransparency
             context.coordinator.pendingReset = true
@@ -97,6 +102,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         var snapshot: CompositionSnapshot
         var allCompositions: [Composition]
         var assetURLs: [UUID: URL]
+        var sample: CanvasSampleRequest?
         var checker = false
         var pendingReset: Bool = false
         var mediaDecoder: MediaDecodeActor?
@@ -170,6 +176,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                 return
             }
 
+            let sampleRequest = sample
             let showChecker = checker
             let frameSnapshot = snapshot
             let frameCompositions = allCompositions
@@ -231,7 +238,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                         colorSpace: colorSpace,
                         allCompositions: frameCompositions,
                         lutTextures: lutTextures,
-                        lutDomains: lutDomains, showTransparency: showChecker
+                        lutDomains: lutDomains, showTransparency: showChecker, sample: sampleRequest
                     )
                     boxedDrawable.value.present()
                     self?.lastRenderedSnapshot = frameSnapshot
@@ -511,6 +518,7 @@ public struct MetalCanvasView: View {
         ZStack {
             #if canImport(UIKit) && canImport(MetalKit) && canImport(Metal)
             MetalViewportRepresentable(
+                sample: previewOnly ? nil : store.sampleRequest,
                 showTransparency: store.showsTransparency,
                 snapshot: snapshot,
                 allCompositions: compositions,
@@ -531,7 +539,10 @@ public struct MetalCanvasView: View {
             }
 
             // 可拖曳選取圖層或旋轉錨點的透明互動層（解鎖錨點時優先拖曳旋轉錨點並啟用九點磁吸）
-            if !previewOnly, editingMask, let selection = store.editingMask,
+            if !previewOnly, let target = store.pickerTarget, let layer = store.selectedLayer {
+                CanvasEyedropper(store: store, target: target, layer: layer,
+                                 mapping: CanvasMapping(store: store, layer: layer, size: size))
+            } else if !previewOnly, editingMask, let selection = store.editingMask,
                let layer = store.selectedLayer, let mask = selection.mask(in: layer), let g = mask.geometry {
                 CanvasMaskEditorOverlay(store: store, layer: layer, selection: selection, mask: mask,
                                         geometry: g, mapping: CanvasMapping(store: store, layer: layer, size: size))
@@ -549,7 +560,7 @@ public struct MetalCanvasView: View {
             }
 
             // 選取圖層真實世界空間外框與中心點
-            if !previewOnly, !editingMask, let layer = store.selectedLayer {
+            if !previewOnly, !editingMask, store.pickerTarget == nil, let layer = store.selectedLayer {
                 selectedLayerOverlay(layer: layer, size: size)
             }
 
@@ -559,7 +570,7 @@ public struct MetalCanvasView: View {
             }
 
             // 旋轉錨點疊層：僅於「解除錨點鎖定」或「正在旋轉」時顯示，且不隨畫面旋轉
-            if !previewOnly, !editingMask, let layer = store.selectedLayer,
+            if !previewOnly, !editingMask, store.pickerTarget == nil, let layer = store.selectedLayer,
                layer.type != .audio,
                (store.isAnchorPointUnlocked || store.isActivelyRotating) {
                 rotationAnchorOverlay(layer: layer, size: size)

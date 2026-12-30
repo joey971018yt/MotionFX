@@ -43,3 +43,18 @@ extension AnimatableProperty {
         }
     }
 }
+
+struct ColorPickerTarget: Equatable {
+    let layerID: UUID
+    let effectID: UUID
+    let key: String
+}
+
+public struct CanvasSampleRequest: Sendable {
+    let id = UUID()
+    let target: ColorPickerTarget
+    let uv: Vec2
+    let commit: Bool
+    let localTime: RationalTime
+    let deliver: @MainActor @Sendable (UUID, [RGBA]) -> Void
+}

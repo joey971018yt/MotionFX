@@ -74,7 +74,7 @@ final class EffectRegistryTests: XCTestCase {
 
     func testExpandedEffectParametersDefaultsAndLegacyEvaluation() {
         let registry = EffectRegistry.shared
-        XCTAssertEqual(BuiltinEffectCatalog.all.count, 45)
+        XCTAssertEqual(BuiltinEffectCatalog.all.count, 46)
 
         let expectedParams: [String: [String]] = [
             "distort.turbulent_displace": ["aspectRatio", "randomSeed"],
@@ -134,7 +134,7 @@ extension EffectRegistryTests {
             "Wave Warp": "distort.wave_warp", "Bulge": "distort.spherize",
             "Levels": "color.levels", "Tint": "color.tint", "Tritone": "color.tritone",
             "Mosaic": "stylize.mosaic", "Find Edges": "stylize.find_edges",
-            "Threshold": "stylize.threshold", "Luma Key": "key.luma",
+            "Color Range": "key.color_mask", "Threshold": "stylize.threshold", "Luma Key": "key.luma",
             "S_Glint": "fx.star_glint", "S_Rays": "fx.volumetric_rays",
             "S_ScanLines": "fx.crt_scanlines", "RGB Glitch": "fx.digital_glitch",
             "Universe VHS": "fx.vhs_tape", "Halation": "fx.film_halation",
@@ -178,5 +178,30 @@ extension EffectRegistryTests {
         XCTAssertEqual(mid.double("angle"), 3, accuracy: 1e-5)
         XCTAssertEqual(mid.string("points"), "4")
         XCTAssertEqual(registry.evaluate(instance: decoded, at: end).string("points"), "8")
+    }
+}
+
+extension EffectRegistryTests {
+    func testColorMaskModesAndDefaults() throws {
+        let registry = EffectRegistry.shared
+        var fx = try XCTUnwrap(registry.makeDefaultInstance(effectID: "key.color_mask"))
+        let params = registry.evaluate(instance: fx, at: .zero)
+        XCTAssertEqual(params.values.count, 12)
+        XCTAssertEqual(params.string("colorSpace"), "hsv")
+        XCTAssertEqual(params.string("outputMode"), "alphaMask")
+        XCTAssertFalse(params.bool("invert"))
+        XCTAssertEqual(params.double("hueTolerance"), 20)
+        XCTAssertEqual(params.double("satTolerance"), 35)
+        XCTAssertEqual(params.double("lumaTolerance"), 45)
+        XCTAssertEqual(params.double("softness"), 15)
+        XCTAssertEqual(params.double("blend"), 100)
+        for mode in ["alphaMask", "colorIsolation", "mattePreview", "replaceTint"] {
+            fx.parameters["outputMode"] = .init(staticValue: .enumIndex(mode))
+            fx.parameters["invert"] = .init(staticValue: .bool(true))
+            XCTAssertTrue(registry.validate(instance: fx).isEmpty)
+            let value = registry.evaluate(instance: fx, at: .zero)
+            XCTAssertTrue(value.bool("invert"))
+            XCTAssertEqual(value.string("outputMode"), mode)
+        }
     }
 }
