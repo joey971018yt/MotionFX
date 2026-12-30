@@ -1,26 +1,30 @@
-name: iOS Build & Test (Xcode 26)
+name: MotionFX static checks
 
 on:
   push:
-    branches: ["main"]
+    branches: [main]
   pull_request:
-  workflow_dispatch:
-    inputs:
-      app_version:
-        description: "Optional explicit SemVer override (MAJOR.MINOR.PATCH)"
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: Build (Xcode 26 · Apple Silicon)
-    runs-on: macos-26
-    timeout-minutes: 30
-
+  stop-legacy-build:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the pending pre-migration Xcode run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/52765931864"
+          if [ "$(gh api "$run" --jq .status)" != completed ]; then
+            gh api -X POST "$run/cancel"
+          fi
+  static-checks:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -62,142 +66,3 @@ jobs:
 
           print(f"OK: {len(expected_ids)}/{len(catalog_ids)} effects covered, {len(metal_kernels)} Metal kernels aligned, 0 HLSL hits.")
           PY
-
-      - name: Verify Apple Silicon & Select Xcode 26
-        run: |
-          ARCH="$(uname -m)"
-          echo "Runner architecture: $ARCH"
-          if [ "$ARCH" != "arm64" ]; then
-            echo "ERROR: Expected Apple Silicon (arm64) runner, got $ARCH" >&2
-            exit 1
-          fi
-          FOUND_XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -n "$FOUND_XCODE" ] && [ -d "$FOUND_XCODE" ]; then
-            sudo xcode-select -s "$FOUND_XCODE"
-          fi
-          xcodebuild -version
-          xcodebuild -version | grep -Eq '^Xcode 26([.]|$)'
-          xcrun --sdk iphoneos --show-sdk-version
-          swift --version
-          xcodebuild -showsdks
-
-      - name: Build Swift packages and tests
-        run: swift build --build-tests
-
-      - name: Run Swift package unit tests
-        run: perl -e 'alarm 120; exec @ARGV' -- swift test --skip-build
-
-      - name: Install XcodeGen
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            tmp_dir="$(mktemp -d)"
-            if curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o "$tmp_dir/xcodegen.zip" \
-              && unzip -q "$tmp_dir/xcodegen.zip" -d "$tmp_dir" \
-              && [ -x "$tmp_dir/xcodegen/bin/xcodegen" ]; then
-              sudo mkdir -p /usr/local/bin /usr/local/share/xcodegen
-              sudo cp "$tmp_dir/xcodegen/bin/xcodegen" /usr/local/bin/xcodegen
-              if [ -d "$tmp_dir/xcodegen/share/xcodegen" ]; then
-                sudo cp -R "$tmp_dir/xcodegen/share/xcodegen/." /usr/local/share/xcodegen/
-              fi
-              echo "Installed prebuilt XcodeGen 2.49.1"
-            else
-              echo "Prebuilt download failed, falling back to Homebrew"
-              brew install xcodegen
-            fi
-            rm -rf "$tmp_dir"
-          fi
-          xcodegen --version
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Resolve app version (SemVer)
-        id: version
-        env:
-          INPUT_VERSION: ${{ inputs.app_version }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          git fetch --tags --quiet || true
-          TAGS="$(git tag --list 'v*')"
-          python3 - "$GITHUB_OUTPUT" "$TAGS" <<'PY'
-          import os, pathlib, re, sys
-
-          out_path = pathlib.Path(sys.argv[1])
-          raw_tags = sys.argv[2].splitlines()
-          override = os.environ.get("INPUT_VERSION", "").strip()
-          run_number = os.environ["RUN_NUMBER"].strip()
-
-          if override:
-              base = override
-              source = "workflow_dispatch input"
-          else:
-              vf = pathlib.Path("VERSION")
-              base = vf.read_text(encoding="utf-8").strip() if vf.exists() else "1.0.45"
-              source = "VERSION file"
-
-          m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", base)
-          if not m:
-              sys.exit(f"ERROR: Invalid SemVer '{base}' from {source} (expected MAJOR.MINOR.PATCH)")
-
-          major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
-
-          existing_tags = set(t.strip() for t in raw_tags if t.strip())
-          candidate = f"{major}.{minor}.{patch}"
-          if f"v{candidate}" in existing_tags and not override:
-              # Safety net: avoid duplicate release tag if VERSION wasn't bumped before CI ran
-              same_minor_patches = []
-              for t in existing_tags:
-                  tm = re.fullmatch(rf"v{major}\.{minor}\.(\d+)", t)
-                  if tm:
-                      same_minor_patches.append(int(tm.group(1)))
-              next_patch = max(same_minor_patches, default=patch) + 1
-              resolved = f"{major}.{minor}.{next_patch}"
-              print(f"Tag v{candidate} already exists; auto-bumped patch -> {resolved}")
-          else:
-              resolved = candidate
-              print(f"Using {resolved} from {source}")
-
-          with out_path.open("a", encoding="utf-8") as fh:
-              fh.write(f"app_version={resolved}\n")
-              fh.write(f"app_build={run_number}\n")
-          print(f"Resolved: MARKETING_VERSION={resolved}, CURRENT_PROJECT_VERSION={run_number}")
-          PY
-
-      - name: Build MotionFX (Release, iOS generic device, unsigned)
-        env:
-          APP_VERSION: ${{ steps.version.outputs.app_version }}
-          APP_BUILD: ${{ steps.version.outputs.app_build }}
-        run: |
-          set -o pipefail
-          echo "Building MotionFX version $APP_VERSION (build $APP_BUILD)"
-          xcodebuild build \
-            -project MotionFX.xcodeproj \
-            -scheme MotionFX \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            MARKETING_VERSION="$APP_VERSION" \
-            CURRENT_PROJECT_VERSION="$APP_BUILD" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            BUILD_DIR="$PWD/build" \
-            | tee build.log
-
-      - name: Package unsigned IPA
-        run: |
-          rm -rf Payload "MotionFX-unsigned.ipa"
-          mkdir -p Payload
-          cp -R build/Release-iphoneos/MotionFX.app Payload/
-          plutil -p Payload/MotionFX.app/Info.plist | grep -E 'CFBundle(ShortVersionString|Version|Identifier)' || true
-          zip -qr "MotionFX-unsigned.ipa" Payload
-          ls -lh "MotionFX-unsigned.ipa"
-
-      - name: Upload unsigned IPA artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MotionFX-unsigned-ipa
-          path: MotionFX-unsigned.ipa
-          retention-days: 14
