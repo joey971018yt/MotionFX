@@ -6,7 +6,7 @@ import PresetArchive
 import FoundationNetworking
 #endif
 
-/// RIFE 模型校驗碼佔位設定結構，便於後續注入正式簽章的 SHA-256。
+/// RIFE 模型校驗碼設定結構。
 public struct RIFEModelChecksumConfig: Codable, Sendable, Equatable {
     public let sha256: String
     public let sourceDescription: String
@@ -17,6 +17,21 @@ public struct RIFEModelChecksumConfig: Codable, Sendable, Equatable {
         self.sha256 = sha256.lowercased()
         self.sourceDescription = sourceDescription
         self.isPlaceholder = isPlaceholder
+    }
+}
+
+/// `.mlpackage` 模型套件內的單一遠端檔案規格與校驗資訊。
+public struct RIFEModelFileSpec: Codable, Sendable, Equatable {
+    public let relativePath: String
+    public let url: URL
+    public let expectedBytes: Int64
+    public let sha256: String
+
+    public init(relativePath: String, url: URL, expectedBytes: Int64, sha256: String) {
+        self.relativePath = relativePath
+        self.url = url
+        self.expectedBytes = expectedBytes
+        self.sha256 = sha256.lowercased()
     }
 }
 
@@ -31,36 +46,81 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
     public var displayName: String {
         switch self {
         case .lite:
-            return "RIFE v4.15 Lite (FP16)"
+            return "RIFE Lite · 任意時間點 (FP16)"
         case .standard:
-            return "RIFE v4.6 Standard (FP16)"
+            return "RIFE v4 HD · 高畫質 (FP16)"
         }
     }
 
-    /// 佔位下載網址；正式上架時可透過 `RIFEModelManager` 的覆寫參數替換。
-    public var defaultDownloadURL: URL {
+    /// 固定 Commit 的 MIT 開源 Core ML FP16 `.mlpackage` 檔案清單（先下載中繼資料，最後下載權重）。
+    public var packageFiles: [RIFEModelFileSpec] {
         switch self {
         case .lite:
-            return URL(string: "https://models.motionfx.app/rife/rife-v4.15-lite-fp16.mlpackage.bin")!
+            let base = "https://huggingface.co/jc-builds/LiquidInbetween/resolve/0fb23af370a696afc505e3443cc69cd3ee63cf10/LiquidInbetweenNet.mlpackage"
+            return [
+                RIFEModelFileSpec(
+                    relativePath: "Manifest.json",
+                    url: URL(string: "\(base)/Manifest.json")!,
+                    expectedBytes: 617,
+                    sha256: "96ec596a79f9e1ef1c3df32a053173afbd0ec3bf0297339b55d2a5e6df7eb17a"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/model.mlmodel",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/model.mlmodel")!,
+                    expectedBytes: 191_434,
+                    sha256: "3e5b28063b63c4a923d7f0aba90a154a32e5876dd6e61018d3ab745e555b07f6"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/weights/weight.bin",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/weights/weight.bin")!,
+                    expectedBytes: 8_782_644,
+                    sha256: "0a9e61af9ce4ffba98235445b31d9ba552bfa20ae217c281c0982112ead31720"
+                )
+            ]
         case .standard:
-            return URL(string: "https://models.motionfx.app/rife/rife-v4.6-fp16.mlpackage.bin")!
+            let base = "https://huggingface.co/singletonstudio/RIFE-CoreML/resolve/da0950e975f962a56c84fdc45eb0c0dbe9e99dc0/RIFE.mlpackage"
+            return [
+                RIFEModelFileSpec(
+                    relativePath: "Manifest.json",
+                    url: URL(string: "\(base)/Manifest.json")!,
+                    expectedBytes: 617,
+                    sha256: "b79b502a7bbd15e22a48320b3aa09c843296a97864819d1b8ac64d053b3ca1bd"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/model.mlmodel",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/model.mlmodel")!,
+                    expectedBytes: 211_300,
+                    sha256: "ceace3a5b502618629d9956177113a32c21a78cd4d03a111f02ad70ff7b7b5c5"
+                ),
+                RIFEModelFileSpec(
+                    relativePath: "Data/com.apple.CoreML/weights/weight.bin",
+                    url: URL(string: "\(base)/Data/com.apple.CoreML/weights/weight.bin")!,
+                    expectedBytes: 4_585_780,
+                    sha256: "4847c4c54157488f95624570034a1e28fb9e0aa76a802ea13e536ae399220ff0"
+                )
+            ]
         }
     }
 
-    /// 預期 SHA-256 佔位設定（待正式模型權重發布後填入實值）。
+    /// 預設權重下載網址（保留相容 API；實際下載管線使用 `packageFiles` 完整組裝 `.mlpackage`）。
+    public var defaultDownloadURL: URL {
+        packageFiles.last!.url
+    }
+
+    /// 驗證後的 `.mlpackage` 目錄樹 SHA-256 摘要（與 `computeSHA256(at:)` 規則一致）。
     public var expectedSHA256: RIFEModelChecksumConfig {
         switch self {
         case .lite:
             return RIFEModelChecksumConfig(
-                sha256: String(repeating: "0", count: 64),
-                sourceDescription: "rife-v4.15-lite-fp16 placeholder checksum",
-                isPlaceholder: true
+                sha256: "595b9ec4cb53f2a24d2e5c912fab9e7b384d1531f39b80196d6ba0c5107c9fe1",
+                sourceDescription: "jc-builds/LiquidInbetween @ 0fb23af3 (MIT, Core ML FP16)",
+                isPlaceholder: false
             )
         case .standard:
             return RIFEModelChecksumConfig(
-                sha256: String(repeating: "0", count: 64),
-                sourceDescription: "rife-v4.6-fp16 placeholder checksum",
-                isPlaceholder: true
+                sha256: "e6c929a596f579bb6b3bc21e6b78eb11c8d1c03cfc75479bf56af3fdf0b5b713",
+                sourceDescription: "singletonstudio/RIFE-CoreML @ da0950e9 (MIT, Core ML FP16)",
+                isPlaceholder: false
             )
         }
     }
@@ -69,9 +129,9 @@ public enum RIFEModelVariant: String, CaseIterable, Codable, Sendable, Identifia
     public var approximateSizeBytes: Int64 {
         switch self {
         case .lite:
-            return 28 * 1024 * 1024 // 約 28 MB
+            return 8_974_695
         case .standard:
-            return 64 * 1024 * 1024 // 約 64 MB
+            return 4_797_697
         }
     }
 
@@ -129,6 +189,7 @@ public enum RIFEModelError: Error, Sendable, Equatable, LocalizedError {
     case checksumMismatch(expected: String, actual: String)
     case downloadAlreadyInProgress(RIFEModelVariant)
     case missingDownloadedFile
+    case invalidPackageFormat(String)
     case fileSystemError(String)
     case transportError(String)
     case cancelled
@@ -145,6 +206,8 @@ public enum RIFEModelError: Error, Sendable, Equatable, LocalizedError {
             return "模型 \(variant.displayName) 正在下載中"
         case .missingDownloadedFile:
             return "找不到已下載的模型暫存檔"
+        case .invalidPackageFormat(let message):
+            return "無效的模型套件格式：\(message)"
         case .fileSystemError(let message):
             return "模型檔案操作失敗：\(message)"
         case .transportError(let message):
@@ -162,21 +225,24 @@ private enum DownloadDelegateEvent: Sendable {
     case failed(RIFEModelError)
 }
 
-/// 執行緒安全的 `URLSessionDownloadDelegate` 橋接器，確保暫存檔於回呼結束前搬移。
+/// 執行緒安全的 `URLSessionDownloadDelegate` 橋接器，確保暫存檔於回呼結束前搬移且串流必然終止。
 private final class ModelDownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private let stagingDirectory: URL
     private let variant: RIFEModelVariant
+    private let fallbackExpectedBytes: Int64
     private let onEvent: @Sendable (DownloadDelegateEvent) -> Void
     private var hasFinished = false
 
     init(
         stagingDirectory: URL,
         variant: RIFEModelVariant,
+        fallbackExpectedBytes: Int64,
         onEvent: @escaping @Sendable (DownloadDelegateEvent) -> Void
     ) {
         self.stagingDirectory = stagingDirectory
         self.variant = variant
+        self.fallbackExpectedBytes = max(fallbackExpectedBytes, 1)
         self.onEvent = onEvent
         super.init()
     }
@@ -198,7 +264,7 @@ private final class ModelDownloadSessionDelegate: NSObject, URLSessionDownloadDe
     ) {
         let expected = totalBytesExpectedToWrite > 0
             ? totalBytesExpectedToWrite
-            : variant.approximateSizeBytes
+            : fallbackExpectedBytes
         onEvent(.progress(bytesWritten: totalBytesWritten, totalBytes: expected))
     }
 
@@ -237,12 +303,16 @@ private final class ModelDownloadSessionDelegate: NSObject, URLSessionDownloadDe
         task: URLSessionTask,
         didCompleteWithError error: (any Error)?
     ) {
-        guard let error, markFinished() else { return }
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
-            onEvent(.failed(.cancelled))
+        guard markFinished() else { return }
+        if let error {
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+                onEvent(.failed(.cancelled))
+            } else {
+                onEvent(.failed(.transportError(error.localizedDescription)))
+            }
         } else {
-            onEvent(.failed(.transportError(error.localizedDescription)))
+            onEvent(.failed(.missingDownloadedFile))
         }
     }
 }
@@ -251,11 +321,20 @@ private final class ModelDownloadSessionDelegate: NSObject, URLSessionDownloadDe
 public actor RIFEModelManager {
     public static let shared = RIFEModelManager()
 
+    private static let zipArchiveLimits = ArchiveSecurityLimits(
+        maxCompressedBytes: 256 * 1024 * 1024,
+        maxUncompressedBytes: 512 * 1024 * 1024,
+        maxFileCount: 500,
+        maxJSONFileBytes: 20 * 1024 * 1024
+    )
+
     private let modelsDirectory: URL
     private let stagingDirectory: URL
     private let downloadURLOverrides: [RIFEModelVariant: URL]
     private let checksumOverrides: [RIFEModelVariant: String]
 
+    private var activeVariants: Set<RIFEModelVariant> = []
+    private var cancelledVariants: Set<RIFEModelVariant> = []
     private var activeTasks: [RIFEModelVariant: URLSessionDownloadTask] = [:]
     private var activeSessions: [RIFEModelVariant: URLSession] = [:]
     private var lastErrors: [RIFEModelVariant: RIFEModelError] = [:]
@@ -286,20 +365,18 @@ public actor RIFEModelManager {
         modelsDirectory
     }
 
-    /// 檢查指定變體是否已完整安裝於本機。
+    /// 檢查指定變體是否已完整安裝於本機（必須為包含 `Manifest.json` 的有效 `.mlpackage` 目錄）。
     public func isInstalled(_ variant: RIFEModelVariant) -> Bool {
         modelURL(for: variant) != nil
     }
 
-    /// 回傳已安裝模型的本機路徑；未安裝時回傳 `nil`。
+    /// 回傳已安裝模型的本機路徑；未安裝或結構損毀時回傳 `nil`。
     public func modelURL(for variant: RIFEModelVariant) -> URL? {
         let url = modelsDirectory.appendingPathComponent(variant.packageFilename, isDirectory: true)
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+        guard Self.isValidMLPackageDirectory(at: url) else {
             return nil
         }
-        let size = Self.computePathSize(at: url)
-        return size > 0 ? url : nil
+        return url
     }
 
     /// 計算所有已安裝 RIFE 模型佔用之總位元組數。
@@ -322,13 +399,16 @@ public actor RIFEModelManager {
 
     /// 取消進行中的模型下載。
     public func cancelDownload(_ variant: RIFEModelVariant) {
+        if activeVariants.contains(variant) {
+            cancelledVariants.insert(variant)
+        }
         activeTasks[variant]?.cancel()
         activeTasks[variant] = nil
         activeSessions[variant]?.invalidateAndCancel()
         activeSessions[variant] = nil
     }
 
-    /// 刪除已安裝的模型與暫存殘檔。
+    /// 刪除已安裝的模型、編譯快取與暫存殘檔。
     public func deleteModel(_ variant: RIFEModelVariant) throws {
         cancelDownload(variant)
         let fm = FileManager.default
@@ -340,17 +420,11 @@ public actor RIFEModelManager {
                 throw RIFEModelError.fileSystemError(error.localizedDescription)
             }
         }
-        let compiledURL = modelsDirectory
-            .appendingPathComponent("Compiled", isDirectory: true)
-            .appendingPathComponent("\(variant.rawValue).mlmodelc", isDirectory: true)
-        if fm.fileExists(atPath: compiledURL.path) {
-            try? fm.removeItem(at: compiledURL)
-        }
+        removeCompiledCache(for: variant)
         lastErrors[variant] = nil
     }
 
     /// 對已安裝模型執行 SHA-256 完整性校驗。
-    /// 若設定仍為佔位值且未提供覆寫雜湊，仍會完成雜湊計算並確認檔案可讀取。
     public func verifyModelIntegrity(
         _ variant: RIFEModelVariant,
         expectedSHA256 overrideSHA256: String? = nil
@@ -364,13 +438,13 @@ public actor RIFEModelManager {
         return actualHash == expected
     }
 
-    /// 以 `URLSession` 下載模型、回傳進度串流，完成後進行 SHA-256 校驗與原子安裝。
+    /// 以 `URLSession` 下載模型（預設依 `packageFiles` 組裝 `.mlpackage`，或支援覆寫單一 `.zip` 網址），完成後進行 SHA-256 校驗與原子安裝。
     public func downloadModel(
         _ variant: RIFEModelVariant,
         from overrideURL: URL? = nil,
         expectedSHA256 overrideSHA256: String? = nil
     ) -> AsyncStream<ModelDownloadProgress> {
-        let resolvedURL = overrideURL ?? downloadURLOverrides[variant] ?? variant.defaultDownloadURL
+        let singleFileOverrideURL = overrideURL ?? downloadURLOverrides[variant]
         let expectedHash = resolveExpectedSHA256(for: variant, override: overrideSHA256)
         let stagingDir = self.stagingDirectory
 
@@ -378,7 +452,7 @@ public actor RIFEModelManager {
             Task {
                 await self.startDownloadPipeline(
                     variant: variant,
-                    url: resolvedURL,
+                    singleFileOverrideURL: singleFileOverrideURL,
                     expectedSHA256: expectedHash,
                     stagingDirectory: stagingDir,
                     continuation: continuation
@@ -387,83 +461,74 @@ public actor RIFEModelManager {
         }
     }
 
-    /// 供離線匯入或單元測試使用的本機安裝入口（同樣走 SHA-256 校驗與原子寫入）。
+    /// 供離線匯入或單元測試使用的本機安裝入口（支援 `.mlpackage` 目錄或 STORE-mode `.zip` 封裝，同樣走 SHA-256 校驗與原子寫入）。
     @discardableResult
     public func installLocalModel(
         _ variant: RIFEModelVariant,
         from sourceURL: URL,
         expectedSHA256 overrideSHA256: String? = nil
     ) throws -> URL {
-        let expectedHash = resolveExpectedSHA256(for: variant, override: overrideSHA256)
-        let actualHash = try Self.computeSHA256(at: sourceURL)
-        if let expectedHash, actualHash != expectedHash {
-            let err = RIFEModelError.checksumMismatch(expected: expectedHash, actual: actualHash)
+        let fm = FileManager.default
+        let tempRoot = stagingDirectory.appendingPathComponent("\(variant.rawValue)-local-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? fm.removeItem(at: tempRoot)
+        }
+
+        do {
+            try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+            let preparedURL = try Self.prepareInstallablePackage(from: sourceURL, stagingRoot: tempRoot)
+            let expectedHash = resolveExpectedSHA256(for: variant, override: overrideSHA256)
+            if let expectedHash {
+                let preparedHash = try Self.computeSHA256(at: preparedURL)
+                let matchedPrepared = (preparedHash == expectedHash)
+                let matchedArchive: Bool
+                if !matchedPrepared && preparedURL != sourceURL {
+                    matchedArchive = (try Self.computeSHA256(at: sourceURL)) == expectedHash
+                } else {
+                    matchedArchive = false
+                }
+                guard matchedPrepared || matchedArchive else {
+                    let err = RIFEModelError.checksumMismatch(expected: expectedHash, actual: preparedHash)
+                    lastErrors[variant] = err
+                    throw err
+                }
+            }
+            let installedURL = try atomicInstall(variant: variant, from: preparedURL)
+            lastErrors[variant] = nil
+            return installedURL
+        } catch let modelError as RIFEModelError {
+            lastErrors[variant] = modelError
+            throw modelError
+        } catch {
+            let err = RIFEModelError.fileSystemError(error.localizedDescription)
             lastErrors[variant] = err
             throw err
         }
-        let installedURL = try atomicInstall(variant: variant, from: sourceURL)
-        lastErrors[variant] = nil
-        return installedURL
     }
 
     // MARK: - 內部管線
 
     private func startDownloadPipeline(
         variant: RIFEModelVariant,
-        url: URL,
+        singleFileOverrideURL: URL?,
         expectedSHA256: String?,
         stagingDirectory: URL,
         continuation: AsyncStream<ModelDownloadProgress>.Continuation
     ) async {
-        guard activeTasks[variant] == nil else {
+        guard !activeVariants.contains(variant) else {
             lastErrors[variant] = .downloadAlreadyInProgress(variant)
             continuation.finish()
             return
         }
 
+        activeVariants.insert(variant)
+        cancelledVariants.remove(variant)
         lastErrors[variant] = nil
-        let initialTotal = variant.approximateSizeBytes
-        continuation.yield(
-            ModelDownloadProgress(
-                variant: variant,
-                bytesWritten: 0,
-                totalBytes: initialTotal,
-                fraction: 0.0
-            )
-        )
 
-        let eventStream = AsyncStream<DownloadDelegateEvent> { eventCont in
-            let delegate = ModelDownloadSessionDelegate(
-                stagingDirectory: stagingDirectory,
-                variant: variant
-            ) { event in
-                eventCont.yield(event)
-                switch event {
-                case .finished, .failed:
-                    eventCont.finish()
-                case .progress:
-                    break
-                }
-            }
-
-            let config = URLSessionConfiguration.default
-            #if canImport(Darwin)
-            config.waitsForConnectivity = true
-            #endif
-            let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-            let task = session.downloadTask(with: url)
-
-            self.registerActiveDownload(variant: variant, session: session, task: task)
-
-            eventCont.onTermination = { termination in
-                if case .cancelled = termination {
-                    Task {
-                        await self.cancelDownload(variant)
-                    }
-                }
-            }
-
-            task.resume()
+        defer {
+            cleanupActiveDownload(variant: variant)
+            activeVariants.remove(variant)
+            cancelledVariants.remove(variant)
         }
 
         continuation.onTermination = { termination in
@@ -474,68 +539,104 @@ public actor RIFEModelManager {
             }
         }
 
-        var stagedFileURL: URL?
-        var finalBytes: Int64 = 0
-
-        for await event in eventStream {
-            switch event {
-            case .progress(let written, let total):
-                let safeTotal = max(total, max(written, 1))
-                // 下載階段佔 0.0...0.9，保留 0.9...1.0 給校驗與原子安裝
-                let rawFraction = Double(written) / Double(safeTotal)
-                continuation.yield(
-                    ModelDownloadProgress(
-                        variant: variant,
-                        bytesWritten: written,
-                        totalBytes: safeTotal,
-                        fraction: min(max(rawFraction * 0.9, 0.0), 0.9)
-                    )
-                )
-            case .finished(let url, let total):
-                stagedFileURL = url
-                finalBytes = total
-            case .failed(let error):
-                lastErrors[variant] = error
-                cleanupActiveDownload(variant: variant)
-                continuation.finish()
-                return
-            }
+        if let singleFileOverrideURL {
+            await runSingleFileDownloadPipeline(
+                variant: variant,
+                url: singleFileOverrideURL,
+                expectedSHA256: expectedSHA256,
+                stagingDirectory: stagingDirectory,
+                continuation: continuation
+            )
+        } else {
+            await runPackageFilesDownloadPipeline(
+                variant: variant,
+                expectedSHA256: expectedSHA256,
+                stagingDirectory: stagingDirectory,
+                continuation: continuation
+            )
         }
 
-        cleanupActiveDownload(variant: variant)
+        continuation.finish()
+    }
 
-        guard let stagedURL = stagedFileURL else {
-            lastErrors[variant] = .missingDownloadedFile
-            continuation.finish()
+    private func runSingleFileDownloadPipeline(
+        variant: RIFEModelVariant,
+        url: URL,
+        expectedSHA256: String?,
+        stagingDirectory: URL,
+        continuation: AsyncStream<ModelDownloadProgress>.Continuation
+    ) async {
+        let initialTotal = max(variant.approximateSizeBytes, 1)
+        continuation.yield(
+            ModelDownloadProgress(
+                variant: variant,
+                bytesWritten: 0,
+                totalBytes: initialTotal,
+                fraction: 0.0
+            )
+        )
+
+        let downloadResult = await downloadSingleFile(
+            variant: variant,
+            url: url,
+            fallbackExpectedBytes: initialTotal,
+            stagingDirectory: stagingDirectory
+        ) { fileWritten, fileTotal in
+            let safeTotal = max(fileTotal, max(fileWritten, 1))
+            let rawFraction = Double(fileWritten) / Double(safeTotal)
+            continuation.yield(
+                ModelDownloadProgress(
+                    variant: variant,
+                    bytesWritten: fileWritten,
+                    totalBytes: safeTotal,
+                    fraction: min(max(rawFraction * 0.9, 0.0), 0.9)
+                )
+            )
+        }
+
+        let stagedURL: URL
+        let finalBytes: Int64
+        switch downloadResult {
+        case .success(let info):
+            stagedURL = info.url
+            finalBytes = info.bytes
+        case .failure(let error):
+            lastErrors[variant] = error
             return
         }
 
+        let fm = FileManager.default
+        let extractRoot = stagingDirectory.appendingPathComponent("\(variant.rawValue)-extract-\(UUID().uuidString)", isDirectory: true)
         defer {
-            try? FileManager.default.removeItem(at: stagedURL)
+            try? fm.removeItem(at: stagedURL)
+            try? fm.removeItem(at: extractRoot)
         }
 
-        // SHA-256 完整性校驗階段
         continuation.yield(
             ModelDownloadProgress(
                 variant: variant,
                 bytesWritten: finalBytes,
                 totalBytes: finalBytes,
-                fraction: 0.92,
+                fraction: 0.94,
                 isVerifying: true,
                 isComplete: false
             )
         )
 
         do {
-            let actualHash = try Self.computeSHA256(at: stagedURL)
-            if let expectedSHA256, actualHash != expectedSHA256 {
-                let err = RIFEModelError.checksumMismatch(expected: expectedSHA256, actual: actualHash)
-                lastErrors[variant] = err
-                continuation.finish()
-                return
+            try fm.createDirectory(at: extractRoot, withIntermediateDirectories: true)
+            let preparedURL = try Self.prepareInstallablePackage(from: stagedURL, stagingRoot: extractRoot)
+            if let expectedSHA256 {
+                let archiveHash = try Self.computeSHA256(at: stagedURL)
+                let matchedArchive = (archiveHash == expectedSHA256)
+                let preparedHash = matchedArchive ? archiveHash : (try Self.computeSHA256(at: preparedURL))
+                guard matchedArchive || preparedHash == expectedSHA256 else {
+                    lastErrors[variant] = .checksumMismatch(expected: expectedSHA256, actual: preparedHash)
+                    return
+                }
             }
 
-            _ = try atomicInstall(variant: variant, from: stagedURL)
+            _ = try atomicInstall(variant: variant, from: preparedURL)
             lastErrors[variant] = nil
             continuation.yield(
                 ModelDownloadProgress(
@@ -552,8 +653,220 @@ public actor RIFEModelManager {
         } catch {
             lastErrors[variant] = .fileSystemError(error.localizedDescription)
         }
+    }
 
-        continuation.finish()
+    private func runPackageFilesDownloadPipeline(
+        variant: RIFEModelVariant,
+        expectedSHA256: String?,
+        stagingDirectory: URL,
+        continuation: AsyncStream<ModelDownloadProgress>.Continuation
+    ) async {
+        let specs = variant.packageFiles
+        let totalExpected = max(specs.reduce(Int64(0)) { $0 + $1.expectedBytes }, 1)
+
+        continuation.yield(
+            ModelDownloadProgress(
+                variant: variant,
+                bytesWritten: 0,
+                totalBytes: totalExpected,
+                fraction: 0.0
+            )
+        )
+
+        let fm = FileManager.default
+        let stagingBundle = stagingDirectory.appendingPathComponent("\(variant.rawValue)-bundle-\(UUID().uuidString).mlpackage", isDirectory: true)
+        defer {
+            try? fm.removeItem(at: stagingBundle)
+        }
+
+        do {
+            try fm.createDirectory(at: stagingBundle, withIntermediateDirectories: true)
+        } catch {
+            lastErrors[variant] = .fileSystemError(error.localizedDescription)
+            return
+        }
+
+        var completedBytes: Int64 = 0
+
+        for spec in specs {
+            if cancelledVariants.contains(variant) {
+                lastErrors[variant] = .cancelled
+                return
+            }
+
+            do {
+                try ZipArchiveCodec.validateSafeRelativePath(spec.relativePath)
+            } catch {
+                lastErrors[variant] = .invalidPackageFormat("不安全的模型檔案路徑：\(spec.relativePath)")
+                return
+            }
+
+            let baseBytes = completedBytes
+            let result = await downloadSingleFile(
+                variant: variant,
+                url: spec.url,
+                fallbackExpectedBytes: max(spec.expectedBytes, 1),
+                stagingDirectory: stagingDirectory
+            ) { fileWritten, _ in
+                let aggregateWritten = min(baseBytes + fileWritten, totalExpected)
+                let fraction = min(max(Double(aggregateWritten) / Double(totalExpected) * 0.92, 0.0), 0.92)
+                continuation.yield(
+                    ModelDownloadProgress(
+                        variant: variant,
+                        bytesWritten: aggregateWritten,
+                        totalBytes: totalExpected,
+                        fraction: fraction
+                    )
+                )
+            }
+
+            let tempFileURL: URL
+            let actualBytes: Int64
+            switch result {
+            case .success(let info):
+                tempFileURL = info.url
+                actualBytes = info.bytes
+            case .failure(let error):
+                lastErrors[variant] = cancelledVariants.contains(variant) ? .cancelled : error
+                return
+            }
+
+            defer {
+                try? fm.removeItem(at: tempFileURL)
+            }
+
+            do {
+                let fileHash = try Self.computeSHA256(at: tempFileURL)
+                guard fileHash == spec.sha256 else {
+                    lastErrors[variant] = .checksumMismatch(expected: spec.sha256, actual: fileHash)
+                    return
+                }
+
+                let destFileURL = stagingBundle.appendingPathComponent(spec.relativePath, isDirectory: false)
+                try fm.createDirectory(at: destFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if fm.fileExists(atPath: destFileURL.path) {
+                    try fm.removeItem(at: destFileURL)
+                }
+                try fm.moveItem(at: tempFileURL, to: destFileURL)
+                completedBytes += actualBytes
+            } catch let modelError as RIFEModelError {
+                lastErrors[variant] = modelError
+                return
+            } catch {
+                lastErrors[variant] = .fileSystemError(error.localizedDescription)
+                return
+            }
+        }
+
+        if cancelledVariants.contains(variant) {
+            lastErrors[variant] = .cancelled
+            return
+        }
+
+        continuation.yield(
+            ModelDownloadProgress(
+                variant: variant,
+                bytesWritten: completedBytes,
+                totalBytes: max(totalExpected, completedBytes),
+                fraction: 0.94,
+                isVerifying: true,
+                isComplete: false
+            )
+        )
+
+        do {
+            guard Self.isValidMLPackageDirectory(at: stagingBundle) else {
+                lastErrors[variant] = .invalidPackageFormat("下載的模型套件缺少 Manifest.json")
+                return
+            }
+            if let expectedSHA256 {
+                let treeHash = try Self.computeSHA256(at: stagingBundle)
+                guard treeHash == expectedSHA256 else {
+                    lastErrors[variant] = .checksumMismatch(expected: expectedSHA256, actual: treeHash)
+                    return
+                }
+            }
+
+            _ = try atomicInstall(variant: variant, from: stagingBundle)
+            lastErrors[variant] = nil
+            continuation.yield(
+                ModelDownloadProgress(
+                    variant: variant,
+                    bytesWritten: completedBytes,
+                    totalBytes: max(completedBytes, totalExpected),
+                    fraction: 1.0,
+                    isVerifying: false,
+                    isComplete: true
+                )
+            )
+        } catch let modelError as RIFEModelError {
+            lastErrors[variant] = modelError
+        } catch {
+            lastErrors[variant] = .fileSystemError(error.localizedDescription)
+        }
+    }
+
+    private func downloadSingleFile(
+        variant: RIFEModelVariant,
+        url: URL,
+        fallbackExpectedBytes: Int64,
+        stagingDirectory: URL,
+        onProgress: @escaping @Sendable (Int64, Int64) -> Void
+    ) async -> Result<(url: URL, bytes: Int64), RIFEModelError> {
+        let eventStream = AsyncStream<DownloadDelegateEvent> { eventCont in
+            let delegate = ModelDownloadSessionDelegate(
+                stagingDirectory: stagingDirectory,
+                variant: variant,
+                fallbackExpectedBytes: fallbackExpectedBytes
+            ) { event in
+                eventCont.yield(event)
+                switch event {
+                case .finished, .failed:
+                    eventCont.finish()
+                case .progress:
+                    break
+                }
+            }
+
+            let config = URLSessionConfiguration.default
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.timeoutIntervalForRequest = 30
+            config.timeoutIntervalForResource = 300
+            #if canImport(Darwin)
+            config.waitsForConnectivity = false
+            #endif
+            let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+            var request = URLRequest(url: url)
+            request.setValue("MotionFX/2.0", forHTTPHeaderField: "User-Agent")
+            let task = session.downloadTask(with: request)
+
+            self.registerActiveDownload(variant: variant, session: session, task: task)
+
+            eventCont.onTermination = { termination in
+                if case .cancelled = termination {
+                    Task {
+                        await self.cancelDownload(variant)
+                    }
+                }
+            }
+
+            task.resume()
+        }
+
+        var outcome: Result<(url: URL, bytes: Int64), RIFEModelError> = .failure(.missingDownloadedFile)
+        for await event in eventStream {
+            switch event {
+            case .progress(let written, let total):
+                onProgress(written, total)
+            case .finished(let stagedURL, let total):
+                outcome = .success((stagedURL, total))
+            case .failed(let error):
+                outcome = .failure(error)
+            }
+        }
+
+        cleanupActiveDownload(variant: variant)
+        return outcome
     }
 
     private func registerActiveDownload(
@@ -571,6 +884,15 @@ public actor RIFEModelManager {
         activeSessions[variant] = nil
     }
 
+    private func removeCompiledCache(for variant: RIFEModelVariant) {
+        let compiledURL = modelsDirectory
+            .appendingPathComponent("Compiled", isDirectory: true)
+            .appendingPathComponent("\(variant.rawValue).mlmodelc", isDirectory: true)
+        if FileManager.default.fileExists(atPath: compiledURL.path) {
+            try? FileManager.default.removeItem(at: compiledURL)
+        }
+    }
+
     private func resolveExpectedSHA256(
         for variant: RIFEModelVariant,
         override: String?
@@ -585,7 +907,96 @@ public actor RIFEModelManager {
         return defaultConfig.isPlaceholder ? nil : defaultConfig.sha256
     }
 
-    /// 先寫入暫存目的地再原子替換 `ApplicationSupport/MLModels/<variant>.mlpackage`，避免中斷留下損毀檔案。
+    /// 驗證並將來源目錄或 STORE-mode `.zip` 封裝準備為有效的 `.mlpackage` 目錄。
+    private static func prepareInstallablePackage(from sourceURL: URL, stagingRoot: URL) throws -> URL {
+        let fm = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: sourceURL.path, isDirectory: &isDirectory) else {
+            throw RIFEModelError.missingDownloadedFile
+        }
+
+        if isDirectory.boolValue {
+            guard isValidMLPackageDirectory(at: sourceURL) else {
+                throw RIFEModelError.invalidPackageFormat("缺少 Manifest.json")
+            }
+            return sourceURL
+        }
+
+        let handle = try FileHandle(forReadingFrom: sourceURL)
+        let magic = (try? handle.read(upToCount: 4)) ?? Data()
+        try? handle.close()
+        let zipMagic: [UInt8] = [0x50, 0x4B, 0x03, 0x04]
+        guard Array(magic) == zipMagic else {
+            throw RIFEModelError.invalidPackageFormat("預期 .mlpackage 目錄或 .zip 封裝檔")
+        }
+
+        let data = try Data(contentsOf: sourceURL, options: .mappedIfSafe)
+        let entries: [ZipEntry]
+        do {
+            entries = try ZipArchiveCodec.decode(data: data, limits: zipArchiveLimits)
+        } catch {
+            throw RIFEModelError.invalidPackageFormat("\(error)")
+        }
+
+        guard !entries.isEmpty else {
+            throw RIFEModelError.invalidPackageFormat("壓縮檔內沒有檔案")
+        }
+
+        let topComponents = Set(entries.compactMap { $0.path.split(separator: "/").first.map(String.init) })
+        let stripPrefix: String?
+        if topComponents.count == 1,
+           let onlyTop = topComponents.first,
+           onlyTop.hasSuffix(".mlpackage"),
+           entries.allSatisfy({ $0.path.hasPrefix(onlyTop + "/") }) {
+            stripPrefix = onlyTop + "/"
+        } else {
+            stripPrefix = nil
+        }
+
+        let extractedDir = stagingRoot.appendingPathComponent("extracted.mlpackage", isDirectory: true)
+        if fm.fileExists(atPath: extractedDir.path) {
+            try fm.removeItem(at: extractedDir)
+        }
+        try fm.createDirectory(at: extractedDir, withIntermediateDirectories: true)
+
+        for entry in entries {
+            let relativePath: String
+            if let stripPrefix {
+                relativePath = String(entry.path.dropFirst(stripPrefix.count))
+            } else {
+                relativePath = entry.path
+            }
+            do {
+                try ZipArchiveCodec.validateSafeRelativePath(relativePath)
+            } catch {
+                throw RIFEModelError.invalidPackageFormat("不安全的壓縮檔路徑：\(entry.path)")
+            }
+            let targetFile = extractedDir.appendingPathComponent(relativePath, isDirectory: false)
+            try fm.createDirectory(at: targetFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try entry.data.write(to: targetFile, options: .atomic)
+        }
+
+        guard isValidMLPackageDirectory(at: extractedDir) else {
+            throw RIFEModelError.invalidPackageFormat("解壓後缺少 Manifest.json")
+        }
+        return extractedDir
+    }
+
+    private static func isValidMLPackageDirectory(at url: URL) -> Bool {
+        let fm = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return false
+        }
+        let manifestURL = url.appendingPathComponent("Manifest.json", isDirectory: false)
+        var manifestIsDir: ObjCBool = false
+        guard fm.fileExists(atPath: manifestURL.path, isDirectory: &manifestIsDir), !manifestIsDir.boolValue else {
+            return false
+        }
+        return computePathSize(at: url) > 0
+    }
+
+    /// 先寫入暫存目的地再原子替換 `ApplicationSupport/MLModels/<variant>.mlpackage`，同時清除過期的編譯快取。
     private func atomicInstall(variant: RIFEModelVariant, from sourceURL: URL) throws -> URL {
         let fm = FileManager.default
         do {
@@ -605,9 +1016,8 @@ public actor RIFEModelManager {
         }
 
         do {
-            var isDirectory: ObjCBool = false
-            guard fm.fileExists(atPath: sourceURL.path, isDirectory: &isDirectory) else {
-                throw RIFEModelError.missingDownloadedFile
+            guard Self.isValidMLPackageDirectory(at: sourceURL) else {
+                throw RIFEModelError.invalidPackageFormat("安裝來源缺少 Manifest.json")
             }
             if fm.fileExists(atPath: stagedInstallURL.path) {
                 try fm.removeItem(at: stagedInstallURL)
@@ -633,6 +1043,7 @@ public actor RIFEModelManager {
             } else {
                 try fm.moveItem(at: stagedInstallURL, to: destinationURL)
             }
+            removeCompiledCache(for: variant)
             return destinationURL
         } catch let modelError as RIFEModelError {
             throw modelError
@@ -642,7 +1053,7 @@ public actor RIFEModelManager {
     }
 
     /// 計算單一檔案或 `.mlpackage` 目錄樹之確定性 SHA-256。
-    private static func computeSHA256(at url: URL) throws -> String {
+    static func computeSHA256(at url: URL) throws -> String {
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else {

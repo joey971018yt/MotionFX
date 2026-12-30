@@ -297,8 +297,12 @@ jobs:
             git checkout --orphan altsource
           fi
 
+          gh api "repos/${GITHUB_REPOSITORY}/contents/App/MotionFX/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png?ref=${TARGET}" -H "Accept: application/vnd.github.raw" > ../app_icon_1024.png 2>/dev/null \
+            || gh api "repos/${GITHUB_REPOSITORY}/contents/App/MotionFX/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png?ref=main" -H "Accept: application/vnd.github.raw" > ../app_icon_1024.png 2>/dev/null \
+            || rm -f ../app_icon_1024.png
+
           python3 - <<'PY'
-          import datetime, json, os, pathlib, struct, zlib
+          import datetime, json, os, pathlib, shutil, struct, subprocess, zlib
 
           repo = os.environ["GITHUB_REPOSITORY"]
           owner = repo.split("/")[0]
@@ -316,9 +320,7 @@ jobs:
           summary = os.environ["SUMMARY"].strip()
           now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-          def make_icon_png(path: pathlib.Path, w: int = 256, h: int = 256) -> None:
-              if path.exists() and path.stat().st_size > 1000:
-                  return
+          def make_fallback_icon_png(path: pathlib.Path, w: int = 256, h: int = 256) -> None:
               rows = bytearray()
               cx, cy = w * 0.5, h * 0.5
               for y in range(h):
@@ -354,7 +356,35 @@ jobs:
               )
               path.write_bytes(png)
 
-          make_icon_png(pathlib.Path("icon.png"))
+          def refresh_icon_png(dst: pathlib.Path, src: pathlib.Path) -> None:
+              if src.exists() and src.stat().st_size > 1000:
+                  header = src.read_bytes()[:8]
+                  if header == b"\x89PNG\r\n\x1a\n":
+                      try:
+                          from PIL import Image
+                          im = Image.open(src).convert("RGB").resize((256, 256), Image.Resampling.LANCZOS)
+                          im.save(dst, format="PNG", optimize=True)
+                          print("Refreshed icon.png (256x256 PNG) via Pillow")
+                          return
+                      except Exception as exc:
+                          print(f"Pillow resize unavailable ({exc}), trying ImageMagick")
+                      try:
+                          subprocess.run(
+                              ["convert", str(src), "-resize", "256x256!", f"PNG24:{dst}"],
+                              check=True,
+                          )
+                          print("Refreshed icon.png (256x256 PNG) via ImageMagick")
+                          return
+                      except Exception as exc:
+                          print(f"ImageMagick resize unavailable ({exc}), copying original PNG")
+                      shutil.copyfile(src, dst)
+                      print("Refreshed icon.png by copying original AppIcon-1024.png")
+                      return
+              if not (dst.exists() and dst.stat().st_size > 1000):
+                  make_fallback_icon_png(dst)
+                  print("Generated fallback procedural icon.png")
+
+          refresh_icon_png(pathlib.Path("icon.png"), pathlib.Path("../app_icon_1024.png"))
 
           icon_url = f"https://raw.githubusercontent.com/{repo}/altsource/icon.png"
           download_url = f"https://github.com/{repo}/releases/download/{release_tag}/{filename}"

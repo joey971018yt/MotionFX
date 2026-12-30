@@ -14,6 +14,17 @@
 
 ---
 
+## [v2.0.1] - 2026-12-30
+- **發布時間**：待 CI 建置完成後更新 · **PR**：[#14](https://github.com/joey971018yt/MotionFX/pull/14) · **建置**：Xcode 26 (Apple Silicon `arm64`)
+- **Release**：[v2.0.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.1)
+
+### 修復與更新
+- **替換全新 MotionFX App Icon**：更新 `AppIcon-1024.png`（不透明 RGB 1024×1024 PNG），並修改發布流程使 BariStore / AltStore 來源圖示（`altsource/icon.png`）每次發布自動由真實 AppIcon 縮放同步。
+- **修復 RIFE 光流補幀模型下載卡在 0%**：將無效的佔位網址替換為固定 Commit 的 MIT 開源 Core ML FP16 RIFE 模型（`RIFE Lite · 任意時間點` 512×512 與 `RIFE v4 HD · 高畫質` 960×544／544×960），啟用逐檔與目錄樹 SHA-256 校驗、修正 `URLSession` 無限等待與錯誤回報（顯示連線中／位元組進度／校驗安裝中／重試），並支援 `.mlpackage` 目錄與 STORE-mode `.zip` 驗證安裝及動態 Core ML 推論（含無 `t` 輸入模型遞迴二分補幀）。
+- **修復時間軸「選取」多選模式點擊「取消」後工具列按鈕消失**：進入多選模式時備份目前選取的圖層與特效，取消多選時自動還原，並補齊無選取圖層時的 `TimelineNormalBar` 版面保護，避免只剩選取與時間軸縮放按鈕。
+
+---
+
 ## [v2.0.0] - 2026-12-30 (Build 51)
 - **發布時間**：2026-12-30 13:38 (UTC+8) · **PR**：[#13](https://github.com/joey971018yt/MotionFX/pull/13) · **Commit**：`5e8ede4` · **建置**：Xcode 26 (Apple Silicon `arm64`)
 - **Release**：[v2.0.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.0)

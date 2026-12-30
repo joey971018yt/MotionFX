@@ -144,6 +144,9 @@ public struct RIFEModelItem: Identifiable, Sendable, Equatable {
     public var downloadProgress: Double
     public var isDownloading: Bool
     public var installedSizeBytes: Int64
+    public var isVerifying: Bool
+    public var downloadedBytes: Int64
+    public var totalBytes: Int64
     public var errorMessage: String?
 
     public init(
@@ -156,6 +159,9 @@ public struct RIFEModelItem: Identifiable, Sendable, Equatable {
         downloadProgress: Double = 0,
         isDownloading: Bool = false,
         installedSizeBytes: Int64 = 0,
+        isVerifying: Bool = false,
+        downloadedBytes: Int64 = 0,
+        totalBytes: Int64 = 0,
         errorMessage: String? = nil
     ) {
         self.id = id
@@ -167,6 +173,9 @@ public struct RIFEModelItem: Identifiable, Sendable, Equatable {
         self.downloadProgress = downloadProgress
         self.isDownloading = isDownloading
         self.installedSizeBytes = installedSizeBytes
+        self.isVerifying = isVerifying
+        self.downloadedBytes = downloadedBytes
+        self.totalBytes = totalBytes
         self.errorMessage = errorMessage
     }
 }
@@ -258,10 +267,12 @@ public final class EditorStore {
 
     public var projects: [Project]
     public var isEditorPresented: Bool = false {
-        didSet { if !isEditorPresented { exitTimelineMultiSelectMode() } }
+        didSet { if !isEditorPresented { exitTimelineMultiSelectMode(restoreSelection: false) } }
     }
     public private(set) var isTimelineMultiSelectMode = false
     public private(set) var selectedLayerIDs: Set<UUID> = []
+    private var preMultiSelectLayerID: UUID?
+    private var preMultiSelectEffectID: UUID?
     private var speedBase: Layer?
     private var speedDuration: RationalTime = .zero
     private var compositionNavigationStack: [(id: UUID, time: RationalTime, layer: UUID)] = []
@@ -842,6 +853,9 @@ public final class EditorStore {
     }
 
     public func enterTimelineMultiSelectMode() {
+        guard !isTimelineMultiSelectMode else { return }
+        preMultiSelectLayerID = selectedLayerID
+        preMultiSelectEffectID = selectedEffectID
         pause()
         endSpeedEdit()
         clearSelectedTimelineKeyframes()
@@ -851,9 +865,27 @@ public final class EditorStore {
         isTimelineMultiSelectMode = true
     }
 
-    public func exitTimelineMultiSelectMode() {
+    public func exitTimelineMultiSelectMode(restoreSelection: Bool = true) {
+        let wasMultiSelect = isTimelineMultiSelectMode
+        let savedLayerID = preMultiSelectLayerID
+        let savedEffectID = preMultiSelectEffectID
         isTimelineMultiSelectMode = false
         selectedLayerIDs.removeAll()
+        preMultiSelectLayerID = nil
+        preMultiSelectEffectID = nil
+        guard wasMultiSelect, restoreSelection else { return }
+        if let savedLayerID,
+           let restored = activeComposition.layers.first(where: { $0.id == savedLayerID }) {
+            selectedLayerID = restored.id
+            if let savedEffectID, restored.effects.contains(where: { $0.id == savedEffectID }) {
+                selectedEffectID = savedEffectID
+            } else {
+                selectedEffectID = nil
+            }
+        } else if selectedLayerID == nil {
+            selectedLayerID = activeComposition.layers.first?.id
+            selectedEffectID = nil
+        }
     }
 
     public func toggleLayerMultiSelection(_ id: UUID) {
@@ -870,7 +902,7 @@ public final class EditorStore {
         document.mutate(label: "建立複合片段") { wrapper = $0.createCompoundClip(selected: ids) }
         guard let wrapper else { return }
         for id in ids { invalidatePrebakeUIState(for: id) }
-        exitTimelineMultiSelectMode()
+        exitTimelineMultiSelectMode(restoreSelection: false)
         documentRevision &+= 1
         selectedLayerID = wrapper
         selectedEffectID = nil
@@ -896,7 +928,7 @@ public final class EditorStore {
     private func navigate(_ id: UUID, time: RationalTime, selection: UUID?) {
         pause()
         endSpeedEdit()
-        exitTimelineMultiSelectMode()
+        exitTimelineMultiSelectMode(restoreSelection: false)
         document.activateComposition(id)
         documentRevision &+= 1
         clearSelectedTimelineKeyframes()
@@ -4478,6 +4510,7 @@ public final class EditorStore {
 
     public func openProject(_ target: Project) {
         pause()
+        exitTimelineMultiSelectMode(restoreSelection: false)
         autoSaveWorkItem?.cancel()
         audioAnalysisToken &+= 1
         audioAnalysisTask?.cancel()
@@ -4660,11 +4693,17 @@ public final class EditorStore {
             if installed {
                 rifeModels[idx].downloadProgress = 1.0
                 rifeModels[idx].isDownloading = false
+                rifeModels[idx].isVerifying = false
+                rifeModels[idx].downloadedBytes = 0
+                rifeModels[idx].totalBytes = 0
                 rifeModels[idx].sizeLabel = Self.formatByteCount(bytes > 0 ? bytes : variant.approximateSizeBytes)
                 rifeModels[idx].errorMessage = nil
             } else {
                 if !rifeModels[idx].isDownloading {
                     rifeModels[idx].downloadProgress = 0.0
+                    rifeModels[idx].isVerifying = false
+                    rifeModels[idx].downloadedBytes = 0
+                    rifeModels[idx].totalBytes = 0
                 }
                 rifeModels[idx].sizeLabel = Self.formatByteCount(variant.approximateSizeBytes)
                 if let err {
@@ -4686,6 +4725,9 @@ public final class EditorStore {
 
         rifeModels[idx].isDownloading = true
         rifeModels[idx].downloadProgress = 0.0
+        rifeModels[idx].isVerifying = false
+        rifeModels[idx].downloadedBytes = 0
+        rifeModels[idx].totalBytes = variant.approximateSizeBytes
         rifeModels[idx].errorMessage = nil
 
         modelDownloadTasks[id]?.cancel()
@@ -4699,6 +4741,9 @@ public final class EditorStore {
                     return
                 }
                 self.rifeModels[currentIdx].downloadProgress = progress.fraction
+                self.rifeModels[currentIdx].isVerifying = progress.isVerifying
+                self.rifeModels[currentIdx].downloadedBytes = progress.bytesWritten
+                self.rifeModels[currentIdx].totalBytes = progress.totalBytes
                 if progress.isComplete {
                     self.rifeModels[currentIdx].isDownloaded = true
                 }
@@ -4711,9 +4756,13 @@ public final class EditorStore {
             let err = await self.rifeModelManager.lastError(for: variant)
 
             self.rifeModels[finalIdx].isDownloading = false
+            self.rifeModels[finalIdx].isVerifying = false
+            self.rifeModels[finalIdx].downloadedBytes = 0
+            self.rifeModels[finalIdx].totalBytes = 0
             self.rifeModels[finalIdx].isDownloaded = installed
             self.rifeModels[finalIdx].installedSizeBytes = bytes
             if installed {
+                await FrameInterpolatorEngine.shared.invalidateLoadedModel(variant)
                 self.rifeModels[finalIdx].downloadProgress = 1.0
                 self.rifeModels[finalIdx].sizeLabel = Self.formatByteCount(bytes > 0 ? bytes : variant.approximateSizeBytes)
                 self.rifeModels[finalIdx].errorMessage = nil
@@ -4729,7 +4778,10 @@ public final class EditorStore {
         modelDownloadTasks[id] = nil
         if let idx = rifeModels.firstIndex(where: { $0.id == id }) {
             rifeModels[idx].isDownloading = false
+            rifeModels[idx].isVerifying = false
             rifeModels[idx].downloadProgress = 0.0
+            rifeModels[idx].downloadedBytes = 0
+            rifeModels[idx].totalBytes = 0
         }
         if let variant = RIFEModelVariant(rawValue: id) {
             Task { [rifeModelManager] in
@@ -4745,6 +4797,7 @@ public final class EditorStore {
             guard let self else { return }
             do {
                 try await self.rifeModelManager.deleteModel(variant)
+                await FrameInterpolatorEngine.shared.invalidateLoadedModel(variant)
                 await self.refreshRIFEModelStatuses()
             } catch {
                 if let idx = self.rifeModels.firstIndex(where: { $0.id == id }) {
@@ -5025,7 +5078,7 @@ public final class EditorStore {
         return String(format: "%02d:%02d.%02d", mins, secs, hundredths)
     }
 
-    private static func formatByteCount(_ bytes: Int64) -> String {
+    public static func formatByteCount(_ bytes: Int64) -> String {
         if bytes <= 0 { return "0 MB" }
         let mb = Double(bytes) / 1_000_000.0
         if mb < 1000.0 {
@@ -5053,9 +5106,9 @@ public final class EditorStore {
             let desc: String
             switch variant {
             case .lite:
-                desc = "輕量快速補幀模型，適合 Tier B 裝置與即時預烘焙。"
+                desc = "單次推論支援任意變速時間點 t（512×512），速度最快，適合短影音曲線變速與即時預覽。（MIT 開源）"
             case .standard:
-                desc = "高精準度光流補幀模型，適合 Tier A 裝置與 4K 輸出。"
+                desc = "高解析度 RIFE v4 光流補幀（960×544／544×960），細節更銳利，適合最終匯出。（MIT 開源）"
             }
             return RIFEModelItem(
                 id: variant.rawValue,

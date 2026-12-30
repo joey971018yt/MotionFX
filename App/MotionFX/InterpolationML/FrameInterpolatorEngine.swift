@@ -365,6 +365,7 @@ public actor FrameInterpolatorEngine {
     #if canImport(CoreML)
     private var loadedModel: MLModel?
     private var loadedVariant: RIFEModelVariant?
+    private var loadedModelModifiedDate: Date?
     #endif
 
     public init(
@@ -477,6 +478,18 @@ public actor FrameInterpolatorEngine {
         #if canImport(CoreML)
         loadedModel = nil
         loadedVariant = nil
+        loadedModelModifiedDate = nil
+        #endif
+    }
+
+    /// 清除指定變體（或全部）的記憶體模型快取，供刪除或重裝模型後強制重載。
+    public func invalidateLoadedModel(_ variant: RIFEModelVariant? = nil) {
+        #if canImport(CoreML)
+        if variant == nil || loadedVariant == variant {
+            loadedModel = nil
+            loadedVariant = nil
+            loadedModelModifiedDate = nil
+        }
         #endif
     }
 
@@ -676,38 +689,42 @@ public actor FrameInterpolatorEngine {
             )
         }
 
-        let input0 = (plan.width != srcW || plan.height != srcH)
-            ? try Self.resizeBilinear(frame0, toWidth: plan.width, height: plan.height)
-            : frame0
-        let input1 = (plan.width != srcW || plan.height != srcH)
-            ? try Self.resizeBilinear(frame1, toWidth: plan.width, height: plan.height)
-            : frame1
-
-        let provider = try buildRIFEInputProvider(
-            model: model,
-            frame0: input0,
-            frame1: input1,
-            fractionT: fractionT
-        )
-        let outputFeatures = try await model.prediction(from: provider)
-        let inferredBuffer = try extractOutputPixelBuffer(
-            from: outputFeatures,
-            width: plan.width,
-            height: plan.height
-        )
-        let finalBuffer = (plan.width != srcW || plan.height != srcH)
-            ? try Self.resizeBilinear(inferredBuffer, toWidth: srcW, height: srcH)
-            : inferredBuffer
-
-        return PixelBufferInterpolationResult(
-            pixelBuffer: finalBuffer,
-            diagnostics: InterpolationDiagnostics(
-                requestedMode: .rife,
-                effectiveMode: .rife,
-                sceneCutResult: cutResult,
-                inferencePlan: plan
+        do {
+            let inferredBuffer = try await runRIFEInference(
+                model: model,
+                frame0: frame0,
+                frame1: frame1,
+                fractionT: fractionT,
+                fallbackWidth: plan.width,
+                fallbackHeight: plan.height
             )
-        )
+            let inferredW = CVPixelBufferGetWidth(inferredBuffer)
+            let inferredH = CVPixelBufferGetHeight(inferredBuffer)
+            let finalBuffer = (inferredW != srcW || inferredH != srcH)
+                ? try Self.resizeBilinear(inferredBuffer, toWidth: srcW, height: srcH)
+                : inferredBuffer
+
+            return PixelBufferInterpolationResult(
+                pixelBuffer: finalBuffer,
+                diagnostics: InterpolationDiagnostics(
+                    requestedMode: .rife,
+                    effectiveMode: .rife,
+                    sceneCutResult: cutResult,
+                    inferencePlan: plan
+                )
+            )
+        } catch {
+            let fallback = try Self.blendPixelBuffers(frame0: frame0, frame1: frame1, fractionT: fractionT)
+            return PixelBufferInterpolationResult(
+                pixelBuffer: fallback,
+                diagnostics: InterpolationDiagnostics(
+                    requestedMode: .rife,
+                    effectiveMode: .frameBlend,
+                    sceneCutResult: cutResult,
+                    inferencePlan: plan
+                )
+            )
+        }
         #else
         let fallback = try Self.blendPixelBuffers(frame0: frame0, frame1: frame1, fractionT: fractionT)
         return PixelBufferInterpolationResult(
@@ -779,12 +796,24 @@ public actor FrameInterpolatorEngine {
     // MARK: - Core ML 輔助方法
 
     #if canImport(CoreML)
+    private enum RIFEMidpointSchema {
+        case image(firstKey: String, secondKey: String, width: Int, height: Int)
+        case multiArray(firstKey: String, secondKey: String, width: Int, height: Int, dataType: MLMultiArrayDataType)
+    }
+
     private func ensureModelLoaded(_ variant: RIFEModelVariant) async throws -> MLModel {
-        if let loadedModel, loadedVariant == variant {
-            return loadedModel
-        }
         guard let packageURL = await modelManager.modelURL(for: variant) else {
+            loadedModel = nil
+            loadedVariant = nil
+            loadedModelModifiedDate = nil
             throw InterpolationError.modelNotInstalled(variant)
+        }
+
+        let currentModDate = Self.packageModificationDate(at: packageURL)
+        if let loadedModel,
+           loadedVariant == variant,
+           loadedModelModifiedDate == currentModDate {
+            return loadedModel
         }
 
         let compiledURL: URL
@@ -795,7 +824,19 @@ public actor FrameInterpolatorEngine {
                 .appendingPathComponent("Compiled", isDirectory: true)
             let cachedCompiledURL = cacheRoot.appendingPathComponent("\(variant.rawValue).mlmodelc", isDirectory: true)
             let fm = FileManager.default
+            let cachedModDate = Self.fileModificationDate(at: cachedCompiledURL)
+            let cacheIsFresh: Bool
             if fm.fileExists(atPath: cachedCompiledURL.path) {
+                if let pkgDate = currentModDate, let cmpDate = cachedModDate {
+                    cacheIsFresh = cmpDate >= pkgDate
+                } else {
+                    cacheIsFresh = true
+                }
+            } else {
+                cacheIsFresh = false
+            }
+
+            if cacheIsFresh {
                 compiledURL = cachedCompiledURL
             } else {
                 do {
@@ -820,61 +861,301 @@ public actor FrameInterpolatorEngine {
             let model = try MLModel(contentsOf: compiledURL, configuration: configuration)
             self.loadedModel = model
             self.loadedVariant = variant
+            self.loadedModelModifiedDate = currentModDate
             return model
         } catch {
             throw InterpolationError.modelLoadFailed(error.localizedDescription)
         }
     }
 
-    private func buildRIFEInputProvider(
+    private func runRIFEInference(
         model: MLModel,
         frame0: CVPixelBuffer,
         frame1: CVPixelBuffer,
-        fractionT: Double
-    ) throws -> MLDictionaryFeatureProvider {
+        fractionT: Double,
+        fallbackWidth: Int,
+        fallbackHeight: Int
+    ) async throws -> CVPixelBuffer {
         let descriptions = model.modelDescription.inputDescriptionsByName
-        var dictionary: [String: Any] = [:]
-
         let imageKeys = descriptions
             .filter { $0.value.type == .image }
             .map(\.key)
             .sorted()
 
+        let srcW = CVPixelBufferGetWidth(frame0)
+        let srcH = CVPixelBufferGetHeight(frame0)
+        let clampedT = min(max(fractionT, 0.0), 1.0)
+
         if imageKeys.count >= 2 {
-            let firstKey = imageKeys.first(where: { $0.contains("0") || $0.lowercased().contains("prev") }) ?? imageKeys[0]
-            let secondKey = imageKeys.first(where: { $0 != firstKey }) ?? imageKeys[1]
-            dictionary[firstKey] = frame0
-            dictionary[secondKey] = frame1
-        } else {
-            dictionary["img0"] = frame0
-            dictionary["img1"] = frame1
-        }
+            let (firstKey, secondKey) = Self.pickFrameKeys(from: imageKeys)
+            let constraint = descriptions[firstKey]?.imageConstraint
+            let targetW = (constraint?.pixelsWide ?? 0) > 0 ? constraint!.pixelsWide : fallbackWidth
+            let targetH = (constraint?.pixelsHigh ?? 0) > 0 ? constraint!.pixelsHigh : fallbackHeight
 
-        if let timeEntry = descriptions.first(where: { key, desc in
-            let lower = key.lowercased()
-            return lower == "t" || lower.contains("time") || lower.contains("alpha") || desc.type == .multiArray
-        }) {
-            if timeEntry.value.type == .double {
-                dictionary[timeEntry.key] = fractionT
-            } else if timeEntry.value.type == .multiArray {
-                let dataType: MLMultiArrayDataType = timeEntry.value.multiArrayConstraint?.dataType == .float16
-                    ? .float16
-                    : .float32
-                let array = try MLMultiArray(shape: [1], dataType: dataType)
-                array[0] = NSNumber(value: Float(fractionT))
-                dictionary[timeEntry.key] = array
+            let input0 = (srcW != targetW || srcH != targetH)
+                ? try Self.resizeBilinear(frame0, toWidth: targetW, height: targetH)
+                : frame0
+            let input1 = (srcW != targetW || srcH != targetH)
+                ? try Self.resizeBilinear(frame1, toWidth: targetW, height: targetH)
+                : frame1
+
+            if let timeEntry = Self.findTimestepInput(in: descriptions, excluding: [firstKey, secondKey]) {
+                var dict: [String: Any] = [
+                    firstKey: input0,
+                    secondKey: input1
+                ]
+                dict[timeEntry.key] = try Self.makeTimestepFeatureValue(
+                    for: timeEntry.value,
+                    fractionT: clampedT
+                )
+                let provider = try MLDictionaryFeatureProvider(dictionary: dict)
+                let output = try await model.prediction(from: provider)
+                return try extractOutputPixelBuffer(from: output, width: targetW, height: targetH)
+            } else {
+                let schema = RIFEMidpointSchema.image(
+                    firstKey: firstKey,
+                    secondKey: secondKey,
+                    width: targetW,
+                    height: targetH
+                )
+                return try await inferRecursiveMidpoint(
+                    model: model,
+                    schema: schema,
+                    low: input0,
+                    high: input1,
+                    lowT: 0.0,
+                    highT: 1.0,
+                    targetT: clampedT,
+                    depth: 0,
+                    maxDepth: 3
+                )
             }
-        } else {
-            let array = try MLMultiArray(shape: [1], dataType: .float32)
-            array[0] = NSNumber(value: Float(fractionT))
-            dictionary["timestep"] = array
         }
 
-        do {
-            return try MLDictionaryFeatureProvider(dictionary: dictionary)
-        } catch {
-            throw InterpolationError.inferenceFailed(error.localizedDescription)
+        let tensorKeys = descriptions
+            .filter { _, desc in
+                desc.type == .multiArray && (desc.multiArrayConstraint?.shape.count ?? 0) >= 3
+            }
+            .map(\.key)
+            .sorted()
+
+        guard tensorKeys.count >= 2 else {
+            throw InterpolationError.inferenceFailed("模型輸入格式不支援：\(descriptions.keys.sorted())")
         }
+
+        let (firstKey, secondKey) = Self.pickFrameKeys(from: tensorKeys)
+        let firstDesc = descriptions[firstKey]
+        let (targetH, targetW) = Self.resolveCHWInputShape(
+            from: firstDesc?.multiArrayConstraint,
+            sourceWidth: srcW,
+            sourceHeight: srcH,
+            fallbackHeight: fallbackHeight,
+            fallbackWidth: fallbackWidth
+        )
+        let arrayDataType: MLMultiArrayDataType = firstDesc?.multiArrayConstraint?.dataType == .float16
+            ? .float16
+            : .float32
+
+        let input0 = (srcW != targetW || srcH != targetH || CVPixelBufferGetPixelFormatType(frame0) != kCVPixelFormatType_32BGRA)
+            ? try Self.resizeBilinear(frame0, toWidth: targetW, height: targetH)
+            : frame0
+        let input1 = (srcW != targetW || srcH != targetH || CVPixelBufferGetPixelFormatType(frame1) != kCVPixelFormatType_32BGRA)
+            ? try Self.resizeBilinear(frame1, toWidth: targetW, height: targetH)
+            : frame1
+
+        if let timeEntry = Self.findTimestepInput(in: descriptions, excluding: [firstKey, secondKey]) {
+            var dict: [String: Any] = [
+                firstKey: try Self.pixelBufferToCHWMultiArray(input0, height: targetH, width: targetW, dataType: arrayDataType),
+                secondKey: try Self.pixelBufferToCHWMultiArray(input1, height: targetH, width: targetW, dataType: arrayDataType)
+            ]
+            dict[timeEntry.key] = try Self.makeTimestepFeatureValue(
+                for: timeEntry.value,
+                fractionT: clampedT
+            )
+            let provider = try MLDictionaryFeatureProvider(dictionary: dict)
+            let output = try await model.prediction(from: provider)
+            return try extractOutputPixelBuffer(from: output, width: targetW, height: targetH)
+        } else {
+            let schema = RIFEMidpointSchema.multiArray(
+                firstKey: firstKey,
+                secondKey: secondKey,
+                width: targetW,
+                height: targetH,
+                dataType: arrayDataType
+            )
+            return try await inferRecursiveMidpoint(
+                model: model,
+                schema: schema,
+                low: input0,
+                high: input1,
+                lowT: 0.0,
+                highT: 1.0,
+                targetT: clampedT,
+                depth: 0,
+                maxDepth: 3
+            )
+        }
+    }
+
+    private func inferRecursiveMidpoint(
+        model: MLModel,
+        schema: RIFEMidpointSchema,
+        low: CVPixelBuffer,
+        high: CVPixelBuffer,
+        lowT: Double,
+        highT: Double,
+        targetT: Double,
+        depth: Int,
+        maxDepth: Int
+    ) async throws -> CVPixelBuffer {
+        if targetT <= lowT + 1e-3 { return low }
+        if targetT >= highT - 1e-3 { return high }
+
+        let mid = try await predictMidpoint(model: model, schema: schema, frame0: low, frame1: high)
+        let midT = (lowT + highT) * 0.5
+        if abs(targetT - midT) < 0.04 || depth >= maxDepth {
+            return mid
+        }
+        if targetT < midT {
+            return try await inferRecursiveMidpoint(
+                model: model,
+                schema: schema,
+                low: low,
+                high: mid,
+                lowT: lowT,
+                highT: midT,
+                targetT: targetT,
+                depth: depth + 1,
+                maxDepth: maxDepth
+            )
+        } else {
+            return try await inferRecursiveMidpoint(
+                model: model,
+                schema: schema,
+                low: mid,
+                high: high,
+                lowT: midT,
+                highT: highT,
+                targetT: targetT,
+                depth: depth + 1,
+                maxDepth: maxDepth
+            )
+        }
+    }
+
+    private func predictMidpoint(
+        model: MLModel,
+        schema: RIFEMidpointSchema,
+        frame0: CVPixelBuffer,
+        frame1: CVPixelBuffer
+    ) async throws -> CVPixelBuffer {
+        let dict: [String: Any]
+        let width: Int
+        let height: Int
+        switch schema {
+        case .image(let firstKey, let secondKey, let w, let h):
+            dict = [firstKey: frame0, secondKey: frame1]
+            width = w
+            height = h
+        case .multiArray(let firstKey, let secondKey, let w, let h, let dataType):
+            dict = [
+                firstKey: try Self.pixelBufferToCHWMultiArray(frame0, height: h, width: w, dataType: dataType),
+                secondKey: try Self.pixelBufferToCHWMultiArray(frame1, height: h, width: w, dataType: dataType)
+            ]
+            width = w
+            height = h
+        }
+        let provider = try MLDictionaryFeatureProvider(dictionary: dict)
+        let output = try await model.prediction(from: provider)
+        return try extractOutputPixelBuffer(from: output, width: width, height: height)
+    }
+
+    private nonisolated static func pickFrameKeys(from sortedKeys: [String]) -> (first: String, second: String) {
+        let firstKey = sortedKeys.first(where: { key in
+            let lower = key.lowercased()
+            return lower.contains("first") || lower.contains("0") || lower.contains("prev")
+        }) ?? sortedKeys[0]
+        let secondKey = sortedKeys.first(where: { $0 != firstKey }) ?? sortedKeys[1]
+        return (firstKey, secondKey)
+    }
+
+    private nonisolated static func findTimestepInput(
+        in descriptions: [String: MLFeatureDescription],
+        excluding excludedKeys: Set<String>
+    ) -> (key: String, value: MLFeatureDescription)? {
+        descriptions.first(where: { key, _ in
+            guard !excludedKeys.contains(key) else { return false }
+            let lower = key.lowercased()
+            return lower == "t" || lower.contains("time") || lower.contains("alpha")
+        })
+    }
+
+    private nonisolated static func makeTimestepFeatureValue(
+        for description: MLFeatureDescription,
+        fractionT: Double
+    ) throws -> Any {
+        if description.type == .double {
+            return fractionT
+        }
+        let constraint = description.multiArrayConstraint
+        let dataType: MLMultiArrayDataType = constraint?.dataType == .float16 ? .float16 : .float32
+        let rawShape = constraint?.shape.map { max(1, $0.intValue) } ?? []
+        let shape = rawShape.isEmpty ? [1] : rawShape
+        let array = try MLMultiArray(shape: shape.map { NSNumber(value: $0) }, dataType: dataType)
+        array[0] = NSNumber(value: Float(fractionT))
+        return array
+    }
+
+    private nonisolated static func resolveCHWInputShape(
+        from constraint: MLMultiArrayConstraint?,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        fallbackHeight: Int,
+        fallbackWidth: Int
+    ) -> (height: Int, width: Int) {
+        guard let constraint else {
+            return (fallbackHeight, fallbackWidth)
+        }
+        let srcIsLandscape = sourceWidth >= sourceHeight
+        let srcAspect = Double(max(1, sourceWidth)) / Double(max(1, sourceHeight))
+
+        let enumerated4D: [(h: Int, w: Int)] = constraint.shapeConstraint.enumeratedShapes.compactMap { shape in
+            guard shape.count == 4 else { return nil }
+            let h = shape[2].intValue
+            let w = shape[3].intValue
+            return (h > 0 && w > 0) ? (h, w) : nil
+        }
+
+        if !enumerated4D.isEmpty {
+            let sameOrientation = enumerated4D.filter { ($0.w >= $0.h) == srcIsLandscape }
+            let candidates = sameOrientation.isEmpty ? enumerated4D : sameOrientation
+            if let best = candidates.min(by: { lhs, rhs in
+                let lhsAspect = Double(lhs.w) / Double(lhs.h)
+                let rhsAspect = Double(rhs.w) / Double(rhs.h)
+                return abs(lhsAspect - srcAspect) < abs(rhsAspect - srcAspect)
+            }) {
+                return best
+            }
+        }
+
+        let defaultShape = constraint.shape.map(\.intValue)
+        if defaultShape.count == 4, defaultShape[2] > 0, defaultShape[3] > 0 {
+            return (defaultShape[2], defaultShape[3])
+        }
+        if defaultShape.count == 3, defaultShape[1] > 0, defaultShape[2] > 0 {
+            return (defaultShape[1], defaultShape[2])
+        }
+        return (fallbackHeight, fallbackWidth)
+    }
+
+    private nonisolated static func packageModificationDate(at packageURL: URL) -> Date? {
+        let manifestURL = packageURL.appendingPathComponent("Manifest.json", isDirectory: false)
+        return fileModificationDate(at: manifestURL) ?? fileModificationDate(at: packageURL)
+    }
+
+    private nonisolated static func fileModificationDate(at url: URL) -> Date? {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+        return values?.contentModificationDate
     }
 
     private func extractOutputPixelBuffer(
@@ -896,7 +1177,55 @@ public actor FrameInterpolatorEngine {
         throw InterpolationError.inferenceFailed("模型未輸出有效之影像特徵")
     }
 
-    private static func pixelBuffer(
+    nonisolated static func pixelBufferToCHWMultiArray(
+        _ buffer: CVPixelBuffer,
+        height: Int,
+        width: Int,
+        dataType: MLMultiArrayDataType = .float32
+    ) throws -> MLMultiArray {
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        guard format == kCVPixelFormatType_32BGRA else {
+            throw InterpolationError.unsupportedPixelFormat("CHW 張量轉換僅支援 32BGRA（收到 \(format)）")
+        }
+        let array = try MLMultiArray(
+            shape: [1, 3, NSNumber(value: height), NSNumber(value: width)],
+            dataType: dataType
+        )
+        let strides = array.strides.map(\.intValue)
+        guard strides.count == 4 else {
+            throw InterpolationError.inferenceFailed("無效的輸入張量步幅：\(strides)")
+        }
+        let cStride = strides[1]
+        let hStride = strides[2]
+        let wStride = strides[3]
+
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else {
+            throw InterpolationError.pixelBufferCreationFailed
+        }
+        let rowStride = CVPixelBufferGetBytesPerRow(buffer)
+        let inv255: Float = 1.0 / 255.0
+
+        for y in 0..<height {
+            let rowPtr = base.advanced(by: y * rowStride).assumingMemoryBound(to: UInt8.self)
+            let yOffset = y * hStride
+            for x in 0..<width {
+                let px = x * 4
+                let b = Float(rowPtr[px + 0]) * inv255
+                let g = Float(rowPtr[px + 1]) * inv255
+                let r = Float(rowPtr[px + 2]) * inv255
+                let xOffset = x * wStride
+                writeNormalizedFloat(r, to: array, index: 0 * cStride + yOffset + xOffset)
+                writeNormalizedFloat(g, to: array, index: 1 * cStride + yOffset + xOffset)
+                writeNormalizedFloat(b, to: array, index: 2 * cStride + yOffset + xOffset)
+            }
+        }
+        return array
+    }
+
+    nonisolated static func pixelBuffer(
         from array: MLMultiArray,
         width: Int,
         height: Int
@@ -940,7 +1269,24 @@ public actor FrameInterpolatorEngine {
         return buffer
     }
 
-    private static func readNormalizedFloat(from array: MLMultiArray, index: Int) -> Float {
+    private nonisolated static func writeNormalizedFloat(_ value: Float, to array: MLMultiArray, index: Int) {
+        switch array.dataType {
+        case .float32:
+            array.dataPointer.assumingMemoryBound(to: Float.self)[index] = value
+        case .double:
+            array.dataPointer.assumingMemoryBound(to: Double.self)[index] = Double(value)
+        case .float16:
+            #if arch(arm64)
+            array.dataPointer.assumingMemoryBound(to: Float16.self)[index] = Float16(value)
+            #else
+            array[index] = NSNumber(value: value)
+            #endif
+        default:
+            array[index] = NSNumber(value: value)
+        }
+    }
+
+    private nonisolated static func readNormalizedFloat(from array: MLMultiArray, index: Int) -> Float {
         switch array.dataType {
         case .float32:
             return array.dataPointer.assumingMemoryBound(to: Float.self)[index]
