@@ -132,7 +132,7 @@ jobs:
             "Direct unsigned \`.ipa\` build **v${APP_VERSION}** (build \`${APP_BUILD}\`) from verified Xcode 26 (Apple Silicon) CI Run ${RUN_ID} (commit \`${SHORT_SHA}\`)." \
             "" \
             "- \`MotionFX-unsigned.ipa\`: built with Xcode 26 on Apple Silicon arm64 (compatible with iOS/iPadOS 26.0+ and 27)" \
-            "- 變速專欄支援線性倍率、七組簡易曲線與專業時間重映射。新增裁切區間倒放、多選建立複合片段及巢狀音軌匯出。" \
+            "- 修正專業速度曲線負倍率定格。負速起步從裁切尾倒放，抵達邊界後切換方向會立即移動。" \
             "- SHA-256: \`${IPA_SHA256}\`" \
             "- BariStore / AltStore / SideStore auto-update source: \`https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/altsource/apps.json\`" \
             "" \
@@ -279,7 +279,7 @@ jobs:
                               "version": version,
                               "buildVersion": build,
                               "date": now_iso,
-                              "localizedDescription": f"新增線性與雙模式曲線變速、裁切區間倒放和複合片段。Xcode 26 (Apple Silicon) 自動建置更新 v{version}（build {build}，commit {short_sha}，CI Run {run_id}）。",
+                              "localizedDescription": f"修正專業曲線負倍率倒放及切換方向時的定格問題。Xcode 26 (Apple Silicon) 自動建置更新 v{version}（build {build}，commit {short_sha}，CI Run {run_id}）。",
                               "downloadURL": download_url,
                               "size": size,
                               "sha256": sha256,

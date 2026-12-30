@@ -76,11 +76,13 @@ public struct BakeCacheKeyInput: Sendable, Equatable {
         let durNorm = timeRange.duration.normalized()
         let thresholdFormatted = String(format: "%.4f", min(max(sceneCutThreshold, 0.0), 1.0))
 
+        // Old professional bakes may contain a frozen frame for a negative ramp.
+        let version = timeRemap?.mode == .speedRamp && timeRemap?.isSimple == false ? "signed-v2:" : ""
         let payload = [
             "asset=\(assetID.uuidString.lowercased())",
             "start=\(startNorm.value)/\(startNorm.timescale)",
             "dur=\(durNorm.value)/\(durNorm.timescale)",
-            "remap=\(remapCanonical)",
+            "remap=\(version)\(remapCanonical)",
             "mode=\(mode.rawValue)",
             "variant=\(variant.rawValue)",
             "threshold=\(thresholdFormatted)",

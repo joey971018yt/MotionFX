@@ -101,6 +101,93 @@ final class ClipTimingTests: XCTestCase {
         }
     }
 
+    func testProfessionalNegativeSpeedStartsAtTrimTail() {
+        for audio in [false, true] {
+            var layer = clip(audio)
+            layer.applyTrack(.init(mode: .speedRamp, speedPoints: [
+                SpeedPoint(outputTime: .fromSeconds(4), speed: -1),
+                SpeedPoint(outputTime: .fromSeconds(10), speed: -1)
+            ]))
+            let map = ClipTimeMap(layer, duration: 20)
+            // Deliberately seek out of order, as preview scrubbing and export do.
+            for t in [7.0, 10, 4, 5.25, 6, 8] {
+                let sample = map.sample(at: t, fps: 24)
+                XCTAssertEqual(sample.sourceTime, 12 - t, accuracy: 1e-6)
+                XCTAssertEqual(sample.sourceFrameIndex0, Int((12 - t) * 24))
+                XCTAssertEqual(sample.instantSpeed, -1)
+            }
+            layer.isReversed = true
+            let mirrored = ClipTimeMap(layer, duration: 20)
+            XCTAssertEqual(mirrored.source(at: 4), 2, accuracy: 1e-6)
+            XCTAssertEqual(mirrored.source(at: 7), 5, accuracy: 1e-6)
+            XCTAssertEqual(mirrored.source(at: 10), 8, accuracy: 1e-6)
+        }
+    }
+
+    func testProfessionalNegativeToPositiveTurnsWithoutJumping() {
+        var layer = clip()
+        layer.applyTrack(.init(mode: .speedRamp, speedPoints: [
+            SpeedPoint(outputTime: .fromSeconds(4), speed: -1),
+            SpeedPoint(outputTime: .fromSeconds(7), speed: 0),
+            SpeedPoint(outputTime: .fromSeconds(10), speed: 1)
+        ]))
+        let map = ClipTimeMap(layer, duration: 20)
+        XCTAssertEqual(map.source(at: 4), 8, accuracy: 1e-6)
+        XCTAssertEqual(map.source(at: 7), 6.5, accuracy: 1e-6)
+        XCTAssertEqual(map.source(at: 10), 8, accuracy: 1e-6)
+        for i in 1...180 {
+            let dt = Double(i) / 60
+            XCTAssertEqual(map.source(at: 7 - dt), map.source(at: 7 + dt), accuracy: 1e-5)
+            XCTAssertLessThanOrEqual(map.source(at: 7 + dt) - map.source(at: 7 + dt - 1.0 / 60), 0.017)
+        }
+    }
+
+    func testProfessionalHoldThenNegativeSpeed() {
+        var layer = clip()
+        layer.applyTrack(.init(mode: .speedRamp, speedPoints: [
+            SpeedPoint(outputTime: .fromSeconds(4), speed: 0),
+            SpeedPoint(outputTime: .fromSeconds(5), speed: 0),
+            SpeedPoint(outputTime: .fromSeconds(7), speed: -0.5)
+        ]))
+        let map = ClipTimeMap(layer, duration: 20)
+        XCTAssertEqual(map.source(at: 4), 8, accuracy: 1e-6)
+        XCTAssertEqual(map.source(at: 5), 8, accuracy: 1e-6)
+        XCTAssertEqual(map.source(at: 7), 7.5, accuracy: 1e-6)
+        XCTAssertEqual(map.source(at: 9), 6.5, accuracy: 1e-6)
+        layer.timeRemap?.speedPoints[2].speed = 0
+        let held = ClipTimeMap(layer, duration: 20)
+        XCTAssertEqual(held.source(at: 4), 2)
+        XCTAssertEqual(held.source(at: 9), 2)
+    }
+
+    func testProfessionalDirectionChangesReleaseBothTrimLimits() {
+        for sign in [1.0, -1.0] {
+            var layer = clip()
+            layer.applyTrack(.init(mode: .speedRamp, speedPoints: [
+                SpeedPoint(outputTime: .fromSeconds(4), speed: sign * 2),
+                SpeedPoint(outputTime: .fromSeconds(8), speed: sign * 2),
+                SpeedPoint(outputTime: .fromSeconds(9), speed: -sign * 2)
+            ]))
+            let map = ClipTimeMap(layer, duration: 20)
+            let edge = sign > 0 ? 8.0 : 2.0
+            XCTAssertEqual(map.source(at: 8.5), edge, accuracy: 1e-6)
+            XCTAssertGreaterThan(sign * (edge - map.source(at: 8.75)), 0.01)
+            XCTAssertEqual(map.source(at: 9) - map.source(at: 9.5), sign, accuracy: 1e-6)
+        }
+    }
+
+    func testProfessionalNegativeSinglePointRespectsShortMediaAndPrecomp() {
+        var layer = clip()
+        layer.applyTrack(.init(mode: .speedRamp, speedPoints: [
+            SpeedPoint(outputTime: .fromSeconds(7), speed: -2)
+        ]))
+        let map = ClipTimeMap(layer, duration: 6)
+        XCTAssertEqual(map.source(at: 4), 6)
+        XCTAssertEqual(map.source(at: 5), 4)
+        XCTAssertEqual(map.source(at: 10), 2)
+        XCTAssertEqual(map.childTime(at: .fromSeconds(5)).seconds, 4)
+    }
+
     func testProfessionalFreezeAndReturn() {
         var l = clip()
         l.applyTrack(.init(mode: .keyframeMap))
