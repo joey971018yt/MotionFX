@@ -1,15 +1,16 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 UTC。PR #15 已合併，GitHub Release 與 BariStore 已發布 **v2.1.0**。
+> 最後更新於 2026-12-30 UTC。RIFE 與 HDR 改版已合併，GitHub Release 與 BariStore 已發布 **v2.2.0**。
 
 ## 1. 當前最新狀態
 
-- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`b705fa8`](https://github.com/joey971018yt/MotionFX/commit/b705fa8a01fa4ef11b2a654e8477510525408b32)。
-- [MotionFX v2.1.0（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v2.1.0) 使用獨立版本標籤 `v2.1.0`（build `56`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
+- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`d24a792`](https://github.com/joey971018yt/MotionFX/commit/d24a7929ff9ab587ffd56bcef9ff03a3bfc6e003)。
+- [MotionFX v2.2.0（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.0) 使用獨立版本標籤 `v2.2.0`（build `68`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
 - 建置環境為 Apple Silicon `macos-26` / `arm64`，Xcode 26.6。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.1.0/MotionFX-unsigned.ipa) 共 4,818,471 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
-- SHA-256 為 `b474f3ee582243e8f48edf43b876e0655f17380f589fbf31dff94626d2d65f7a`。
-- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v2.1.0`（`altsource` 提交 `8775dbd`，共保留 16 個 SemVer 版本，且 `altsource/icon.png` 已同步新 AppIcon）。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.2.0/MotionFX-unsigned.ipa) 共 4,906,795 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
+- SHA-256 為 `b43ecbfa79460d86eac77f002ede4bc729432ed5eff5a677ff737926a12c792d`。
+- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v2.2.0`（`altsource` 提交 `d497362`，共保留 17 個 SemVer 版本，且 `altsource/icon.png` 已同步新 AppIcon）。
+- v2.2.0 [建置及測試](https://github.com/joey971018yt/MotionFX/actions/runs/52750966737) 83/83 通過，含 Main 10 HLG 匯出及解碼。[發布流程](https://github.com/joey971018yt/MotionFX/actions/runs/52753559490) 已完成。M4 iPad Pro 的補幀速度與 HDR 顯示仍待實機驗證。
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
