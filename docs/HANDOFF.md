@@ -1,6 +1,6 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 UTC。RIFE 與 HDR 改版已合併，GitHub Release 與 BariStore 已發布 **v2.2.0**。
+> 最後更新於 2026-12-30 21:05 (UTC+8)。RIFE 與 HDR 改版已合併，GitHub Release 與 BariStore 已發布 **v2.2.0**；已啟用**跨 Agent 接力日誌**並完成**本地 Xcode 27.3 編譯環境建置與驗證**。
 
 ## 1. 當前最新狀態
 
@@ -30,7 +30,55 @@
 
 ---
 
-## 2. 已完成功能與修復總表
+## 2. Agent 接力協作規範與交接紀錄（Agent Relay Log）
+
+> **本專案由多個 Agent 輪流協作開發。** 每位 Agent 接手前請先讀本節最新紀錄，結束／交接前務必在「交接紀錄」**最上方**新增一筆，讓下一位 Agent 清楚掌握異動內容、驗證結果與注意事項。
+
+### 接力規則
+1. **接手前**：先執行 `git status -sb && git log -n 5 --oneline` 確認目前分支、基準 Commit 與是否存在未提交改動，並閱讀本節最新紀錄與第 4 節「核心架構與不可破壞之約定」。
+2. **建置方式**：日常編譯與驗證**一律在本地 Mac 運行**（詳見第 5 節），不要依賴雲端 GitHub Actions 排隊驗證，也不要為了驗證編譯而臨時修改 `.github/workflows/ios-build.yml`。
+3. **交接前**：在下方「交接紀錄」最上方新增一筆紀錄（包含：時間、Agent／環境、基準與結束 Commit／未提交狀態、完成內容與主要異動檔案、驗證結果、給下一位 Agent 的待辦與注意事項）。
+4. **純文件提交**：若僅更新文件並推送至 `main`，commit message 請加上 `[skip ci]`，避免觸發不必要的雲端建置。
+
+### 標準紀錄模板
+```markdown
+### YYYY-MM-DD HH:mm (UTC+8) — <Agent 名稱>（<環境>）
+- **Commit / 狀態**：`<基準 SHA>` → `<結束 SHA>`（或標註本地未提交改動）
+- **完成內容**：...
+- **主要異動檔案**：...
+- **驗證結果**：...
+- **待辦與注意事項**：...
+```
+
+### 交接紀錄（最新在前）
+
+#### 2026-12-30 21:05 (UTC+8) — Antigravity（本地 macOS / Apple M3）
+- **Commit / 狀態**：`e718d87` → `907b2be`（已從 `origin/main` 快進更新至 `v2.2.0`）；本份 `docs/HANDOFF.md` 更新已透過 GitHub 推送至 `main`（`[skip ci]`），本地工作區同步對齊。
+- **完成內容**：
+  - 透過 `git fetch origin --tags` 與 `git merge --ff-only origin/main` 同步遠端最新 20 個 commits（`e718d87` → `907b2be`，含 `v2.2.0` 標籤與 `altsource` 更新參考）。
+  - 安裝 **`xcodegen 2.49.1`** 至 `~/.local/bin/xcodegen`（模板位於 `~/.local/share/xcodegen`），並於 `~/.zshrc` 與 `~/.zprofile` 加入 `export PATH="$HOME/.local/bin:$PATH"`。
+  - 透過 `xcodebuild -downloadComponent MetalToolchain` 下載安裝 Xcode 27.3 選用元件 **`Metal Toolchain 27C47`**（838.9 MB）。
+  - 更新 `docs/HANDOFF.md`：建立跨 Agent 接力規則與紀錄日誌、補齊 PR #13–#15 與 `v2.2.0` 摘要、切換日常編譯流程為本地 Xcode、記錄本次本地驗證結果。
+- **主要異動檔案**：`docs/HANDOFF.md`（另有 `.gitignore` 忽略之本機建置產物 `MotionFX.xcodeproj/`、`DerivedData/`、`build/`）
+- **驗證結果**：
+  - 靜態特效與 MSL 檢查通過：`45/46 effects covered, 46 Metal kernels aligned, 0 HLSL hits`。
+  - 本地 SwiftPM 建置與單元測試通過：**83/83**（`PresetArchiveTests` 6、`MediaImportTests` 4、`MaskRasterTests` 16、`EffectRegistryTests` 8、`EditorCoreTests` 41、`CurveMathTests` 8）。
+  - 本地 Xcode 27.3 Release iOS 未簽名編譯通過：`** BUILD SUCCEEDED **`（52 秒），產出 `build/Release-iphoneos/MotionFX.app`（含 `MotionFX` 15 MB、`default.metallib` 358 KB、`Assets.car` 1.1 MB、`com.motionfx.editor` `2.2.0`）。
+- **待辦與注意事項**：
+  - 本機尚未設定 `git user.name` / `user.email`，如需由 Agent 提交推送請先向使用者確認身分設定。
+  - 本機沙盒提醒：若在受限沙盒內執行 `xcodegen generate` 會無法讀取 `~/.local/share/xcodegen/SettingPresets`（出現 `No "base" settings found` 並導致 `.app` 檔名缺失），需確保可讀取 `~/.local/share/xcodegen`。
+  - M4 iPad Pro 實機驗收項目仍待完成（詳見第 7 節）。
+
+#### 2026-12-30 20:51 (UTC+8) — 前一任 Agent（遠端 / GitHub CI）
+- **Commit / 狀態**：功能合併 [`d24a792`](https://github.com/joey971018yt/MotionFX/commit/d24a7929ff9ab587ffd56bcef9ff03a3bfc6e003)、Release 紀錄 [`907b2be`](https://github.com/joey971018yt/MotionFX/commit/907b2be)（已推送 `main` 與 `v2.2.0` 標籤）。
+- **完成內容**：完成 **v2.2.0**（build `68`），新增 RIFE v4.25 Lite 與 v4.26 Core ML 模型、分離預覽與匯出補幀設定並支援裝置自動選擇、HDR（PQ / HLG）延伸動態範圍預覽與 HEVC Main 10（BT.2020 HLG）匯出、匯出後自動儲存至相簿。
+- **主要異動檔案**：`App/MotionFX/InterpolationML/{HDRFrames,RIFEPipeline,FrameInterpolatorEngine,RIFEModelManager}.swift`、`App/MotionFX/MediaIO/{MediaDecodeActor,VideoExporter}.swift`、`App/MotionFX/RenderEngineMetal/`、`App/MotionFX/EditorUI/`、`Models/{RIFE425,RIFE426}.mlpackage`、`scripts/rife/convert.py`、`Tests/MaskRasterTests/`、`CHANGELOG.md`、`VERSION`、`project.yml`、`docs/`
+- **驗證結果**：GitHub Actions `macos-26` / `arm64` / Xcode 26.6 建置與 **83/83** 測試全數通過（含 Main 10 HLG 匯出及解碼，[Run 52750966737](https://github.com/joey971018yt/MotionFX/actions/runs/52750966737)），[Release 發布](https://github.com/joey971018yt/MotionFX/actions/runs/52753559490)與 BariStore `altsource`（`d497362`）已同步完成。
+- **待辦與注意事項**：M4 iPad Pro 的補幀速度與 HDR 顯示仍待實機驗證。
+
+---
+
+## 3. 已完成功能與修復總表
 
 ### PR #1 — `v1.0.15`（commit `8be19c1`）
 - **色彩與渲染修復**：
@@ -151,9 +199,36 @@
 - 「＋ → 從影片提取音訊」提供相同兩種來源。AVFoundation 產生獨立 M4A，專案只加入音訊素材和一個音軌，沿用原有波形分析。節拍可於音軌上手動偵測。取消或影片沒有音軌時不建立圖層。
 - SwiftPM 新增 MediaImportTests，使用一秒的黑畫面測試檔（無音軌或含低音量雜訊）驗證暫存清除、專案副本、M4A 軌道組成和無音軌錯誤。AVFoundation 測試需在 Apple 平台執行。
 
+### PR #13 — `v2.0.0`（commit `5e8ede4`，build `51`）
+
+- **Studio Cobalt 全介面大改版**：新增 `DesignTokens.swift`、`StudioMicroSlider.swift`、`StudioScrubField.swift`，重構大廳、工作區、預覽窗、時間軸、檢視器與曲線／變速面板。
+- **Phase 1 — 特效蒙版與圖層蒙版系統**：新增 `MaskGeometry`、`MaskSelection`、`InspectorMaskSection`、`CanvasMaskEditorOverlay` 與 Metal `effect_mask_blend_kernel`，支援矩形／橢圓／自由路徑、反轉、羽化、擴張、不透明度、關鍵幀與透明棋盤格切換。
+- **Phase 2 — 顏色遮罩特效與畫布吸管**：新增 `key.color_mask`（特效目錄擴充至 **46 款**、45 GPU 效果分支、46 Metal kernels）、`color_mask_kernel` 與 `CanvasEyedropper`。
+- **匯出與測試**：修復音訊尾端長於視訊時的末幀維持與 AAC 完成信號；補齊 `MaskTests`、`MaskRasterTests`、`VideoExportTests`（**69/69** 測試通過）。
+
+### PR #14 — `v2.0.1`（commit `6193e00`，build `54`）
+
+- **全新 App Icon 與自動同步**：更新 `AppIcon-1024.png`（不透明 RGB 1024×1024 PNG），發布流程自動同步縮放 `altsource/icon.png`。
+- **修復 RIFE 模型下載卡在 0%**：替換為固定 Commit 的 MIT 開源 Core ML FP16 RIFE 模型，補齊 SHA-256 校驗、下載進度與錯誤重試、`.mlpackage` 與 STORE-mode `.zip` 安裝及動態 Core ML 推論。
+- **修復時間軸多選取消後工具列按鈕消失**：進入多選時備份選取狀態、取消時還原，並補齊 `TimelineNormalBar` 版面保護（**75/75** 測試通過）。
+
+### PR #15 — `v2.1.0`（commit `b705fa8`，build `56`）
+
+- 移除新建專案預設「主背景圖層」（空時間軸附引導提示）。
+- 修正圖層堆疊為 AE 標準由上而下（`layers[0]` 為最上方／前景，`UndoHistory.addLayer` 插入 index `0`，`RenderActor.renderComposition` 以 `comp.layers.reversed()` 繪製）。
+- 強化時間軸關鍵幀與播放頭雙向磁吸（納入蒙版關鍵幀、`14pt` 半徑、`34pt` `highPriorityGesture` 播放頭熱區、拖曳關鍵幀時播放頭靜止、對齊高亮外框）。
+- 修正 RIFE Lite（`4.8 MB` `singletonstudio/RIFE-CoreML`）與進階版（`9.0 MB` `jc-builds/LiquidInbetween`）容量順序。
+- 範本預設「套用」改為開啟 `PresetApplyTargetSheet` 選擇目標專案與圖層（或新增置頂調整圖層）。**77/77** 測試通過。
+
+### `v2.2.0`（commit `d24a792`，build `68`）
+
+- **四組 RIFE 插值模型與效能優化**：新增 Core ML 版 `RIFE v4.25 Lite` 與 `v4.26`（保留 `RIFE v4 Classic` 與 `LiquidInbetween`），升級時依已下載模型內容辨識舊版設定；可分別指定預覽與匯出模型或由裝置自動選擇；新模型預設開啟快速補幀（降低推論解析度並重用縮放結果，輸出尺寸不變）。
+- **HDR 預覽與 HEVC Main 10 匯出**：支援 PQ 與 HLG 素材延伸動態範圍預覽；HDR 匯出統一轉為 BT.2020 HLG（HEVC Main 10，不保留 Dolby Vision 動態中繼資料）；AI 插值使用 8-bit HLG 代理影格。
+- **相簿儲存與測試**：新增匯出後直接存入相簿（僅要求新增權限，保留系統分享）；GitHub Actions Xcode 26.6 建置與 **83/83** 測試通過（含 Main 10 HLG 匯出及解碼）。
+
 ---
 
-## 3. 核心架構與不可破壞之約定
+## 4. 核心架構與不可破壞之約定
 
 1. **色彩管線**：
    - 影片解碼輸入紋理保持 `.bgra8Unorm_srgb`（`MediaDecodeActor.swift`、`VideoExporter.swift`），內部於線性 FP16 合成。
@@ -183,9 +258,41 @@
 
 ---
 
-## 4. 開發環境、建置與發布流程
+## 5. 開發環境、建置與發布流程
 
-- Linux 可安裝 Swift 執行套件測試。iOS Release 使用 GitHub Actions 的 `macos-26`，工作流程會檢查 `arm64` 與 Xcode 26 主版本。禁止改用 Intel。
+> **重要政策更新**：**接下來的日常 Xcode 編譯與驗證一律在本地 Mac 運行**，不再依賴雲端 GitHub Actions 排隊驗證編譯，也不要為了驗證編譯而臨時修改 `.github/workflows/ios-build.yml`。雲端 CI 僅保留供正式 Release 打包或使用者明確指示時使用。
+
+### 本地建置環境（已實測驗證通過，2026-12-30）
+- **工作區路徑**：`/Users/zhoujiayun/Desktop/MotionFX/MotionFX`
+- **硬體／作業系統**：Apple Silicon `arm64`（Apple M3），`macOS 27.3.1`（Build `26C91`）
+- **Xcode 與 SDK**：`/Applications/Xcode.app` — **Xcode 27.3**（Build `27C47`），已安裝 `iphoneos27.3`、`iphonesimulator27.3`、`macosx27.3` SDK 及選用元件 **`Metal Toolchain 27C47`**（`metal` 編譯器已就緒）
+- **工具狀態**：`swift`、`xcodebuild`、`xcodegen 2.49.1` 皆已安裝就緒。`xcodegen` 位於 `~/.local/bin/xcodegen`（模板位於 `~/.local/share/xcodegen`），並已寫入 `~/.zshrc` 與 `~/.zprofile`；若非登入 shell 未載入 `PATH`，可直接呼叫 `"$HOME/.local/bin/xcodegen" generate`。
+- **注意事項**：在受限沙盒環境內執行 `xcodegen generate` 時，若無法讀取 `~/.local/share/xcodegen/SettingPresets`，會出現 `No "base" settings found` 並產生錯誤的 `.xcodeproj`（導致 `.app` 檔名缺失），務必確保執行環境可讀取該目錄。
+
+### 本地驗證與編譯標準指令
+```bash
+# 1. Swift 套件編譯與單元測試
+swift build --build-tests
+swift test --skip-build
+
+# 2. 產生 Xcode 工程（首次或修改 project.yml 後執行）
+xcodegen generate
+
+# 3. 本地 Xcode 編譯（Release, iOS generic device, unsigned）
+xcodebuild build \
+  -project MotionFX.xcodeproj \
+  -scheme MotionFX \
+  -configuration Release \
+  -destination 'generic/platform=iOS' \
+  -derivedDataPath "$PWD/DerivedData" \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_IDENTITY="" \
+  BUILD_DIR="$PWD/build"
+```
+
+### 雲端 CI 與正式 Release 流程（僅正式發布／明確指示時使用）
+- Linux 可安裝 Swift 執行套件測試。正式 iOS Release 使用 GitHub Actions 的 `macos-26`，工作流程會檢查 `arm64` 與 Xcode 26 主版本。禁止改用 Intel。
 - **工程檔生成**：專案使用 XcodeGen（`project.yml`）產生 `.xcodeproj`，`AppIcon` 位於 `App/MotionFX/Resources/Assets.xcassets/AppIcon.appiconset/`。
 - **CI 與靜態檢查**（`.github/workflows/ios-build.yml`）：
   - Step 1 會執行靜態特效覆蓋與 MSL 語法檢查（46 款目錄、45 個 GPU 效果分支含 `key.color_mask`、46 個 Metal 核心對齊、0 HLSL 關鍵字）。
@@ -210,26 +317,29 @@
 
 ---
 
-## 5. 下一個 Agent 快速起步指令
+## 6. 下一個 Agent 快速起步指令
 
-1. 確認當前在最新 `main` 分支且工作區乾淨：
+1. 確認當前分支、未提交改動與最新提交：
    ```bash
-   git status -sb && git log -n 3 --oneline
+   git status -sb && git log -n 5 --oneline
    ```
-2. 修改前先閱讀本文件第 3 節（不可破壞之架構約定，特別是第 8 條大型 SwiftUI 面板非泛型具體 struct 防火牆）。
-3. 開發完成後依變更規模執行 `./scripts/bump-version.sh patch|minor|major` 並同步更新 `CHANGELOG.md`，切新分支開 PR，待 `iOS Build & Test (Xcode 26)`（`macos-26` Apple Silicon `arm64`）通過後再合併並發布新 Release。
+2. 閱讀本文件第 2 節「Agent 接力交接紀錄」最新項目與第 4 節「核心架構與不可破壞之約定」（特別是第 8 條大型 SwiftUI 面板非泛型具體 struct 防火牆）。
+3. 完成修改後，**一律於本地執行驗證**：先跑 SwiftPM 單元測試（`swift build --build-tests && swift test --skip-build`），再跑本地 Xcode 編譯（`xcodegen generate` 後 `xcodebuild build`，詳見第 5 節；`xcodegen` 與 `Metal Toolchain 27C47` 皆已安裝就緒）。
+4. **結束／交接前**：務必在本文件第 2 節「交接紀錄」最上方新增一筆交接紀錄；若需發布新版本，再依變更規模執行 `./scripts/bump-version.sh patch|minor|major` 並同步更新 `CHANGELOG.md`（純文件推送 `main` 請加 `[skip ci]`）。
 
 ---
 
-## 6. 任務狀態
+## 7. 任務狀態
 
-PR #1 至 #15 已合併並發布。**PR #15（`v2.1.0`，build `56`）**完成：
-- 移除新建專案預設「主背景圖層」（空時間軸附引導提示）。
-- 修正圖層堆疊邏輯為 AE 標準由上而下（`layers[0]` 為時間軸最上方／畫面最前景，`UndoHistory.addLayer` 插入 index `0`，`RenderActor.renderComposition` 以 `comp.layers.reversed()` 由底層畫至頂層）。
-- 強化時間軸關鍵幀與播放頭雙向磁吸（納入蒙版關鍵幀至 `TimelineKeyframeOwner` 與磁吸目標、`14pt` 半徑、`34pt` `highPriorityGesture` 播放頭熱區、拖曳關鍵幀時播放頭保持靜止 `syncPlayhead: false`、對齊／吸附外框高亮）。
-- 修正 RIFE 模型 Lite（`4.8 MB` `singletonstudio/RIFE-CoreML`）與進階變速版（`9.0 MB` `jc-builds/LiquidInbetween`）容量順序。
-- 範本預設「套用」改為開啟 `PresetApplyTargetSheet`，可指定套用至哪個專案與哪個畫面圖層（或新增置頂調整圖層）。
+PR #1 至 #15 及 **v2.2.0**（commit `d24a792`，build `68`）已合併並發布。
 
-Xcode 26.6 Apple Silicon 建置成功、**77/77** 測試全部通過。
-
-實機驗收時可確認：新建專案無「主背景圖層」、多圖層疊放上下順序與調整圖層效果、關鍵幀與時間線雙向磁吸高亮、RIFE 模型大小順序（Lite 4.8 MB < 進階 9.0 MB），以及範本套用選擇目標專案與圖層流程。
+- **最新狀態（`v2.2.0`）**：
+  - 新增 RIFE v4.25 Lite 與 v4.26 Core ML 模型，保留 RIFE v4 Classic 與 LiquidInbetween，可分別指定預覽與匯出模型或自動選擇，新模型預設開啟快速補幀。
+  - 支援 HDR（PQ / HLG）延伸動態範圍預覽與 HEVC Main 10（BT.2020 HLG）匯出，支援匯出後自動儲存至相簿。
+  - GitHub Actions `macos-26` / Apple Silicon `arm64` / Xcode 26.6 建置成功，**83/83** 測試全數通過（含 Main 10 HLG 匯出及解碼）。
+  - 本機 Apple M3 / **Xcode 27.3**（含 `xcodegen 2.49.1` 與 `Metal Toolchain 27C47`）已完成首次本地驗證：靜態檢查通過、SwiftPM 測試 **83/83** 通過、Release iOS 未簽名編譯 **BUILD SUCCEEDED**。
+  - BariStore / AltStore / SideStore 來源已同步至 `v2.2.0`（`altsource` 提交 `d497362`）。
+- **當前待辦**：
+  - **M4 iPad Pro 實機驗收**：
+    - `v2.2.0`：RIFE 四組模型補幀速度、快速補幀畫質／耗時、HDR 延伸動態範圍預覽與 Main 10 HLG 匯出顯示、匯出後直接儲存相簿。
+    - `v2.1.0`：新建專案無「主背景圖層」、多圖層疊放上下順序與調整圖層效果、關鍵幀與時間線雙向磁吸高亮、範本套用選擇目標專案與圖層流程。
