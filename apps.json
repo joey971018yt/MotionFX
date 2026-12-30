@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.16",
+          "buildVersion": "16",
+          "date": "2026-12-30T03:47:54Z",
+          "localizedDescription": "修復影片／圖片於 `1/1`（及 `1/2`、`1/4`、匯出）自動滿版貼合與置中問題。 新增時間軸片段左右邊緣拖曳修剪（Trim）手把與即時磁吸 HUD；主背景與圖層支援長度調整與合成總時長設定。（Xcode 26 Apple Silicon，build 16，commit 092e628，CI Run 52441939230）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v1.0.16/MotionFX-unsigned.ipa",
+          "size": 4161050,
+          "sha256": "1e9f0473298c04a62a74183fcd0715d85057a77f8a77d5c2298be7d287e58745",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.15",
           "buildVersion": "15",
           "date": "2026-12-30T03:47:26Z",
@@ -49,13 +59,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.15 已發布",
-      "identifier": "motionfx-1.0.15-8be19c1",
-      "caption": "修復匯入影片泛白問題（sRGB 輸入紋理與 HDR-only 壓縮）及 `1/2`、`1/4` 預覽縮小問題（雙線性取樣鋪滿輸出）。 新增畫布單指拖曳移動與 6 線吸附、Transform 重置按鈕、四邊裁切、水平／垂直反轉、片段倒放與刪除。（commit 8be19c1）",
-      "date": "2026-12-30T03:47:26Z",
+      "title": "MotionFX v1.0.16 已發布",
+      "identifier": "motionfx-1.0.16-092e628",
+      "caption": "修復影片／圖片於 `1/1`（及 `1/2`、`1/4`、匯出）自動滿版貼合與置中問題。 新增時間軸片段左右邊緣拖曳修剪（Trim）手把與即時磁吸 HUD；主背景與圖層支援長度調整與合成總時長設定。（commit 092e628）",
+      "date": "2026-12-30T03:47:54Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.15",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.16",
       "appID": "com.motionfx.editor",
       "notify": true
     }
