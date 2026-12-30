@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.29",
+          "buildVersion": "29",
+          "date": "2026-12-30T03:50:01Z",
+          "localizedDescription": "修復 iPadOS 27.3.1 點進舊專案／新建專案時因 `TypeDecoder` 遞迴溢位導致的立即閃退問題（將 `InspectorPanelView`、`GraphEditorView`、`TimelineView` 拆解為非泛型具體 `@MainActor private struct` 防火牆）。 CI Runner 切換為官方 Appl…（Xcode 26 Apple Silicon，build 29，commit 7378fd4，CI Run 52511466567）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v1.0.29/MotionFX-unsigned.ipa",
+          "size": 4739479,
+          "sha256": "886663ae88ae61efa05d4e728a376ec2b620f2d6219ed5e7cffaf73475b0f466",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.25",
           "buildVersion": "25",
           "date": "2026-12-30T03:49:22Z",
@@ -89,13 +99,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v1.0.25 已發布",
-      "identifier": "motionfx-1.0.25-d719c74",
-      "caption": "放大特效與 Transform 的關鍵幀／曲線按鈕觸控熱區，修正曲線／變速面板未拉開時字體重疊。 重構曲線編輯器三步式關鍵幀互動，並於主時間軸上方新增 `< / ＋關鍵幀 / >` 快速控制組。（commit d719c74）",
-      "date": "2026-12-30T03:49:22Z",
+      "title": "MotionFX v1.0.29 已發布",
+      "identifier": "motionfx-1.0.29-7378fd4",
+      "caption": "修復 iPadOS 27.3.1 點進舊專案／新建專案時因 `TypeDecoder` 遞迴溢位導致的立即閃退問題（將 `InspectorPanelView`、`GraphEditorView`、`TimelineView` 拆解為非泛型具體 `@MainActor private struct` 防火牆）。 CI Runner 切換為官方 Appl…（commit 7378fd4）",
+      "date": "2026-12-30T03:50:01Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.25",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.29",
       "appID": "com.motionfx.editor",
       "notify": true
     }
