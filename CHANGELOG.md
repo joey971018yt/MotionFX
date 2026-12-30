@@ -14,8 +14,8 @@
 
 ---
 
-## [v2.0.0] - 2026-12-30
-- **PR**：[#13](https://github.com/joey971018yt/MotionFX/pull/13) · **建置**：Xcode 26 (Apple Silicon `arm64`)
+## [v2.0.0] - 2026-12-30 (Build 51)
+- **發布時間**：2026-12-30 13:38 (UTC+8) · **PR**：[#13](https://github.com/joey971018yt/MotionFX/pull/13) · **Commit**：`5e8ede4` · **建置**：Xcode 26 (Apple Silicon `arm64`)
 - **Release**：[v2.0.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.0)
 
 ### 重大更新（UI 大改版＋蒙版與顏色遮罩）

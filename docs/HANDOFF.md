@@ -1,15 +1,15 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 UTC。PR #12 已合併，GitHub Release 與 BariStore 已發布 **v1.0.45**。
+> 最後更新於 2026-12-30 UTC。PR #13 已合併，GitHub Release 與 BariStore 已發布 **v2.0.0**。
 
 ## 1. 當前最新狀態
 
-- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`f199af9`](https://github.com/joey971018yt/MotionFX/commit/f199af92e909c343bfef3acc41edfacd5ce97051)。
-- [MotionFX v1.0.45（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v1.0.45) 使用獨立版本標籤 `v1.0.45`（build `45`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
-- 建置環境為 Apple Silicon `macos-26` / `arm64`，Xcode 26.6（`17F113`）。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v1.0.45/MotionFX-unsigned.ipa) 共 5,092,785 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
-- SHA-256 為 `a5f8659c7ce803915c4ea101ee266d5ab69eb742341fbe111e6dd228bef4ff83`。
-- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v1.0.45`（並保留歷史版本清單）。
+- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`5e8ede4`](https://github.com/joey971018yt/MotionFX/commit/5e8ede43f589cd21b40e741f2d9c927d112d8485)。
+- [MotionFX v2.0.0（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/v2.0.0) 使用獨立版本標籤 `v2.0.0`（build `51`，最低支援 iOS / iPadOS 26.0；GitHub 原生 [Latest](https://github.com/joey971018yt/MotionFX/releases/latest) 永久指向最新版本）。
+- 建置環境為 Apple Silicon `macos-26` / `arm64`，Xcode 26。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.0.0/MotionFX-unsigned.ipa) 共 5,371,674 bytes（[完整版本更新紀錄](../CHANGELOG.md)）。
+- SHA-256 為 `c5433d6d65b27ea60b5721a5ed26cdacb6b80d76aa3350b1bf9a9fadc467d8e6`。
+- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v2.0.0`（`altsource` 提交 `f54cc16`，共保留 14 個 SemVer 版本）。
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
@@ -18,12 +18,12 @@
   - [PR #5](https://github.com/joey971018yt/MotionFX/pull/5)（已合併為 `d719c74`）· 驗證通過的 Xcode 27 CI：[Run 52483616672](https://github.com/joey971018yt/MotionFX/actions/runs/52483616672)（`4m43s`，35/35 測試通過，0 Swift／Metal 錯誤與警告）· Release 發布：[Run 52489113813](https://github.com/joey971018yt/MotionFX/actions/runs/52489113813)（`13s` 成功）
   - [PR #6](https://github.com/joey971018yt/MotionFX/pull/6)（已合併為 `7378fd4`）· 驗證通過的 Xcode 26 Apple Silicon CI：[Run 52511466567](https://github.com/joey971018yt/MotionFX/actions/runs/52511466567)（`4m41s`，`arm64` / Xcode 26.6，28/29 特效、30 Metal kernels、0 HLSL、35/35 測試通過，0 Swift／Metal 錯誤與警告）· Release 發布：[Run 52512440364](https://github.com/joey971018yt/MotionFX/actions/runs/52512440364)（`9s` 成功）
   - [PR #7](https://github.com/joey971018yt/MotionFX/pull/7)（已合併為 `af940b6`）· 驗證通過的 Xcode 26 Apple Silicon CI：[Run 52523671156](https://github.com/joey971018yt/MotionFX/actions/runs/52523671156)（`arm64` / Xcode 26.6 `17F113`，28/29 特效、30 Metal kernels、0 HLSL、35/35 測試通過，0 編譯錯誤）· Release 發布：[Run 52524869160](https://github.com/joey971018yt/MotionFX/actions/runs/52524869160)（成功）
-  - 備註：確認 PR #7 通過驗證的 commit `6e3364d` 與 `main` merge commit `af940b6` 的 git tree SHA 完全相同（`a6ac17a2d918a8ed38a4c28c5eb0d6c32e4f3b8b`），已直接從 `52523671156` 透過 `workflow_dispatch` 發布 `v1.0.32`（並取消重複的 `main` push 建置 `52524750103`）。
   - [PR #8](https://github.com/joey971018yt/MotionFX/pull/8) 已合併為 `553895d`，v1.0.35 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52558124469) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52567128443)。
   - [PR #9](https://github.com/joey971018yt/MotionFX/pull/9) 已合併為 `ac4c54d`，v1.0.38 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52585627802) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52631474616)。
   - [PR #10](https://github.com/joey971018yt/MotionFX/pull/10) 已合併為 `f221849`，v1.0.41 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52634067561) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52636529318)。
   - [PR #11](https://github.com/joey971018yt/MotionFX/pull/11) 已合併為 `042a04b`，v1.0.43 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52644320500) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52646472211)。
-  - [PR #12](https://github.com/joey971018yt/MotionFX/pull/12) 已合併為 `f199af9`，v1.0.45 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52662880819) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52664974734)。
+  - [PR #12](https://github.com/joey971018yt/MotionFX/pull/12) 已合併為 `f199af9`，v1.0.45 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52662880819) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52674521809)。
+  - [PR #13](https://github.com/joey971018yt/MotionFX/pull/13) 已合併為 `5e8ede4`，**v2.0.0**（build `51`）的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52686807743)（`arm64` / Xcode 26，45/46 特效、46 Metal kernels、0 HLSL、69/69 測試通過）與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52688238390)。
 
 ---
 
@@ -185,7 +185,7 @@
 - Linux 可安裝 Swift 執行套件測試。iOS Release 使用 GitHub Actions 的 `macos-26`，工作流程會檢查 `arm64` 與 Xcode 26 主版本。禁止改用 Intel。
 - **工程檔生成**：專案使用 XcodeGen（`project.yml`）產生 `.xcodeproj`，`AppIcon` 位於 `App/MotionFX/Resources/Assets.xcassets/AppIcon.appiconset/`。
 - **CI 與靜態檢查**（`.github/workflows/ios-build.yml`）：
-  - Step 1 會執行靜態特效覆蓋與 MSL 語法檢查（45 款目錄、44 個效果分支、43 個 Metal 核心對齊、0 HLSL 關鍵字）。
+  - Step 1 會執行靜態特效覆蓋與 MSL 語法檢查（46 款目錄、45 個 GPU 效果分支含 `key.color_mask`、46 個 Metal 核心對齊、0 HLSL 關鍵字）。
   - 接著執行 `uname -m == arm64` 檢查與 Xcode 26 選取、`swift build --build-tests`、`swift test --skip-build`、`xcodegen generate`、`xcodebuild build`（Release iOS unsigned）並上傳 `MotionFX-unsigned-ipa` artifact。
 - **Release 發布流程**（`.github/workflows/release-ipa.yml`）：
   - 每次成功建置後會自動建立獨立版本標籤 **`v<APP_VERSION>`**（並標記 `--latest`），保留所有歷史 GitHub Release 與正確的 `published_at` 發布時間（不再覆寫同一個 `latest` tag）。
@@ -220,6 +220,6 @@
 
 ## 6. 任務狀態
 
-PR #1 至 #12 已合併並發布。#12 的 Xcode 26 建置成功，59 項測試全部通過。未在實機操作圖庫選取器或 iCloud 下載流程。
+PR #1 至 #13 已合併並發布。**PR #13（`v2.0.0`，build `51`）**完成 Studio Cobalt UI 美術大改版、Phase 1 特效與圖層蒙版、Phase 2 新特效「顏色遮罩」與 3×3 畫布吸管，並修復音訊尾端 MP4 匯出，Xcode 26 Apple Silicon 建置成功、69 項測試全部通過。
 
-實機驗收時可試用一段 iCloud 影片，分別匯入影片及提取音訊，檢查取消、重新開啟專案、波形及匯出結果。
+實機驗收時可試用「湍流置換 → 特效蒙版」、調整圖層／透明棋盤格、「顏色遮罩」吸管取色與 4 種輸出模式，以及 Studio Cobalt 新介面對比度。
