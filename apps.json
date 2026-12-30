@@ -1,8 +1,8 @@
 {
   "name": "MotionFX Official Source",
   "identifier": "com.motionfx.editor.source",
-  "subtitle": "MotionFX iOS 26/27 動效剪輯自動更新來源（Xcode 26）",
-  "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode 26 (Apple Silicon) CI 建置成功後建立獨立版本 Release 並保留完整歷史版本，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
+  "subtitle": "MotionFX iOS 26/27 動效剪輯自動更新來源",
+  "description": "MotionFX 官方 GitHub 自動更新來源，每次 Xcode (Apple Silicon) CI 建置成功後建立獨立版本 Release 並保留完整歷史版本，支援 BariStore、SideStore 與 AltStore 即時檢測更新。",
   "iconURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
   "website": "https://github.com/joey971018yt/MotionFX",
   "tintColor": "#00D4FF",
@@ -20,6 +20,16 @@
       "tintColor": "#00D4FF",
       "category": "utilities",
       "versions": [
+        {
+          "version": "2.2.0",
+          "buildVersion": "68",
+          "date": "2026-12-30T12:50:39Z",
+          "localizedDescription": "新增 RIFE v4.25 Lite 與 v4.26，可分別指定預覽和匯出模型，也能由裝置自動選擇。 支援 HDR 預覽與 HEVC Main 10（BT.2020 HLG）匯出，可在匯出完成後直接儲存到相簿。（Xcode 26.6 Apple Silicon，build 68，commit d24a792，CI Run 52750966737）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.2.0/MotionFX-unsigned.ipa",
+          "size": 4906795,
+          "sha256": "b43ecbfa79460d86eac77f002ede4bc729432ed5eff5a677ff737926a12c792d",
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.1.0",
           "buildVersion": "56",
@@ -183,19 +193,21 @@
       ],
       "appPermissions": {
         "entitlements": [],
-        "privacy": {}
+        "privacy": {
+          "NSPhotoLibraryAddUsageDescription": "將您選擇匯出的影片儲存到相簿。"
+        }
       }
     }
   ],
   "news": [
     {
-      "title": "MotionFX v2.1.0 已發布",
-      "identifier": "motionfx-2.1.0-b705fa8",
-      "caption": "移除預設「主背景圖層」：新建專案不再自動加入無用的「主背景圖層」，並於空時間軸顯示簡潔引導提示。 修正圖層上下順序邏輯（AE 標準由上而下堆疊）：新圖層改為插入 `layers[0]`（時間軸最上方），且 `RenderActor` 改以 `comp.layers.reversed()` 由底層畫至頂層，確保時間軸最上方圖層永遠位於畫面最前景，調整圖層…（commit b705fa8）",
-      "date": "2026-12-30T06:32:02Z",
+      "title": "MotionFX v2.2.0 已發布",
+      "identifier": "motionfx-2.2.0-d24a792",
+      "caption": "新增 RIFE v4.25 Lite 與 v4.26，可分別指定預覽和匯出模型，也能由裝置自動選擇。 支援 HDR 預覽與 HEVC Main 10（BT.2020 HLG）匯出，可在匯出完成後直接儲存到相簿。（commit d24a792）",
+      "date": "2026-12-30T12:50:39Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.1.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
