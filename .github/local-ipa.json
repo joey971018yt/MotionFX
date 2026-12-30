@@ -1,7 +1,7 @@
 {
-  "commit": "32ff7ca575623d83972f9b3db84e2f5de1b14353",
-  "version": "2.4.0",
-  "build": "73",
-  "blob": "0ba7aede61ed0d36f4c34b979f64003808a1be65",
-  "sha256": "441e85c4a1c742113b74c92bddbb32b8b12d2ec92a69b6bba1e2926a1329a1f5"
+  "commit": "9187c1061f05a0bd3460b3bd6d04c45e845dead0",
+  "version": "2.5.0",
+  "build": "74",
+  "blob": "920f94d99a9524cc2b6683377eb8b7037b62e6c2",
+  "sha256": "0e77323ecd0633ca2913e8e7b68b6c4a39922707ed13a94feb1fca099cf954d2"
 }
