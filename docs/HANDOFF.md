@@ -1,15 +1,15 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-30 UTC。PR #11 已合併，GitHub Release 與 BariStore 已發布 **v1.0.43**。
+> 最後更新於 2026-12-30 UTC。PR #12 已合併，GitHub Release 與 BariStore 已發布 **v1.0.45**。
 
 ## 1. 當前最新狀態
 
-- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`042a04b`](https://github.com/joey971018yt/MotionFX/commit/042a04b7841a80b5caf0924ded15ea28e5d5a880)。
-- [MotionFX v1.0.43（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/latest) 使用 `latest` 標籤，build `43`，最低支援 iOS / iPadOS 26.0。
+- [joey971018yt/MotionFX](https://github.com/joey971018yt/MotionFX) 主分支為 `main`。最新功能提交為 [`f199af9`](https://github.com/joey971018yt/MotionFX/commit/f199af92e909c343bfef3acc41edfacd5ce97051)。
+- [MotionFX v1.0.45（未簽名 IPA）](https://github.com/joey971018yt/MotionFX/releases/tag/latest) 使用 `latest` 標籤，build `45`，最低支援 iOS / iPadOS 26.0。
 - 建置環境為 Apple Silicon `macos-26` / `arm64`，Xcode 26.6（`17F113`）。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/latest/MotionFX-unsigned.ipa) 共 5,056,719 bytes。已檢查 ZIP 完整性、Info.plist、檔案大小和 SHA-256。
-- SHA-256 為 `f843f4504c33ea2de87791b4b74669bf6aa5dfbad520f0e48ead226985fba06c`。
-- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v1.0.43`（`altsource` 提交 `e6172e3`）。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/latest/MotionFX-unsigned.ipa) 共 5,092,785 bytes。已檢查 ZIP 完整性、Info.plist、檔案大小和 SHA-256。
+- SHA-256 為 `a5f8659c7ce803915c4ea101ee266d5ab69eb742341fbe111e6dd228bef4ff83`。
+- [BariStore / AltStore / SideStore 更新來源](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已同步至 `v1.0.45`（`altsource` 提交 `0c0013a`）。
 - **相關連結與 CI 紀錄**：
   - [PR #1](https://github.com/joey971018yt/MotionFX/pull/1)（已合併為 `8be19c1`）· Xcode 27 CI：`52437389101` · Release：`52437978029`
   - [PR #2](https://github.com/joey971018yt/MotionFX/pull/2)（已合併為 `092e628`）· 驗證通過的 Xcode 27 CI：[Run 52441939230](https://github.com/joey971018yt/MotionFX/actions/runs/52441939230)（`3m53s`，28/28 測試通過，0 錯誤／0 警告）· Release 發布：[Run 52445710591](https://github.com/joey971018yt/MotionFX/actions/runs/52445710591)（`15s` 成功）
@@ -23,6 +23,7 @@
   - [PR #9](https://github.com/joey971018yt/MotionFX/pull/9) 已合併為 `ac4c54d`，v1.0.38 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52585627802) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52631474616)。
   - [PR #10](https://github.com/joey971018yt/MotionFX/pull/10) 已合併為 `f221849`，v1.0.41 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52634067561) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52636529318)。
   - [PR #11](https://github.com/joey971018yt/MotionFX/pull/11) 已合併為 `042a04b`，v1.0.43 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52644320500) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52646472211)。
+  - [PR #12](https://github.com/joey971018yt/MotionFX/pull/12) 已合併為 `f199af9`，v1.0.45 的 [CI 紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52662880819) 與 [發布紀錄](https://github.com/joey971018yt/MotionFX/actions/runs/52664974734)。
 
 ---
 
@@ -141,6 +142,12 @@
 - `VelocityIntegrator.BoundedPlayback` 在換向處扣除越界的位移。預覽拖曳、匯出和音訊取樣均可非順序查詢。速度持續朝範圍外移動時會停在邊界，換向後立即恢復播放。
 - 專業 Speed Graph 的預烘焙雜湊加入 `signed-v2`，避免讀回舊版定格快取。驗證案例包含來源第 2 至 8 秒套用 −1×，播放中點應落在來源第 5 秒。
 
+### PR #12 — v1.0.45
+
+- 在 iPhone 和 iPad 的「＋」選單選擇「匯入影片」，可從「照片圖庫」或「檔案」加入影片。圖庫透過 PhotosPicker 選取單支影片，以 FileRepresentation 複製到暫存目錄，再交給 ProjectStorage 保存。不要求整個圖庫的讀取權限。
+- 「＋ → 從影片提取音訊」提供相同兩種來源。AVFoundation 產生獨立 M4A，專案只加入音訊素材和一個音軌，沿用原有波形分析。節拍可於音軌上手動偵測。取消或影片沒有音軌時不建立圖層。
+- SwiftPM 新增 MediaImportTests，使用一秒的黑畫面測試檔（無音軌或含低音量雜訊）驗證暫存清除、專案副本、M4A 軌道組成和無音軌錯誤。AVFoundation 測試需在 Apple 平台執行。
+
 ---
 
 ## 3. 核心架構與不可破壞之約定
@@ -205,6 +212,6 @@
 
 ## 6. 任務狀態
 
-PR #1 至 #11 已合併並發布。#11 的 Xcode 26 建置成功，55 項測試全部通過。尚未在實機驗證觸覺回饋、拖點手感、旋轉版面及長片影音同步。
+PR #1 至 #12 已合併並發布。#12 的 Xcode 26 建置成功，59 項測試全部通過。未在實機操作圖庫選取器或 iCloud 下載流程。
 
-建議在裝置上開啟舊專案，用同一段影片驗證 −1×、0× 與由正轉負的曲線。比較預覽、重新預烘焙及匯出後的影片，檢查換向是否連續、邊界是否越出裁切範圍及音畫是否同步。
+實機驗收時可試用一段 iCloud 影片，分別匯入影片及提取音訊，檢查取消、重新開啟專案、波形及匯出結果。
