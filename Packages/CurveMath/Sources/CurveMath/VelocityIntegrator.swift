@@ -223,3 +223,67 @@ public struct VelocityIntegrator: Sendable, Equatable {
         return max(1, lo)
     }
 }
+
+public extension VelocityIntegrator {
+    /// Signed playback within a trimmed source. Each turn starts from the frame
+    /// actually reached, discarding any travel beyond the previous boundary.
+    struct BoundedPlayback: Sendable {
+        public let ramp: VelocityIntegrator
+        private let output: ClosedRange<Double>
+        private let source: ClosedRange<Double>
+        private let offsets: [(time: Double, value: Double)]
+
+        public init(ramp: VelocityIntegrator, output: ClosedRange<Double>, source: ClosedRange<Double>) {
+            self.ramp = ramp
+            self.output = output
+            self.source = source
+
+            let start = output.lowerBound
+            var previousTime = start
+            var previousSpeed = 0.0
+            var changes: [(time: Double, value: Double)] = []
+            let rawStart = ramp.rawSourceTime(atOutputTime: start)
+            var offset = source.lowerBound - rawStart
+
+            func visit(_ time: Double, _ speed: Double) {
+                if changes.isEmpty && speed != 0 {
+                    // Leading holds use the edge chosen by the first nonzero speed.
+                    let anchor = speed < 0 ? source.upperBound : source.lowerBound
+                    offset = anchor - rawStart
+                    changes.append((start, offset))
+                } else if speed != 0 && (previousSpeed == 0 || speed.sign != previousSpeed.sign) {
+                    // The speed LUT is linear between adjacent samples.
+                    let fraction = previousSpeed / (previousSpeed - speed)
+                    let turn = previousTime + (time - previousTime) * fraction
+                    let raw = ramp.rawSourceTime(atOutputTime: turn)
+                    let position = raw + offset
+                    if !source.contains(position) {
+                        offset = position.clamped(to: source) - raw
+                        changes.append((turn, offset))
+                    }
+                }
+                previousTime = time
+                previousSpeed = speed
+            }
+
+            visit(start, ramp.instantSpeed(atOutputTime: start))
+            for i in ramp.sampleTimes.indices {
+                let t = ramp.sampleTimes[i]
+                if t >= output.upperBound { break }
+                if t > start { visit(t, ramp.sampleSpeeds[i]) }
+            }
+            visit(output.upperBound, ramp.instantSpeed(atOutputTime: output.upperBound))
+            offsets = changes.isEmpty ? [(start, offset)] : changes
+        }
+
+        public func sourceTime(at time: Double) -> Double {
+            let t = time.clamped(to: output)
+            var lo = 0, hi = offsets.count
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2
+                if offsets[mid].time <= t { lo = mid } else { hi = mid }
+            }
+            return (ramp.rawSourceTime(atOutputTime: t) + offsets[lo].value).clamped(to: source)
+        }
+    }
+}

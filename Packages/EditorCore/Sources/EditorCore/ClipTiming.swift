@@ -158,10 +158,9 @@ public struct ClipTimeMap: Sendable {
     public let end: Double
     private let reversed: Bool
     private let linear: Double
-    private let simple: Bool
-    private let ramp: VelocityIntegrator?
+    private let simpleRamp: VelocityIntegrator?
+    private let proPlayback: VelocityIntegrator.BoundedPlayback?
     private let map: AnimatableProperty<Double>?
-    private let origin: Double
     private let span: Double
     private let average: Double
 
@@ -176,22 +175,19 @@ public struct ClipTimeMap: Sendable {
         reversed = layer.isReversed
         let track = layer.usesCurve ? layer.timeRemap : nil
         linear = track == nil ? layer.linearSpeed : 1
-        simple = track?.isSimple == true
         map = track?.mode == .keyframeMap ? track?.sourceTimeKeyframes : nil
-        if simple {
-            ramp = track?.simpleIntegrator
-            average = max(0.1, ramp?.rawSourceTime(atOutputTime: 1) ?? 1)
-            origin = 0
+        simpleRamp = track?.isSimple == true ? track?.simpleIntegrator : nil
+        average = max(0.1, simpleRamp?.rawSourceTime(atOutputTime: 1) ?? 1)
+        if let track, track.mode == .speedRamp, !track.isSimple {
+            proPlayback = .init(ramp: track.proIntegrator(head: head), output: start...end, source: head...tail)
         } else {
-            ramp = track?.mode == .speedRamp ? track?.proIntegrator(head: head) : nil
-            origin = ramp?.rawSourceTime(atOutputTime: start) ?? 0
-            average = 1
+            proPlayback = nil
         }
     }
 
     public func source(at seconds: Double) -> Double {
         let t = min(end, max(start, seconds))
-        if simple, let ramp {
+        if let ramp = simpleRamp {
             let u = (t - start) / max(1e-12, end - start)
             let distance = u >= 1 ? span : span * ramp.rawSourceTime(atOutputTime: u) / average
             let forward = min(tail, max(head, head + distance))
@@ -201,10 +197,7 @@ public struct ClipTimeMap: Sendable {
         if let map {
             return map.evaluate(at: .fromSeconds(output, timescale: 24_000_000)).clamped(to: head...tail)
         }
-        if let ramp {
-            let displacement = ramp.rawSourceTime(atOutputTime: output) - origin
-            return (head + displacement).clamped(to: head...tail)
-        }
+        if let proPlayback { return proPlayback.sourceTime(at: output) }
         if t == start { return reversed ? tail : head }
         if t == end { return reversed ? head : tail }
         let distance = (t - start) * linear
@@ -221,9 +214,12 @@ public struct ClipTimeMap: Sendable {
         let f1 = min(f0 + 1, last)
         let dt = 0.5 / rate
         let speed: Double
-        if let ramp {
-            let t = simple ? (seconds - start) / max(1e-12, end - start) : (reversed ? start + end - seconds : seconds)
-            speed = ramp.instantSpeed(atOutputTime: t) * (reversed ? -1 : 1)
+        if let ramp = simpleRamp {
+            let u = (seconds - start) / max(1e-12, end - start)
+            speed = ramp.instantSpeed(atOutputTime: u) * (reversed ? -1 : 1)
+        } else if let proPlayback {
+            let t = reversed ? start + end - seconds : seconds
+            speed = proPlayback.ramp.instantSpeed(atOutputTime: t) * (reversed ? -1 : 1)
         } else if map != nil {
             let lo = max(start, seconds - dt), hi = min(end, seconds + dt)
             speed = (source(at: hi) - source(at: lo)) / max(1e-12, hi - lo)
