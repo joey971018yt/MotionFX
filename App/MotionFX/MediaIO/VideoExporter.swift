@@ -447,7 +447,7 @@ public actor ExportBakeActor {
                     audioCursorFrame: &audioCursorFrame
                 )
 
-                // RenderActor.render 已於匯出模式呼叫 commandBuffer.waitUntilCompleted()，確保跨佇列零競爭寫入。
+                // RenderActor 已收到 Metal 完成回呼，現在可將影格交給編碼器。
                 let appended = withExtendedLifetime(outputCVTexture) {
                     adaptor.append(pixelBuffer, withPresentationTime: pts)
                 }
@@ -770,7 +770,16 @@ public actor ExportBakeActor {
                     assetFPS: assetsByID[assetID]?.fps,
                     compositionFPS: composition.fps
                 )
-                textures[layer.id] = box
+                var source = box
+                for (id, earlier) in LayerTextureGenerator.echoTimes(layer, at: compositionTime, fps: composition.fps) {
+                    try Task.checkCancellation()
+                    let (past, retention) = try await decodeVideoLayerTexture(
+                        layer: layer, assetID: assetID, url: url, compositionTime: earlier,
+                        sourceDuration: sourceDuration, assetFPS: assetsByID[assetID]?.fps, compositionFPS: composition.fps)
+                    source.auxiliary[id, default: []].append(past)
+                    if let retention { retainedCVTextures.append(retention) }
+                }
+                textures[layer.id] = source
                 if let cvRetention {
                     retainedCVTextures.append(cvRetention)
                 }

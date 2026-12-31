@@ -1580,7 +1580,10 @@ private struct InspectorEffectsTabView: View {
 
     private var filteredDescriptors: [EffectDescriptor] {
         let base = EffectRegistry.shared.search(query: effectSearchQuery).filter {
-            $0.category != .transition || store.selectedLayer?.canTransition == true
+            if $0.id == "fx.echo" || $0.id == "fx.text_animator" {
+                return EffectInstance(effectID: $0.id).canAttachSource(to: store.selectedLayer)
+            }
+            return $0.category != .transition || store.selectedLayer?.canTransition == true
         }
         guard let category = selectedCategory else { return base }
         return base.filter { $0.category == category }
@@ -1740,8 +1743,8 @@ private struct InspectorEffectStackCard: View {
         || layer.effects.count == 1
     let animatedParamCount = effect.parameters.values.filter { !$0.keyframes.isEmpty }.count
     let stackIndex = layer.effects.firstIndex(where: { $0.id == effect.id }) ?? 0
-    let canMoveUp = stackIndex > 0
-    let canMoveDown = stackIndex < layer.effects.count - 1
+    let canMoveUp = stackIndex > 0 && !layer.effects[stackIndex-1].usesSourceFrames && !effect.usesSourceFrames
+    let canMoveDown = stackIndex < layer.effects.count - 1 && !effect.usesSourceFrames
 
     return VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 6) {
@@ -1822,7 +1825,7 @@ private struct InspectorEffectStackCard: View {
                     store.duplicateEffect(layerID: layer.id, effectID: effect.id)
                 } label: {
                     Label("複製特效", systemImage: "plus.square.on.square")
-                }
+                }.disabled(effect.usesSourceFrames)
 
                 Button {
                     store.resetEffect(layerID: layer.id, effectID: effect.id)
@@ -1876,6 +1879,19 @@ private struct InspectorEffectStackCard: View {
                 } else {
                     if desc.category == .transition {
                         TransitionControls(store: store, layer: layer, effect: effect)
+                    }
+                    if effect.usesSourceFrames {
+                        Text("使用原始素材，固定在特效順序最前方。").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if desc.searchAliases.contains("Film Impact") {
+                        Button {
+                            mutateInspectorLayer(store: store, layer.id, label: "隨機特效參數") { target in
+                                guard let i = target.effects.firstIndex(where: { $0.id == effect.id }) else { return }
+                                target.effects[i].randomizeImpactControls(desc)
+                            }
+                        } label: {
+                            Label("隨機變化 · Surprise Me", systemImage: "dice")
+                        }.font(.caption).buttonStyle(.bordered)
                     }
                     ForEach(desc.parameters.filter {
                         desc.category != .transition || !["mode", "sourceLayer"].contains($0.key)

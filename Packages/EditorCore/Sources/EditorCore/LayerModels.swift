@@ -436,6 +436,18 @@ public struct MaskPath: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+extension EffectInstance {
+    public var usesSourceFrames: Bool { effectID == "fx.text_animator" || effectID == "fx.echo" }
+    public var hasAutomaticProgress: Bool {
+        effectID.hasPrefix("transition.") || effectID == "fx.text_animator" || effectID == "fx.light_sweep"
+    }
+    public func canAttachSource(to layer: Layer?) -> Bool {
+        guard usesSourceFrames else { return true }
+        guard let layer, layer.type == (effectID == "fx.echo" ? .video : .text) else { return false }
+        return !layer.effects.contains { $0.effectID == effectID }
+    }
+}
+
 public struct EffectInstance: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public var effectID: String

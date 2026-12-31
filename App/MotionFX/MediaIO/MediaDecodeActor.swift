@@ -373,7 +373,8 @@ public actor MediaDecodeActor {
         at time: RationalTime
     ) async throws -> SendableTextureBox {
         let cachedFrame = try await fetchOrDecodeFrame(assetID: assetID, url: url, at: time)
-        return SendableTextureBox(cachedFrame.texture)
+        // A cache eviction or memory warning can occur between decode and GPU completion.
+        return SendableTextureBox(cachedFrame.texture, retaining: cachedFrame)
     }
 
     /// 解碼指定時間點的 `CVPixelBuffer`（共用心臟 LRU 快取，供 RIFE / FrameBlend 補幀使用）。
@@ -409,10 +410,15 @@ public actor MediaDecodeActor {
         }
         readers.removeAll()
         rawToBakedAssetIDs.removeAll()
+        trimFrameCache()
+        assets.removeAll()
+    }
+
+    // Do not cancel readers shared with an active export on a preview memory warning.
+    public func trimFrameCache() {
         frameCache.removeAll()
         lruOrder.removeAll()
         cachedBytes = 0
-        assets.removeAll()
         CVMetalTextureCacheFlush(textureCache, 0)
     }
 

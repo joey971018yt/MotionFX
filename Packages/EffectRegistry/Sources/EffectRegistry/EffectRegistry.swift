@@ -144,3 +144,23 @@ public struct EffectCatalogExpansion {
         else { expanded.formSymmetricDifference([category]) }
     }
 }
+
+extension EffectInstance {
+    /// Randomize static creative controls only. Keep user timing, keys and A/B links intact.
+    public mutating func randomizeImpactControls(_ descriptor: EffectDescriptor) {
+        guard descriptor.id == effectID, descriptor.searchAliases.contains("Film Impact") else { return }
+        for p in descriptor.parameters {
+            guard !["mode","sourceLayer","progress"].contains(p.key),
+                  parameters[p.key]?.keyframes.isEmpty != false else { continue }
+            if let options = p.enumOptions, let option = options.randomElement() {
+                parameters[p.key] = .init(staticValue: .enumIndex(option))
+            } else if let lo = p.minValue, let hi = p.maxValue, let baseline = p.defaultValue.doubleValue {
+                let span = (hi-lo) * 0.3
+                var value = Double.random(in: max(lo,baseline-span)...min(hi,baseline+span))
+                if p.key == "seed" { value = Double(Int.random(in: 0...999)) }
+                if ["turns","count","interval","bands"].contains(p.key) { value.round() }
+                parameters[p.key] = .init(staticValue: .double(value))
+            }
+        }
+    }
+}

@@ -54,9 +54,14 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
             alpha: 1.0
         )
         view.preferredFramesPerSecond = Int(max(24, min(120, snapshot.composition.fps)))
-        view.enableSetNeedsDisplay = false
-        view.isPaused = false
+        view.enableSetNeedsDisplay = !playing
+        view.isPaused = !playing
         view.delegate = context.coordinator
+        context.coordinator.viewport = view
+        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.resumeViewport),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.memoryWarning),
+                                               name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
 
         let hasActor = context.coordinator.ensureRenderActor(device: device)
         DispatchQueue.main.async {
@@ -93,6 +98,13 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
         if isResetRequired || sizeChanged {
             context.coordinator.pendingReset = true
         }
+        // A paused editor needs no display link. SwiftUI changes request one draw,
+        // and the coordinator coalesces changes made during an in-flight frame.
+        if uiView.isPaused != !playing {
+            uiView.enableSetNeedsDisplay = !playing
+            uiView.isPaused = !playing
+        }
+        if !playing { uiView.setNeedsDisplay() }
         uiView.clearColor = MTLClearColor(
             red: snapshot.composition.backgroundColor.r,
             green: snapshot.composition.backgroundColor.g,
@@ -176,13 +188,53 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
             return true
         }
 
+        @objc func memoryWarning() {
+            Task { [renderActor, mediaDecoder, textureGenerator] in
+                await renderActor?.purgeCaches()
+                await textureGenerator?.purgeCaches()
+                await mediaDecoder?.trimFrameCache()
+            }
+        }
+
+        weak var viewport: MTKView?
+        @objc func resumeViewport() {
+            surfaceRevision &+= 1
+            pendingReset = true
+            pausedRetries = 0
+            viewport?.setNeedsDisplay()
+        }
+
+        private var surfaceRevision = 0
+        private var pausedRetries = 0
+        private var redrawPending = false
+        private var retryAfter: TimeInterval = 0
+        private var retryScheduled = false
+
+        private func retryPausedDraw(_ view: MTKView) {
+            guard view.isPaused, !retryScheduled, view.window != nil, pausedRetries < 2 else { return }
+            pausedRetries += 1
+            retryScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self, weak view] in
+                self?.retryScheduled = false
+                if let view, view.isPaused, view.window != nil { view.setNeedsDisplay() }
+            }
+        }
+
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            surfaceRevision &+= 1
             lastRenderedSnapshot = nil
+            pendingReset = true
+            if view.isPaused { view.setNeedsDisplay() }
         }
 
         func draw(in view: MTKView) {
-            guard !isRenderingFrame,
-                  let actor = renderActor else {
+            guard let actor = renderActor else { return }
+            guard !isRenderingFrame else {
+                if view.isPaused { redrawPending = true }
+                return
+            }
+            guard CACurrentMediaTime() >= retryAfter else {
+                retryPausedDraw(view)
                 return
             }
 
@@ -200,23 +252,25 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                 return
             }
 
-            guard let drawable = view.currentDrawable else {
-                return
-            }
-
+            guard view.window?.windowScene?.activationState == .foregroundActive,
+                  let layer = view.layer as? CAMetalLayer else { return }
+            let revision = surfaceRevision
+            let surface = SendableBox(value: layer)
             pendingReset = false
             let colorSpace = frameSnapshot.isExporting ? ColorSpacePreset.displayP3 : .rec709
-            let boxedDrawable = SendableBox(value: drawable)
-            let boxedTexture = SendableTextureBox(drawable.texture)
             let decoder = mediaDecoder
             let texGen = textureGenerator
             let cache = bakeCache
             let playing = self.playing
 
             isRenderingFrame = true
-            Task { [weak self] in
+            Task { [weak self, weak view] in
                 defer {
                     self?.isRenderingFrame = false
+                    if let self, let view, self.redrawPending {
+                        self.redrawPending = false
+                        if view.isPaused { view.setNeedsDisplay() }
+                    }
                 }
 
                 var sourceTextures: [UUID: SendableTextureBox] = [:]
@@ -239,24 +293,43 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                     lutDomains: &lutDomains
                 )
 
+                // Don't hold a display surface while AVFoundation decodes. A drawable
+                // wait must never block UIKit, including during lock/unlock and resize.
+                guard self?.surfaceRevision == revision,
+                      view?.window?.windowScene?.activationState == .foregroundActive else { return }
+                let target = await Task.detached(priority: .userInitiated) { () -> SendableTextureBox? in
+                    guard let drawable = surface.value.nextDrawable() else { return nil }
+                    return SendableTextureBox(drawable.texture, presenting: drawable)
+                }.value
+                guard self?.surfaceRevision == revision,
+                      view?.window?.windowScene?.activationState == .foregroundActive else { return }
+                guard let target else {
+                    self?.pendingReset = true
+                    if let view { self?.retryPausedDraw(view) }
+                    return
+                }
                 do {
                     try await actor.render(
                         snapshot: frameSnapshot,
                         sourceTextures: sourceTextures,
                         motionVectors: nil,
                         isResetRequired: needsReset,
-                        destination: boxedTexture,
+                        destination: target,
                         colorSpace: colorSpace,
                         allCompositions: frameCompositions,
                         lutTextures: lutTextures,
                         lutDomains: lutDomains, showTransparency: showChecker, sample: sampleRequest
                     )
-                    boxedDrawable.value.present()
+                    guard self?.surfaceRevision == revision else { return }
+                    self?.pausedRetries = 0
                     self?.lastRenderedSnapshot = frameSnapshot
                     self?.lastRenderedCompositions = frameCompositions
                     self?.lastRenderedAssetURLs = frameAssetURLs
                 } catch {
                     self?.lastRenderedSnapshot = nil
+                    self?.retryAfter = CACurrentMediaTime() + 0.5
+                    self?.memoryWarning()
+                    if let view { self?.retryPausedDraw(view) }
                 }
             }
         }
@@ -318,7 +391,15 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                         bakeCache: bakeCache,
                         playbackFPS: playing ? composition.fps : nil
                     ) {
-                        sourceTextures[layer.id] = videoBox
+                        var source = videoBox
+                        for (id, earlier) in LayerTextureGenerator.echoTimes(layer, at: compTime, fps: composition.fps) {
+                            guard !Task.isCancelled, let frame = try? await decoder.decodeTexture(
+                                for: layer, assetID: assetID, url: url, at: earlier, sourceDuration: sourceDuration,
+                                bakeCache: bakeCache, playbackFPS: playing ? composition.fps : nil
+                            ) else { break }
+                            source.auxiliary[id, default: []].append(frame)
+                        }
+                        sourceTextures[layer.id] = source
                     }
 
                 case .solid, .shape, .text, .image:

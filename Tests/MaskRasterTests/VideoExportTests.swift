@@ -15,7 +15,7 @@ final class VideoExportTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let shaders = root.appendingPathComponent("App/MotionFX/RenderEngineMetal/Shaders")
-        let source = try ["CommonTypes", "Compositor", "ExtendedEffects", "ColorAndBlur"].map {
+        let source = try ["CommonTypes", "Compositor", "ExtendedEffects", "ColorAndBlur", "TurbulentDisplace", "CreativeEffects"].map {
             try String(contentsOf: shaders.appendingPathComponent($0 + ".metal"), encoding: .utf8)
                 .replacingOccurrences(of: "#include \"CommonTypes.metal\"", with: "")
         }.joined(separator: "\n")
@@ -27,6 +27,164 @@ final class VideoExportTests: XCTestCase {
         let renderer = try renderer()
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         return try XCTUnwrap(ExportBakeActor(renderActor: renderer, device: device))
+    }
+
+    func testVideoSurfaceSurvivesDecoderEviction() async throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "audio-tail", withExtension: "mp4", subdirectory: "Fixtures"))
+        let decoder = try XCTUnwrap(MediaDecodeActor())
+        let renderer = try renderer()
+        let id = UUID()
+        let frame = try await decoder.decodeTexture(assetID: id, url: url, at: .zero)
+        XCTAssertTrue(frame.hasRetainedBacking)
+        await decoder.trimFrameCache()
+        let remaining = await decoder.currentCachedFrameCount
+        XCTAssertEqual(remaining, 0)
+        let w = frame.texture.width, h = frame.texture.height
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = [.shaderRead, .shaderWrite]
+        let dest = try XCTUnwrap(frame.texture.device.makeTexture(descriptor: desc))
+        var layer = Layer(name: "Decoded", type: .video, payload: .video(assetID: id, sourceDuration: .fromSeconds(1)))
+        layer.effects = ["distort.turbulent_displace", "fx.color_wheels", "fx.micro_contrast_sharpen",
+                         "fx.volumetric_rays"].map { EffectInstance(effectID: $0) }
+        let comp = Composition(width: w, height: h, fps: 60, layers: [layer])
+        let shot = CompositionSnapshot(composition: comp, assetsByID: [:], evaluationTime: .zero)
+        try await renderer.render(snapshot: shot, sourceTextures: [layer.id: frame], destination: SendableTextureBox(dest))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        dest.getBytes(&pixel, bytesPerRow: 4, from: MTLRegionMake2D(w/2,h/2,1,1), mipmapLevel: 0)
+        XCTAssertEqual(pixel[3], 255)
+    }
+
+    func testPausedFourEffectPreview() async throws {
+        let renderer = try renderer()
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        for (w,h) in [(1920,1080),(2560,1440)] {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,width: w,height: h,mipmapped: false)
+            desc.storageMode = .shared
+            desc.usage = [.shaderRead,.shaderWrite]
+            let source = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            let dest = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            var data = [UInt32](repeating: 0xff201008,count: w*h)
+            for y in 0..<h {
+                for x in 0..<w where (x/100 + y/100) % 2 == 0 { data[y*w+x] = 0xffc0dfff }
+            }
+            source.replace(region: MTLRegionMake2D(0,0,w,h),mipmapLevel: 0,withBytes: data,bytesPerRow: 4*w)
+            var layer = Layer(name: "60fps",type: .video,payload: .video(assetID: UUID(),sourceDuration: .fromSeconds(1)))
+            layer.effects = ["distort.turbulent_displace", "fx.color_wheels", "fx.micro_contrast_sharpen",
+                             "fx.volumetric_rays"].map { EffectInstance(effectID: $0) }
+            let comp = Composition(width: w,height: h,fps: 60,layers: [layer])
+            for scale in [1.0,0.5] {
+                var previous: [UInt32] = []
+                let shot = CompositionSnapshot(composition: comp,assetsByID: [:],evaluationTime: .fromSeconds(0.5),
+                                               previewScale: scale,isExporting: false)
+                for _ in 0..<3 {
+                    try await renderer.render(snapshot: shot,sourceTextures: [layer.id:SendableTextureBox(source)],
+                                              destination: SendableTextureBox(dest))
+                    var row = [UInt32](repeating: 0,count: w)
+                    dest.getBytes(&row,bytesPerRow: w*4,from: MTLRegionMake2D(0,h/2, w,1),mipmapLevel: 0)
+                    XCTAssertGreaterThan(Set(row).count, 2)
+                    if !previous.isEmpty { XCTAssertTrue(row == previous) }
+                    previous = row
+                }
+                let bytes = await renderer.lastWorkingTextureBytes
+                print("Four effects: \(w)x\(h) scale=\(scale) scratch=\(bytes)")
+            }
+        }
+    }
+
+    func testPreviewEffectWorkingSetAndCompletion() async throws {
+        let renderer = try renderer()
+        let generator = try XCTUnwrap(LayerTextureGenerator())
+        let w = 1920, h = 1080
+        let source = try await generator.solidTexture(color: .init(r: 1,g: 0,b: 0,a: 1), width: w,height: h)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = [.shaderRead,.shaderWrite]
+        let dest = try XCTUnwrap(source.texture.device.makeTexture(descriptor: desc))
+        func render(_ count: Int, _ scale: Double, export: Bool = false) async throws -> Int {
+            var layer = Layer(name: "Preview",type: .video,payload: .video(assetID: UUID(),sourceDuration: .fromSeconds(1)))
+            layer.effects = (0..<count).map { _ in EffectInstance(effectID: "blur.gaussian") }
+            let comp = Composition(width: w,height: h,layers: [layer])
+            let snap = CompositionSnapshot(composition: comp,assetsByID: [:],evaluationTime: .zero,
+                                           previewScale: scale,isExporting: export)
+            try await renderer.render(snapshot: snap,sourceTextures: [layer.id:source],destination: SendableTextureBox(dest))
+            var pixel = [UInt8](repeating: 0,count: 4)
+            dest.getBytes(&pixel,bytesPerRow: 4,from: MTLRegionMake2D(w/2,h/2,1,1),mipmapLevel: 0)
+            XCTAssertGreaterThan(pixel[0],240)
+            XCTAssertLessThan(pixel[1],5)
+            return await renderer.lastWorkingTextureBytes
+        }
+        let half = try await render(2,0.5)
+        let stacked = try await render(8,0.5)
+        let full = try await render(2,1)
+        let exported = try await render(2,0.25,export: true)
+        XCTAssertEqual(half,stacked)
+        XCTAssertLessThan(half,full/2)
+        XCTAssertEqual(exported,full)
+        print("1080p scratch bytes: half=\(half), eight=\(stacked), full=\(full), export=\(exported)")
+    }
+
+    func testCreativeTransitionsOnPatternedFrames() async throws {
+        let renderer = try renderer()
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let w = 320, h = 180
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = [.shaderRead, .shaderWrite]
+        let region = MTLRegionMake2D(0, 0, w, h)
+        func pattern(_ warm: Bool) throws -> SendableTextureBox {
+            let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            var bytes = [UInt8]()
+            for y in 0..<h {
+                for x in 0..<w {
+                    let dx = x - (warm ? 220 : 95), dy = y - 90
+                    let ring = Int(sqrt(Double(dx*dx + dy*dy)))
+                    let lit = ring < 24 || (44...47).contains(ring) || ring % 36 < 2
+                    let v = UInt8(26 + (x/20 + y/20) % 2 * 36)
+                    let color: [UInt8] = warm ? [UInt8(60 + y), v, 8, 255] : [6, v, UInt8(235 - y), 255]
+                    bytes += lit ? [255, 248, 215, 255] : color
+                }
+            }
+            tex.replace(region: region, mipmapLevel: 0, withBytes: bytes, bytesPerRow: w*4)
+            return SendableTextureBox(tex)
+        }
+        let a = Layer(name: "A", type: .solid, payload: .solid(color: .white, width: w, height: h))
+        var b = Layer(name: "B", type: .solid, payload: .solid(color: .white, width: w, height: h))
+        let sources = [a.id: try pattern(false), b.id: try pattern(true)]
+        let dest = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        var frames = Set<Data>()
+        for kind in ["dissolve", "whip", "lens", "leak", "burn", "glitch", "flash", "liquid", "pixel", "wipe", "iris",
+                     "camera", "stretch", "split", "film_roll", "cube", "flip", "roll", "phosphor", "ray"] {
+            b.effects = [EffectInstance(effectID: "transition." + kind, parameters: [
+                "mode": .init(staticValue: .enumIndex("雙圖層")),
+                "sourceLayer": .init(staticValue: .enumIndex(a.id.uuidString)),
+                "progress": .init(staticValue: .double(43))
+            ])]
+            let comp = Composition(width: w, height: h, layers: [b, a])
+            let snap = CompositionSnapshot(composition: comp, assetsByID: [:], evaluationTime: .zero, isExporting: true)
+            try await renderer.render(snapshot: snap, sourceTextures: sources, destination: SendableTextureBox(dest))
+            var bytes = [UInt8](repeating: 0, count: w*h*4)
+            dest.getBytes(&bytes, bytesPerRow: w*4, from: region, mipmapLevel: 0)
+            XCTAssertTrue(frames.insert(Data(bytes)).inserted, "Duplicate output for " + kind)
+            if kind == "camera" {
+                b.effects[0].parameters["progress"] = b.transitionProgress(from: .zero, to: .fromSeconds(1))
+                func animated(_ shutter: Double, _ spring: Double) async throws -> Data {
+                    b.effects[0].parameters["shutter"] = .init(staticValue: .double(shutter))
+                    b.effects[0].parameters["overshoot"] = .init(staticValue: .double(spring))
+                    let scene = Composition(width: w,height: h,fps: 30,layers: [b,a])
+                    let shot = CompositionSnapshot(composition: scene,assetsByID: [:],
+                        evaluationTime: .fromSeconds(0.72), isExporting: true)
+                    try await renderer.render(snapshot: shot,sourceTextures: sources,destination: SendableTextureBox(dest))
+                    dest.getBytes(&bytes,bytesPerRow: w*4,from: region,mipmapLevel: 0)
+                    return Data(bytes)
+                }
+                let sharp = try await animated(0,0)
+                let blurred = try await animated(100,0)
+                let rebound = try await animated(0,100)
+                XCTAssertNotEqual(sharp, blurred)
+                XCTAssertNotEqual(sharp, rebound)
+            }
+        }
     }
 
     func testTransitionModesAndOverlap() async throws {
@@ -55,11 +213,22 @@ final class VideoExportTests: XCTestCase {
             dest.getBytes(&bytes, bytesPerRow: 4, from: MTLRegionMake2D(16, 16, 1, 1), mipmapLevel: 0)
             return bytes
         }
-        for kind in ["zoom", "spin", "dissolve", "luma"] {
+        for kind in ["zoom", "spin", "dissolve", "luma", "whip", "lens", "leak", "burn", "glitch",
+                     "flash", "liquid", "pixel", "wipe", "iris",
+                     "camera", "stretch", "split", "film_roll", "cube", "flip", "roll", "phosphor", "ray"] {
             let start = try await pixel("雙圖層", 0, kind)
             let end = try await pixel("雙圖層", 0.8, kind)
             XCTAssertGreaterThan(start[2], 245)
             XCTAssertGreaterThan(end[0], 245)
+            let hiddenIn = try await pixel("進場", 0, kind)
+            let hiddenOut = try await pixel("出場", 0.8, kind)
+            XCTAssertGreaterThan(hiddenIn[1], 245, kind)
+            XCTAssertGreaterThan(hiddenOut[1], 245, kind)
+            let sample = try await pixel("雙圖層", 0.4, kind)
+            let repeatSample = try await pixel("雙圖層", 0.4, kind)
+            XCTAssertEqual(sample, repeatSample, kind)
+            if kind == "flash" { XCTAssertGreaterThan(sample[1], 245) }
+            if kind == "wipe" { XCTAssertGreaterThan(sample[0], 245) }
         }
         let middle = try await pixel("雙圖層", 0.4)
         XCTAssertGreaterThan(middle[0], 100)
@@ -79,6 +248,68 @@ final class VideoExportTests: XCTestCase {
         let exit = try await pixel("出場", 0.8)
         XCTAssertGreaterThan(entrance[1], 245)
         XCTAssertGreaterThan(exit[1], 245)
+    }
+
+    func testImpactTextTimingAndLayout() async throws {
+        let generator = try XCTUnwrap(LayerTextureGenerator())
+        let comp = Composition(width: 320, height: 180)
+        var layer = Layer.subtitle(in: comp, at: .fromSeconds(1))
+        layer.payload = .text(content: "文字 ABC", fontName: "Helvetica", fontSize: 34, color: .white)
+        let fx = EffectInstance(effectID: "fx.text_animator", parameters: [
+            "progress": layer.transitionProgress(from: layer.inPoint, to: layer.inPoint + .fromSeconds(1))])
+        layer.effects = [fx]
+        func alpha(_ time: Double) async throws -> [Float16] {
+            let result = try await generator.texture(for: layer, compositionWidth: 320, compositionHeight: 180,
+                                                     assetURLs: [:], at: .fromSeconds(time))
+            let source = try XCTUnwrap(result)
+            let texture = source.auxiliary[fx.id]?.first?.texture ?? source.texture
+            var pixels = [Float16](repeating: 0, count: 320*180*4)
+            texture.getBytes(&pixels, bytesPerRow: 320*8, from: MTLRegionMake2D(0,0,320,180), mipmapLevel: 0)
+            return stride(from: 3,to: pixels.count,by: 4).map { pixels[$0] }
+        }
+        let start = try await alpha(1), mid = try await alpha(1.5), end = try await alpha(2)
+        XCTAssertFalse(start.contains { $0 > 0 })
+        XCTAssertGreaterThan(mid.filter { $0 > 0 }.count, 50)
+        XCTAssertLessThan(mid.filter { $0 > 0 }.count, end.filter { $0 > 0 }.count)
+        let near = try await alpha(1.999)
+        let overlap = zip(near,end).filter { $0 > 0.5 && $1 > 0.5 }.count
+        XCTAssertGreaterThan(overlap, end.filter { $0 > 0.5 }.count * 9 / 10)
+        layer.effects = []
+        let plain = try await alpha(2)
+        XCTAssertTrue(plain == end)
+    }
+
+    func testImpactEchoAndSweep() async throws {
+        let renderer = try renderer()
+        let generator = try XCTUnwrap(LayerTextureGenerator())
+        let red = RGBA(r: 1,g: 0,b: 0,a: 1), blue = RGBA(r: 0,g: 0,b: 1,a: 1)
+        var layer = Layer(name: "echo", type: .video, outPoint: .fromSeconds(2),
+                          payload: .video(assetID: UUID(), sourceDuration: .fromSeconds(2)))
+        let echo = EffectInstance(effectID: "fx.echo")
+        layer.effects = [echo]
+        XCTAssertEqual(LayerTextureGenerator.echoTimes(layer, at: .zero, fps: 30).count, 0)
+        XCTAssertEqual(LayerTextureGenerator.echoTimes(layer, at: .fromSeconds(0.1), fps: 30).count, 1)
+        var source = try await generator.solidTexture(color: red, width: 64, height: 64)
+        source.auxiliary[echo.id] = [try await generator.solidTexture(color: blue, width: 64, height: 64)]
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 64, height: 64, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = [.shaderRead,.shaderWrite]
+        let dest = try XCTUnwrap(source.texture.device.makeTexture(descriptor: desc))
+        func render() async throws -> [UInt8] {
+            let comp = Composition(width: 64,height: 64,layers: [layer])
+            let snap = CompositionSnapshot(composition: comp, assetsByID: [:],evaluationTime: .fromSeconds(0.1),isExporting: true)
+            try await renderer.render(snapshot: snap,sourceTextures: [layer.id:source],destination: SendableTextureBox(dest))
+            var row = [UInt8](repeating: 0,count: 256)
+            dest.getBytes(&row,bytesPerRow: 256,from: MTLRegionMake2D(0,32,64,1),mipmapLevel: 0)
+            return row
+        }
+        let trail = try await render()
+        XCTAssertGreaterThan(trail[128],trail[130])
+        XCTAssertGreaterThan(trail[130],100)
+        layer.effects = [EffectInstance(effectID: "fx.light_sweep")]
+        let sweep = try await render()
+        XCTAssertGreaterThan(sweep[129],100)
+        XCTAssertLessThan(sweep[1],5)
     }
 
     func testEffectOnSubtitlePreservesBackground() async throws {

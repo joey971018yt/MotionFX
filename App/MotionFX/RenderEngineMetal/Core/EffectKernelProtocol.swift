@@ -48,8 +48,22 @@ public struct RenderContext {
         self.lutDomains = lutDomains
     }
 
-    public mutating func borrowTexture(width: Int, height: Int, format: MTLPixelFormat = .rgba16Float) -> any MTLTexture {
-        let tex = texturePool.checkout(width: width, height: height, pixelFormat: format)
+    // Only reuse tracked private textures after their last encoder in this command buffer.
+    // Keep them out of the shared pool until GPU completion.
+    private(set) var scratch: [any MTLTexture] = []
+    mutating func releaseScratch(since mark: Int, keeping output: any MTLTexture) {
+        for i in (mark..<borrowedTextures.count).reversed() where borrowedTextures[i] !== output {
+            scratch.append(borrowedTextures.remove(at: i))
+        }
+    }
+
+    public mutating func borrowTexture(width: Int, height: Int, format: MTLPixelFormat = .rgba16Float) throws -> any MTLTexture {
+        if let i = scratch.lastIndex(where: { $0.width == width && $0.height == height && $0.pixelFormat == format }) {
+            let tex = scratch.remove(at: i)
+            borrowedTextures.append(tex)
+            return tex
+        }
+        let tex = try texturePool.checkout(width: width, height: height, pixelFormat: format)
         borrowedTextures.append(tex)
         return tex
     }
@@ -114,17 +128,41 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         return state
     }
 
-    /// 套用單一特效（涵蓋 `BuiltinEffectCatalog` 除 `time.optical_flow_retime` 外之全部 effectID）。
+    /// 套用 GPU 特效。變速在解碼時處理，逐字動畫由 Core Text 排版後交給 RenderActor 混合。
     public func applyEffect(
         context: inout RenderContext,
         effectID: String,
         params: EvaluatedEffectParams,
         previousParams: EvaluatedEffectParams? = nil,
+        history: [SendableTextureBox] = [],
         transitionSource: (any MTLTexture)? = nil,
         input: any MTLTexture,
         output: any MTLTexture
     ) throws -> Bool {
+        if let style = TransitionStyle(rawValue: effectID) {
+            let mode = params.string("mode")
+            if mode == "雙圖層" && transitionSource == nil { return false }
+            return try encodeTransition(style, params, previous: previousParams, context: context, from: transitionSource ?? input,
+                                        to: input, output: output)
+        }
         switch effectID {
+        case "fx.echo":
+            guard !history.isEmpty else { return false }
+            var samples = history.prefix(4).map { $0.texture }
+            var args = SIMD2<Float>(Float(samples.count), Float(min(100, max(0,params.double("decay")))/100))
+            while samples.count < 4 { samples.append(input) }
+            try dispatchCompute(name: "echo_kernel", context: context, textures: [input] + samples + [output],
+                                bytes: &args, length: MemoryLayout.size(ofValue: args))
+            return true
+        case "fx.light_sweep":
+            let args = [SIMD4<Float>(Float(params.double("progress")/100), Float(params.double("direction") * .pi/180),
+                                     Float(params.double("intensity")/100), Float(params.double("width")/100)),
+                        SIMD4<Float>(Float(params.double("warmth")/100),0,0,0)]
+            try args.withUnsafeBytes { bytes in
+                try dispatchCompute(name: "light_sweep_kernel", context: context, textures: [input,output],
+                                    bytes: bytes.baseAddress!, length: bytes.count)
+            }
+            return true
         case "transition.zoom", "transition.spin", "transition.dissolve", "transition.luma":
             let mode = params.string("mode")
             if mode == "雙圖層" && transitionSource == nil { return false }
@@ -861,7 +899,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         let repeatFlag: Int32 = params.bool("repeatEdge", default: true) ? 1 : 0
         var pH = Params(radiusPx: dims == "vertical" ? 0.0 : baseRadius * aspect, repeatEdge: repeatFlag)
         var pV = Params(radiusPx: dims == "horizontal" ? 0.0 : baseRadius / aspect, repeatEdge: repeatFlag)
-        let intermediate = context.borrowTexture(width: output.width, height: output.height)
+        let intermediate = try context.borrowTexture(width: output.width, height: output.height)
         try dispatchCompute(
             name: "gaussian_blur_h_kernel",
             context: context,
@@ -1140,7 +1178,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         var w = max(1, input.width / 2)
         var h = max(1, input.height / 2)
         for _ in 0..<levels {
-            mipTextures.append(context.borrowTexture(width: w, height: h))
+            mipTextures.append(try context.borrowTexture(width: w, height: h))
             w = max(1, w / 2)
             h = max(1, h / 2)
         }
@@ -1172,7 +1210,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         }
 
         for i in stride(from: levels - 2, through: 0, by: -1) {
-            let dest = context.borrowTexture(width: mipTextures[i].width, height: mipTextures[i].height)
+            let dest = try context.borrowTexture(width: mipTextures[i].width, height: mipTextures[i].height)
             var fp = FilterParams(radius: radius, aspectRatio: aspectRatio, levelWeight: 0.65)
             try dispatchCompute(
                 name: "deep_bloom_upsample_kernel",
@@ -1346,7 +1384,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         let factor = min(max(params.double("scaleFactor", default: 1.5), 1.0), 2.5)
         let scaledW = max(output.width, min(4096, Int((Double(input.width) * factor).rounded())))
         let scaledH = max(output.height, min(4096, Int((Double(input.height) * factor).rounded())))
-        let easuTex = context.borrowTexture(width: scaledW, height: scaledH, format: output.pixelFormat)
+        let easuTex = try context.borrowTexture(width: scaledW, height: scaledH, format: output.pixelFormat)
 
         var easu = EASUParams(
             inputSize: SIMD2(UInt32(input.width), UInt32(input.height)),
@@ -1369,7 +1407,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
                 length: MemoryLayout<RCASParams>.stride
             )
         } else {
-            let rcasTex = context.borrowTexture(width: scaledW, height: scaledH, format: output.pixelFormat)
+            let rcasTex = try context.borrowTexture(width: scaledW, height: scaledH, format: output.pixelFormat)
             try dispatchCompute(
                 name: "fsr1_rcas_kernel",
                 context: context,
@@ -1400,7 +1438,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         if input.pixelFormat == output.pixelFormat {
             sourceTex = input
         } else {
-            let converted = context.borrowTexture(width: input.width, height: input.height, format: output.pixelFormat)
+            let converted = try context.borrowTexture(width: input.width, height: input.height, format: output.pixelFormat)
             try encodeIdentityResample(context: context, input: input, output: converted)
             sourceTex = converted
         }
@@ -1415,7 +1453,7 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
 
         do {
             if postSharpen > 0.001 {
-                let spatialTex = context.borrowTexture(width: output.width, height: output.height, format: output.pixelFormat)
+                let spatialTex = try context.borrowTexture(width: output.width, height: output.height, format: output.pixelFormat)
                 try metalFXSpatial.encode(
                     commandBuffer: context.commandBuffer,
                     inputColor: sourceTex,
@@ -1463,6 +1501,66 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
     }
 
     // MARK: - Helpers
+
+    private enum TransitionStyle: String {
+        case camera = "transition.camera", stretch = "transition.stretch", split = "transition.split"
+        case filmRoll = "transition.film_roll", cube = "transition.cube", flip = "transition.flip"
+        case roll = "transition.roll", phosphor = "transition.phosphor", ray = "transition.ray"
+        case whip = "transition.whip", lens = "transition.lens", leak = "transition.leak"
+        case burn = "transition.burn", glitch = "transition.glitch", flash = "transition.flash"
+        case liquid = "transition.liquid", pixel = "transition.pixel"
+        case wipe = "transition.wipe", iris = "transition.iris"
+    }
+
+    private func encodeTransition(_ style: TransitionStyle, _ params: EvaluatedEffectParams, previous: EvaluatedEffectParams?,
+                                  context: RenderContext, from: any MTLTexture,
+                                  to: any MTLTexture, output: any MTLTexture) throws -> Bool {
+        guard let descriptor = EffectRegistry.shared.descriptor(for: style.rawValue) else { return false }
+        func number(_ key: String) -> Float {
+            guard let d = descriptor.parameters.first(where: { $0.key == key }),
+                  let lo = d.minValue, let hi = d.maxValue, let fallback = d.defaultValue.doubleValue else { return 0 }
+            let v = params.double(key, default: fallback)
+            return Float(min(hi, max(lo, v.isFinite ? v : fallback)))
+        }
+        func pct(_ key: String) -> Float { number(key) / 100 }
+        let mode = params.string("mode")
+        let shape = params.string("shape")
+        // Style ID and three controls, matching the Metal switch.
+        let controls: SIMD4<Float> = switch style {
+        case .camera: SIMD4(11, pct("zoom"), number("roll") * .pi / 180, 0)
+        case .stretch: SIMD4(12, pct("intensity"), 0, 0)
+        case .split: SIMD4(13, pct("pivot"), 0, 0)
+        case .filmRoll: SIMD4(14, number("turns").rounded(), pct("gap"), 0)
+        case .cube: SIMD4(15, pct("depth"), 0, 0)
+        case .flip: SIMD4(16, pct("depth"), 0, 0)
+        case .roll: SIMD4(17, pct("depth"), 0, 0)
+        case .phosphor: SIMD4(18, pct("intensity"), 0, 0)
+        case .ray: SIMD4(19, pct("intensity"), 0, 0)
+        case .whip: SIMD4(1, pct("blur"), 0, 0)
+        case .lens: SIMD4(2, pct("radius"), pct("highlights"), 0)
+        case .leak: SIMD4(3, pct("intensity"), pct("warmth"), 0)
+        case .burn: SIMD4(4, pct("intensity"), pct("softness"), 0)
+        case .glitch: SIMD4(5, pct("intensity"), number("bands").rounded(), pct("split"))
+        case .flash: SIMD4(6, pct("intensity"), pct("width"), 0)
+        case .liquid: SIMD4(7, pct("intensity"), number("frequency"), 0)
+        case .pixel: SIMD4(8, pct("block"), pct("scatter"), 0)
+        case .wipe: SIMD4(9, pct("softness"), 0, 0)
+        case .iris: SIMD4(10, pct("softness"), shape == "矩形" ? 2 : (shape == "菱形" ? 1 : 0), 0)
+        }
+        let delta = abs(pct("progress") - Float(previous?.double("progress", default: 50) ?? 50) / 100)
+        let uniforms = [
+            SIMD4<Float>(pct("progress"), mode == "雙圖層" ? 2 : (mode == "出場" ? 1 : 0),
+                         number("direction") * .pi / 180, number("seed").rounded()),
+            controls, SIMD4<Float>(pct("centerX"), pct("centerY"),
+                Float(["向左", "向右", "向上", "向下"].firstIndex(of: params.string("axis")) ?? 0), min(0.15, delta)),
+            SIMD4<Float>(pct("easeIn"), pct("easeOut"), pct("overshoot"), pct("shutter"))
+        ]
+        try uniforms.withUnsafeBytes { bytes in
+            try dispatchCompute(name: "creative_transition_kernel", context: context,
+                                textures: [from, to, output], bytes: bytes.baseAddress!, length: bytes.count)
+        }
+        return true
+    }
 
     private func dispatchCompute(
         name: String,

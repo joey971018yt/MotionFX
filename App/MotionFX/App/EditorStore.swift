@@ -2674,7 +2674,8 @@ public final class EditorStore {
 
     public func addEffect(effectID: String) {
         guard var instance = EffectRegistry.shared.makeDefaultInstance(effectID: effectID) else { return }
-        if effectID.hasPrefix("transition.") {
+        guard instance.canAttachSource(to: selectedLayer) else { return }
+        if instance.hasAutomaticProgress {
             guard let layer = selectedLayer, layer.canTransition else { return }
             instance.parameters["progress"] = layer.transitionProgress(
                 from: layer.inPoint, to: min(layer.outPoint, layer.inPoint + .fromSeconds(0.5)))
@@ -2699,7 +2700,11 @@ public final class EditorStore {
                   let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == targetLayerID }) else {
                 return
             }
-            proj.compositions[cIdx].layers[lIdx].effects.append(instance)
+            if instance.usesSourceFrames {
+                proj.compositions[cIdx].layers[lIdx].effects.insert(instance, at: 0)
+            } else {
+                proj.compositions[cIdx].layers[lIdx].effects.append(instance)
+            }
         }
         documentRevision &+= 1
         selectedEffectID = instance.id
@@ -2907,6 +2912,7 @@ public final class EditorStore {
                 return
             }
             let src = proj.compositions[cIdx].layers[lIdx].effects[eIdx]
+            guard !src.usesSourceFrames else { return }
             let copy = EffectInstance(
                 id: UUID(),
                 effectID: src.effectID,
@@ -2939,7 +2945,7 @@ public final class EditorStore {
             var list = proj.compositions[cIdx].layers[lIdx].effects
             guard let srcIdx = list.firstIndex(where: { $0.id == effectID }) else { return }
             let dstIdx = max(0, min(max(0, list.count - 1), srcIdx + offset))
-            guard dstIdx != srcIdx else { return }
+            guard dstIdx != srcIdx, !list[srcIdx].usesSourceFrames, !list[dstIdx].usesSourceFrames else { return }
             let item = list.remove(at: srcIdx)
             list.insert(item, at: dstIdx)
             proj.compositions[cIdx].layers[lIdx].effects = list
@@ -2958,7 +2964,7 @@ public final class EditorStore {
             }
             let fxID = proj.compositions[cIdx].layers[lIdx].effects[eIdx].effectID
             if var defaults = EffectRegistry.shared.makeDefaultInstance(effectID: fxID) {
-                if fxID.hasPrefix("transition.") {
+                if defaults.hasAutomaticProgress {
                     let layer = proj.compositions[cIdx].layers[lIdx]
                     defaults.parameters["progress"] = layer.transitionProgress(
                         from: layer.inPoint, to: min(layer.outPoint, layer.inPoint + .fromSeconds(0.5)))

@@ -579,7 +579,66 @@ public enum BuiltinEffectCatalog {
                       scalar("centerY", "中心 Y", 50, 0...100, "%"),
                       choice("edgeMode", "邊緣模式", ["clamp", "reflect", "transparent", "tile"])]
         }
+        let direction = scalar("direction", "方向", 0, -360...360, "°")
+        let softness = scalar("softness", "柔邊", 12, 0...100, "%")
+        let intensity = scalar("intensity", "強度", 80, 0...100, "%")
+        let variation = scalar("seed", "隨機種子", 7, 0...999)
+        let centerXY = [scalar("centerX", "中心 X", 50, 0...100, "%"),
+                        scalar("centerY", "中心 Y", 50, 0...100, "%")]
+        func style(id: String, _ title: String, _ alias: String, _ controls: [ParameterDescriptor]) -> EffectDescriptor {
+            EffectDescriptor(id: id, category: .transition, displayName: title,
+                             searchAliases: [alias, "Film Impact", "轉場"], parameters: common + controls)
+        }
+        let timing = [scalar("easeIn", "緩入", 25, 0...100, "%"),
+                      scalar("easeOut", "緩出", 25, 0...100, "%"),
+                      scalar("overshoot", "回彈", 15, 0...100, "%"),
+                      scalar("shutter", "動態模糊", 35, 0...100, "%")]
+        let depth = scalar("depth", "透視深度", 55, 0...100, "%")
+        let axis = choice("axis", "軸向", ["向左", "向右", "向上", "向下"])
+        let progress = scalar("progress", "進度", 50, 0...100, "%")
         return [
+            style(id: "transition.camera", "穿梭運鏡", "Motion Camera",
+                  [direction, scalar("zoom", "推進", 95, 0...300, "%"), scalar("roll", "傾斜", 18, -180...180, "°")] + timing),
+            style(id: "transition.stretch", "彈性拉伸", "Stretch", [direction, intensity] + timing),
+            style(id: "transition.split", "對開分裂", "Split", [direction, scalar("pivot", "分割位置", 50, 5...95, "%")] + timing),
+            style(id: "transition.film_roll", "膠卷滾動", "Film Roll",
+                  [axis, scalar("turns", "捲動格數", 3, 1...8), scalar("gap", "格間距", 3, 0...15, "%")] + timing),
+            style(id: "transition.cube", "立體方塊", "3D Cube", [axis, depth] + timing),
+            style(id: "transition.flip", "立體翻面", "3D Flip", [axis, depth] + timing),
+            style(id: "transition.roll", "立體滾動", "3D Roll", [axis, depth] + timing),
+            style(id: "transition.phosphor", "螢光餘暉", "Phosphor", [direction, intensity, variation] + timing),
+            style(id: "transition.ray", "光束爆發", "Ray", centerXY + [intensity, variation] + timing),
+            EffectDescriptor(id: "fx.text_animator", category: .generate, displayName: "逐字動畫",
+                searchAliases: ["Text Animator", "Film Impact", "字幕"], parameters: [
+                    progress, choice("order", "順序", ["正序", "倒序", "隨機"]), variation,
+                    scalar("delay", "逐字延遲", 65, 0...95, "%"), scalar("lift", "起始下移", 60, -200...200, "%"),
+                    scalar("scale", "起始大小", 50, 0...300, "%"), scalar("rotation", "起始旋轉", -15, -360...360, "°"),
+                    scalar("blur", "起始模糊", 0, 0...20, "%")] + Array(timing.prefix(3))),
+            EffectDescriptor(id: "fx.light_sweep", category: .stylize, displayName: "流光掃過",
+                searchAliases: ["Light Sweep", "Film Impact"], parameters: [progress, direction, intensity,
+                    scalar("width", "光帶寬度", 15, 1...100, "%"), scalar("warmth", "暖度", 30, 0...100, "%")]),
+            EffectDescriptor(id: "fx.echo", category: .stylize, displayName: "時間殘影",
+                searchAliases: ["Echo", "Film Impact"], parameters: [
+                    scalar("count", "殘影數量", 3, 1...4), scalar("interval", "影格間隔", 2, 1...30),
+                    scalar("decay", "殘影保留率", 65, 0...100, "%")]),
+            style(id: "transition.whip", "快速甩鏡", "Whip Pan",
+                  [direction, scalar("blur", "拖影長度", 65, 0...100, "%")]),
+            style(id: "transition.lens", "景深模糊轉場", "Lens Blur",
+                  [scalar("radius", "散景半徑", 4, 0...12, "%"), scalar("highlights", "高光增益", 40, 0...100, "%")]),
+            style(id: "transition.leak", "漏光轉場", "Light Leak",
+                  [intensity, direction, scalar("warmth", "冷暖", 80, 0...100, "%"), variation]),
+            style(id: "transition.burn", "底片燃燒", "Film Burn", [direction, intensity, softness, variation]),
+            style(id: "transition.glitch", "故障轉場", "Glitch",
+                  [intensity, scalar("bands", "切片數", 36, 4...120), scalar("split", "色差", 35, 0...100, "%"), variation]),
+            style(id: "transition.flash", "閃白轉場", "Flash",
+                  [scalar("intensity", "閃光強度", 100, 0...100, "%"), scalar("width", "閃光寬度", 45, 5...100, "%")]),
+            style(id: "transition.liquid", "液態轉場", "Liquid",
+                  [intensity, scalar("frequency", "波紋密度", 5, 1...20), variation]),
+            style(id: "transition.pixel", "像素轉場", "Pixelate",
+                  [scalar("block", "最大方塊", 6, 0.1...30, "%"), scalar("scatter", "隨機切換", 60, 0...100, "%"), variation]),
+            style(id: "transition.wipe", "方向擦除", "Directional Wipe", [direction, softness]),
+            style(id: "transition.iris", "形狀擦除", "Shape Wipe",
+                  [choice("shape", "形狀", ["圓形", "菱形", "矩形"]), softness] + centerXY),
             EffectDescriptor(id: "transition.zoom", category: .transition, displayName: "變焦轉場",
                              searchAliases: ["Zoom Blur", "推拉"], parameters: motion(150, 0)),
             EffectDescriptor(id: "transition.spin", category: .transition, displayName: "旋轉轉場",

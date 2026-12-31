@@ -632,3 +632,291 @@ kernel void layer_transition_kernel(texture2d<half, access::sample> from [[textu
     }
     dst.write(half4(mix(a, b, p)), gid);
 }
+
+// The same progress and seed always produce the same image, including on reverse scrubs.
+inline float4 transitionFetch(texture2d<half, access::sample> tex, float2 uv) {
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+    return float4(tex.sample(s, uv));
+}
+
+inline float4 transitionDefocus(texture2d<half, access::sample> tex, float2 uv, float2 radius, float gain) {
+    // Golden-angle disk with luminance-weighted highlights and premultiplied alpha.
+    float4 sum = 0;
+    float weights = 0;
+    float2 unit = float2(1, 0);
+    for (int i = 0; i < 32; ++i) {
+        float2 offset = unit * sqrt((float(i) + 0.5f) / 32.f);
+        float4 c = transitionFetch(tex, uv + radius * offset);
+        float weight = 1.f + gain * 6.f * smoothstep(0.4f, 1.f, max(c.r, max(c.g, c.b)));
+        sum += c * weight;
+        weights += weight;
+        unit = float2(-0.7373689f*unit.x - 0.6754903f*unit.y, 0.6754903f*unit.x - 0.7373689f*unit.y);
+    }
+    return sum / weights;
+}
+
+inline float transitionFront(float t, float position, float softness) {
+    float width = max(0.0001f, softness);
+    return smoothstep(0.f, width, t * (1.f + width) - position);
+}
+
+kernel void echo_kernel(texture2d<half,access::sample> src [[texture(0)]],
+                        array<texture2d<half,access::sample>,4> past [[texture(1)]],
+                        texture2d<half,access::write> dst [[texture(5)]],
+                        constant float2 &args [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 uv = (float2(gid)+.5f)/float2(dst.get_width(),dst.get_height());
+    float4 sum = transitionFetch(src,uv);
+    float w = 1.f, total = 1.f;
+    for (int i=0; i<int(args.x); ++i) {
+        w *= args.y;
+        sum += transitionFetch(past[i],uv)*w;
+        total += w;
+    }
+    dst.write(half4(sum/total),gid);
+}
+
+kernel void light_sweep_kernel(texture2d<half,access::sample> src [[texture(0)]],
+                               texture2d<half,access::write> dst [[texture(1)]],
+                               constant float4 *args [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(),dst.get_height());
+    float2 uv = (float2(gid)+.5f)/size;
+    float4 c = transitionFetch(src,uv);
+    float2 dir = float2(cos(args[0].y),sin(args[0].y));
+    float width = max(.001f,args[0].w);
+    float pos = dot((uv-.5f)*size,dir)/dot(abs(dir),size);
+    float d = abs(pos-(args[0].x-.5f)*(1.f+2.f*width))/width;
+    float shine = 1.f-smoothstep(0.f,1.f,d);
+    c.rgb += c.a*args[0].z*shine*shine*mix(float3(.65f,.85f,1.f),float3(1.f,.72f,.31f),args[1].x);
+    dst.write(half4(c),gid);
+}
+
+// Integrate the same parametric motion for previews, seeks and export.
+inline float4 impactSample(texture2d<half, access::sample> a, texture2d<half, access::sample> b,
+                           float2 uv, float2 aspect, float2 dir, float t, constant float4 *args) {
+    int style = int(args[1].x);
+    float3 k = args[1].yzw;
+    bool hasA = args[0].y != 0, hasB = args[0].y != 1;
+    // Damped zoom crosses the resting scale and settles exactly at the endpoint.
+    float tail = saturate((t-.62f)/.38f);
+    float rebound = args[3].z*sin(2.f*M_PI_F*tail)*tail*(1.f-tail);
+    uv = .5f + (uv-.5f)/(1.f+rebound);
+    if (any(uv < 0.f) || any(uv > 1.f)) return 0;
+    float2 p = (uv - .5f) * aspect;
+    float span = dot(abs(dir), aspect);
+    float pulse = 4.f*t*(1.f-t);
+    float swing = args[3].z * sin(2.f*M_PI_F*t) * pulse * .14f;
+    float phase = t - swing;
+    float2 q = uv;
+    bool back = t >= .5f;
+    float shade = 1.f;
+    if (style == 11 || style == 12) {
+        float offset = phase - smoothstep(.32f, .68f, t);
+        if (style == 11) {
+            float angle = k.y * (pulse + swing);
+            float2 r = float2(cos(angle), sin(angle));
+            p = float2(dot(p, float2(r.x,-r.y)), dot(p,r.yx)) / (1.f+k.x*pulse);
+            p += dir * span * offset;
+        } else {
+            p -= dir * dot(p, dir) * k.x * pulse * .96f;
+            p += dir * offset * span * k.x;
+        }
+        q = 1.f - abs(fmod(4.5f + p/aspect, 2.f) - 1.f);
+        float4 ca = hasA ? transitionFetch(a,q) : float4(0);
+        float4 cb = hasB ? transitionFetch(b,q) : float4(0);
+        return mix(ca, cb, smoothstep(.32f,.68f,t));
+    } else if (style == 13) {
+        float d = dot(p,dir)/span + .5f;
+        bool left = d < k.x;
+        float shift = (left ? -k.x : 1.f-k.x) * phase;
+        back = abs(d-k.x) < abs(shift);
+        q = back ? uv : uv-dir*shift*span/aspect;
+    } else if (style <= 17) {
+        int axis = int(args[2].z);
+        float2 v = axis >= 2 ? uv.yx : uv;
+        if (axis % 2) v.x = 1.f-v.x;
+        if (style == 14) {
+            float x = v.x + k.x*phase;
+            v.x = fract(x);
+            back = floor(x) >= ceil(k.x*.5f);
+            shade = smoothstep(0.f, max(.00001f,k.y*.5f), min(v.x,1.f-v.x));
+        } else if (style == 16) {
+            float angle = phase*M_PI_F;
+            float x = v.x-.5f;
+            float denom = abs(cos(angle)) + (back ? -1.f : 1.f)*x*sin(angle)*k.x;
+            if (denom <= .00001f) return 0;
+            v = .5f + float2(x,(v.y-.5f)*abs(cos(angle))) / denom;
+            shade = .35f + .65f*abs(cos(angle));
+        } else {
+            // Inverse perspective on two faces sharing a vertical hinge.
+            float seam = style == 15 ? 1.f-sin(phase*M_PI_2_F)/(sin(phase*M_PI_2_F)+cos(phase*M_PI_2_F)) : 1.f-phase;
+            back = v.x >= seam;
+            float distance = abs(v.x-seam) / max(.00001f, back ? 1.f-seam : seam);
+            float z = k.x*pulse*(style == 15 ? .6f : .95f);
+            float f = distance / (1.f+z*(1.f-distance));
+            v.x = back ? f : 1.f-f;
+            v.y = .5f+(v.y-.5f)*(1.f+z*f);
+            if (style == 17) v.y += .22f*pulse*sin(v.x*M_PI_F)*(back ? 1.f : -1.f);
+            shade = 1.f - .52f*z*f;
+        }
+        if (any(v < 0.f) || any(v > 1.f)) return 0;
+        if (axis % 2) v.x = 1.f-v.x;
+        q = axis >= 2 ? v.yx : v;
+    } else {
+        float2 ray = uv-args[2].xy;
+        float band = style == 18 ? dot(p, float2(-dir.y,dir.x))*240.f :
+                     (dot(ray,ray) > 0.f ? atan2(ray.y,ray.x)*60.f : 0.f);
+        float noise = hash31(float3(floor(band),args[0].w,1.f));
+        float2 trail = (style == 18 ? dir/aspect : ray) * (pulse+swing) * k.x * (.1f+.55f*noise);
+        float4 ca = hasA ? transitionFetch(a,uv) : float4(0);
+        float4 cb = hasB ? transitionFetch(b,uv) : float4(0);
+        float4 base = mix(ca,cb,t);
+        float3 glow = 0;
+        for (int j=1; j<=8; ++j) {
+            q = uv - trail * (float(j)/8.f);
+            float3 col = hasA ? transitionFetch(a,q).rgb : float3(0);
+            float3 next = hasB ? transitionFetch(b,q).rgb : float3(0);
+            glow += mix(col,next,t) * (1.f-float(j)/9.f);
+        }
+        float3 tint = style == 18 ? float3(.35f,1.4f,1.1f) : float3(1.25f,1.f,.7f);
+        base.rgb += glow*tint*base.a*k.x*pulse*(.15f+.48f*noise);
+        return base;
+    }
+    float4 result = 0;
+    if (back && hasB) result = transitionFetch(b,q);
+    if (!back && hasA) result = transitionFetch(a,q);
+    result.rgb *= shade;
+    return result;
+}
+
+kernel void creative_transition_kernel(texture2d<half, access::sample> from [[texture(0)]],
+                                       texture2d<half, access::sample> to [[texture(1)]],
+                                       texture2d<half, access::write> dst [[texture(2)]],
+                                       constant float4 *args [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 uv = (float2(gid) + 0.5f) / size;
+    float t = args[0].x, seed = args[0].w;
+    bool hasA = args[0].y != 0, hasB = args[0].y != 1;
+    if (t <= 0 || t >= 1) {
+        float4 edge = 0;
+        if (t <= 0 && hasA) edge = transitionFetch(from, uv);
+        if (t >= 1 && hasB) edge = transitionFetch(to, uv);
+        dst.write(half4(edge), gid);
+        return;
+    }
+    float2 dir = float2(cos(args[0].z), sin(args[0].z));
+    float span = dot(abs(dir), size);
+    float along = saturate(0.5f + dot((uv - 0.5f) * size, dir) / span);
+    float shortSide = min(size.x, size.y);
+    float2 aspect = size / shortSide;
+    float pulse = 4.f * t * (1.f - t);
+    float3 k = args[1].yzw;
+    int style = int(args[1].x);
+    float4 a = 0, b = 0;
+    float2 ua = uv, ub = uv;
+    float progress = t;
+    float3 light = 0;
+    if (style >= 11) {
+        float shutter = args[3].w * args[2].w;
+        int taps = shutter > .00001f ? (style >= 18 ? 3 : 8) : 1;
+        float4 sum = 0;
+        for (int i=0; i<taps; ++i) {
+            float u = saturate(t + shutter*((float(i)+.5f)/float(taps)-.5f));
+            u += u*(1.f-u)*(args[3].y*u-args[3].x*(1.f-u));
+            sum += impactSample(from,to,uv,aspect,dir,u,args);
+        }
+        dst.write(half4(sum/float(taps)),gid);
+        return;
+    }
+    if (style == 1) { // Whip pan: integrate the moving seam over the shutter.
+        float4 sum = 0;
+        int taps = k.x > 0.f ? 16 : 1;
+        for (int i = 0; i < taps; ++i) {
+            float phase = t + ((float(i)+0.5f) / float(taps) - 0.5f) * pulse * k.x * 0.36f;
+            float2 delta = dir * span / size;
+            if (along >= phase) {
+                if (hasA) sum += transitionFetch(from, uv - phase * delta);
+            } else if (hasB) sum += transitionFetch(to, uv + (1.f - phase) * delta);
+        }
+        dst.write(half4(sum / float(taps)), gid);
+        return;
+    }
+    if (style == 2) {
+        float2 radius = pulse * k.x / aspect;
+        if (hasA) a = transitionDefocus(from, uv, radius, k.y);
+        if (hasB) b = transitionDefocus(to, uv, radius, k.y);
+        dst.write(half4(mix(a, b, t)), gid);
+        return;
+    }
+    switch (style) {
+        case 3: { // Moving ribbons of coloured light.
+            float noise = valueNoise3D(float3(uv * aspect * 3.f, seed + t));
+            float d = along - mix(-0.2f, 1.2f, t) + 0.12f * noise;
+            float ribbon = exp(-24.f*d*d) + 0.45f * exp(-170.f*(d+0.25f)*(d+0.25f));
+            light = mix(float3(0.09f,0.52f,1.f), float3(1.f,0.25f,0.025f), k.y)
+                    * ribbon * k.x * pulse * 1.8f;
+            break;
+        }
+        case 4: {
+            float n = valueNoise3D(float3(uv * aspect * 5.f, seed)) +
+                      0.35f * valueNoise3D(float3(uv * aspect * 22.f, seed + 13.f));
+            float d = (along + 0.3f + 0.2f*n) / 1.6f;
+            progress = transitionFront(t, d, k.y);
+            float dist = abs(t * (1.f+k.y) - 0.5f*k.y - d);
+            light = pulse * k.x * (float3(1.2f,0.16f,0.01f)*exp(-15.f*dist)
+                                  + float3(1.f,0.86f,0.42f)*exp(-85.f*dist));
+            break;
+        }
+        case 5: {
+            float h = hash31(float3(floor(uv.y*k.y), floor(t*20.f), seed));
+            float shift = (h-0.5f) * k.x * pulse * 0.55f;
+            ua.x += shift;
+            ub.x -= shift;
+            progress = saturate(t + shift * 2.f);
+            break;
+        }
+        case 6: light = float3(k.x * (1.f - smoothstep(0.f, k.y, abs(t*2.f-1.f)))); break;
+        case 7: {
+            float3 q = float3(uv * aspect * k.y, seed+t*2.f);
+            float2 flow = float2(valueNoise3D(q), valueNoise3D(q+19.3f));
+            float2 offset = flow * pulse * k.x * 0.18f / aspect;
+            ua += offset;
+            ub -= offset;
+            progress = saturate(t + flow.y * pulse * 0.24f * k.x);
+            break;
+        }
+        case 8: {
+            float block = max(1.f, round(k.x * pulse * shortSide));
+            float2 cell = floor((uv-0.5f)*size / block);
+            ua = ub = 0.5f + (cell+0.5f)*block / size;
+            progress = mix(t, transitionFront(t, hash31(float3(cell,seed)), 0.1f), k.y * pulse);
+            break;
+        }
+        case 9: progress = transitionFront(t, along, k.x); break;
+        case 10: {
+            float2 center = args[2].xy;
+            float2 d = abs(uv-center)*aspect;
+            float2 reach = max(center, 1.f-center)*aspect;
+            float r = k.y == 2.f ? max(d.x/reach.x,d.y/reach.y) :
+                      k.y == 1.f ? (d.x+d.y)/(reach.x+reach.y) : length(d)/length(reach);
+            progress = transitionFront(t, r, k.x);
+            break;
+        }
+    }
+    if (hasA) a = transitionFetch(from, ua);
+    if (hasB) b = transitionFetch(to, ub);
+    float4 color = mix(a, b, progress);
+    if (style == 5 && k.z > 0) {
+        float2 offset = float2(0.035f * pulse * k.z, 0);
+        float4 r = 0, blue = 0;
+        if (hasA) { r += (1.f-progress)*transitionFetch(from,ua+offset); blue += (1.f-progress)*transitionFetch(from,ua-offset); }
+        if (hasB) { r += progress*transitionFetch(to,ub+offset); blue += progress*transitionFetch(to,ub-offset); }
+        color.r = r.r;
+        color.b = blue.b;
+        color.a = max(color.a, max(r.a,blue.a));
+    }
+    color.rgb = mix(color.rgb, float3(color.a), saturate(light));
+    dst.write(half4(color), gid);
+}

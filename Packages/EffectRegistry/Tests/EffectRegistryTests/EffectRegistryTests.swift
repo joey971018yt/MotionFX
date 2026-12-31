@@ -3,6 +3,27 @@ import XCTest
 import EditorCore
 
 final class EffectRegistryTests: XCTestCase {
+    func testImpactRandomizationPreservesAnimationAndSource() throws {
+        let registry = EffectRegistry.shared
+        let effects = registry.search(query: "Film Impact")
+        XCTAssertEqual(effects.count,22)
+        for descriptor in effects {
+            var fx = try XCTUnwrap(registry.makeDefaultInstance(effectID: descriptor.id))
+            let original = fx.parameters
+            if fx.parameters["intensity"] != nil {
+                fx.parameters["intensity"]?.keyframes = [Keyframe(time: .zero,value: .double(45))]
+            }
+            fx.randomizeImpactControls(descriptor)
+            for key in ["mode","sourceLayer","progress"] {
+                XCTAssertEqual(original[key],fx.parameters[key])
+            }
+            if let intensity = fx.parameters["intensity"] {
+                XCTAssertEqual(intensity.keyframes.first?.value,.double(45))
+            }
+            XCTAssertTrue(registry.validate(instance: fx).isEmpty)
+        }
+    }
+
     func testCatalogExpansionRestoresManualGroupsAfterSearch() {
         var groups = EffectCatalogExpansion()
         XCTAssertFalse(EffectCategory.allCases.contains(where: groups.isExpanded))
@@ -130,7 +151,7 @@ final class EffectRegistryTests: XCTestCase {
 
     func testExpandedEffectParametersDefaultsAndLegacyEvaluation() {
         let registry = EffectRegistry.shared
-        XCTAssertEqual(BuiltinEffectCatalog.all.count, 50)
+        XCTAssertEqual(BuiltinEffectCatalog.all.count, 72)
 
         let expectedParams: [String: [String]] = [
             "distort.turbulent_displace": ["aspectRatio", "randomSeed"],

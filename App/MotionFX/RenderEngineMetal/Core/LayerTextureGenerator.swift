@@ -1,5 +1,6 @@
 import Foundation
 import EditorCore
+import EffectRegistry
 import CurveMath
 
 /// 圖層紋理與 LUT 產生錯誤。
@@ -71,6 +72,20 @@ import ImageIO
 
 /// 負責將 Solid / Shape / Text / Image、Adobe `.cube` 3D LUT 與 `[MaskPath]` 柵格化為 Linear FP16 Metal 紋理（含快取）。
 public actor LayerTextureGenerator {
+    // Request only valid clip times. The decoder resolves retiming and baked proxies per sample.
+    static func echoTimes(_ layer: Layer, at time: RationalTime, fps: Double) -> [(UUID, RationalTime)] {
+        let local = time - layer.startTime
+        guard let fx = layer.effects.first(where: { $0.effectID == "fx.echo" && $0.isEnabled }),
+              fx.effectOpacity.evaluate(at: local) > 0, fps.isFinite, fps > 0 else { return [] }
+        let p = EffectRegistry.shared.evaluate(instance: fx, at: local)
+        guard p.double("decay") > 0 else { return [] }
+        let n = Int(min(4, max(1,p.double("count").rounded())))
+        let step = min(30, max(1,p.double("interval").rounded())) / fps
+        return (1...n).compactMap { i in
+            let previous = time - .fromSeconds(step * Double(i))
+            return layer.isActive(at: previous) ? (fx.id, previous) : nil
+        }
+    }
     private let device: any MTLDevice
     private var cache: [String: SendableTextureBox] = [:]
     private var lutDomains: [String: LUTDomain] = [:]
@@ -337,10 +352,71 @@ public actor LayerTextureGenerator {
         return (frame, attrs)
     }
 
+    // Reuse shaped runs and original line origins, including fallback fonts and ligatures.
+    private nonisolated static func drawAnimated(_ frame: CTFrame, in ctx: CGContext,
+                                                size: Double, params: EvaluatedEffectParams) {
+        let lines = CTFrameGetLines(frame) as! [CTLine]
+        guard !lines.isEmpty else { return }
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+        let box = CTFrameGetPath(frame).boundingBox
+        var items: [(CTRun, Int, CGPoint, CGPoint)] = []
+        for (line, origin) in zip(lines, origins) {
+            let base = CGPoint(x: box.minX + origin.x, y: box.minY + origin.y)
+            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+                for i in 0..<CTRunGetGlyphCount(run) {
+                    var pos = CGPoint.zero, advance = CGSize.zero
+                    let range = CFRange(location: i, length: 1)
+                    CTRunGetPositions(run, range, &pos)
+                    CTRunGetAdvances(run, range, &advance)
+                    let pivot = CGPoint(x: pos.x + advance.width/2, y: pos.y + size*0.35)
+                    items.append((run,i,base,pivot))
+                }
+            }
+        }
+        func pct(_ key: String) -> Double { params.double(key)/100 }
+        var order = Array(items.indices)
+        if params.string("order") == "倒序" { order.reverse() }
+        if params.string("order") == "隨機" {
+            var seed = UInt64(min(999,max(0,params.double("seed").rounded())))
+            for i in order.indices.reversed() where i > 0 {
+                seed = seed &* 6364136223846793005 &+ 1
+                order.swapAt(i,Int((seed >> 32) % UInt64(i+1)))
+            }
+        }
+        let delay = items.count > 1 ? min(0.95,max(0,pct("delay"))) : 0
+        for (rank,index) in order.enumerated() {
+            let (run,i,base,pivot) = items[index]
+            let start = delay * Double(rank) / Double(max(1,items.count-1))
+            let u = min(1,max(0,(pct("progress")-start)/(1-delay)))
+            guard u > 0 else { continue }
+            let eased = u + u*(1-u)*(pct("easeOut")*u-pct("easeIn")*(1-u))
+            let tail = max(0,(eased-0.55)/0.45)
+            let rest = (1-eased)*(1-tail) - pct("overshoot")*sin(.pi*tail)*tail
+            let scale = max(0.001,1+(pct("scale")-1)*rest)
+            let blur = max(0,pct("blur")*size*(1-u))
+            let taps = blur > 0.25 ? 7 : 1
+            for j in 0..<taps {
+                ctx.saveGState()
+                ctx.setAlpha(u/Double(taps))
+                let theta = Double(j)*Double.pi/3
+                let radius = j == 0 ? 0 : blur
+                ctx.translateBy(x: base.x+pivot.x+radius*cos(theta),
+                                y: base.y+pivot.y-size*pct("lift")*rest+radius*sin(theta))
+                ctx.rotate(by: params.double("rotation") * .pi/180 * rest)
+                ctx.scaleBy(x: scale,y: scale)
+                ctx.textMatrix = .identity
+                ctx.textPosition = CGPoint(x: -pivot.x,y: -pivot.y)
+                CTRunDraw(run,ctx,CFRange(location: i,length: 1))
+                ctx.restoreGState()
+            }
+        }
+    }
+
     /// The editor preview and exported texture use the same Core Text layout.
     nonisolated static func textBitmap(content: String, fontName: String, fontSize safeFontSize: Double,
                                        color: RGBA, width safeW: Int, height safeH: Int,
-                                       style: TextLayerStyle, fontURL: URL?) throws -> CGContext {
+                                       style: TextLayerStyle, fontURL: URL?, animation: EvaluatedEffectParams? = nil) throws -> CGContext {
         guard let ctx = Self.makeSRGBBitmapContext(width: safeW, height: safeH) else {
             throw LayerTextureError.textureAllocationFailed(width: safeW, height: safeH)
         }
@@ -352,6 +428,11 @@ public actor LayerTextureGenerator {
         if !content.isEmpty {
             let (frame, attributes) = textLayout(content: content, fontName: fontName, fontSize: safeFontSize,
                                                  color: color, width: safeW, height: safeH, style: style, fontURL: fontURL)
+            func draw(_ layout: CTFrame) {
+                if let animation {
+                    drawAnimated(layout, in: ctx, size: safeFontSize, params: animation)
+                } else { CTFrameDraw(layout, ctx) }
+            }
             if style.outlined {
                 // Variable fonts can have overlapping contours. Draw the stroke behind
                 // the full glyph so internal contour edges never cut across the fill.
@@ -369,10 +450,10 @@ public actor LayerTextureGenerator {
                 }
                 ctx.saveGState()
                 ctx.setLineJoin(.round)
-                CTFrameDraw(outline, ctx)
+                draw(outline)
                 ctx.restoreGState()
             }
-            CTFrameDraw(frame, ctx)
+            draw(frame)
             if style.outlined && color.a < 1 { ctx.endTransparencyLayer() }
         }
 
@@ -436,7 +517,6 @@ public actor LayerTextureGenerator {
         assetURLs: [UUID: URL],
         at time: RationalTime
     ) throws -> SendableTextureBox? {
-        _ = time
         switch layer.payload {
         case .solid(let color, let width, let height):
             return try solidTexture(color: color, width: width, height: height)
@@ -450,7 +530,7 @@ public actor LayerTextureGenerator {
                 height: compositionHeight
             )
         case .text(let content, let fontName, let fontSize, let color):
-            return try textTexture(
+            var source = try textTexture(
                 content: content,
                 fontName: fontName,
                 fontSize: fontSize,
@@ -460,6 +540,17 @@ public actor LayerTextureGenerator {
                 style: layer.textStyle ?? .init(),
                 fontURL: layer.textStyle?.fontAssetID.flatMap { assetURLs[$0] }
             )
+            if let fx = layer.effects.first(where: { $0.effectID == "fx.text_animator" && $0.isEnabled }) {
+                let params = EffectRegistry.shared.evaluate(instance: fx, at: time - layer.startTime)
+                if params.double("progress") < 100 && fx.effectOpacity.evaluate(at: time - layer.startTime) > 0 {
+                    let bitmap = try Self.textBitmap(content: content, fontName: fontName,
+                        fontSize: max(4,min(fontSize,800)), color: color,
+                        width: source.texture.width, height: source.texture.height, style: layer.textStyle ?? .init(),
+                        fontURL: layer.textStyle?.fontAssetID.flatMap { assetURLs[$0] }, animation: params)
+                    source.auxiliary[fx.id] = [SendableTextureBox(try uploadLinearFP16Texture(from: bitmap))]
+                }
+            }
+            return source
         case .image(let assetID):
             guard let url = assetURLs[assetID] else { return nil }
             return try imageTexture(assetID: assetID, url: url)

@@ -14,6 +14,8 @@ public actor RenderActor {
     private let commandQueue: any MTLCommandQueue
     private let library: any MTLLibrary
     private let texturePool: TexturePool
+    // Frame-local working set, excluding media, cached masks and drawable.
+    private(set) var lastWorkingTextureBytes = 0
     private let kernelRegistry: MetalEffectKernelRegistry
     private let fsr1Upscaler: FSR1Upscaler?
     #if canImport(MetalFX)
@@ -73,6 +75,7 @@ public actor RenderActor {
 
     /// 依散熱狀態自動調整預覽比例，防止過熱降頻強制中止。
     public func effectivePreviewScale(requested: Double) -> Double {
+        if texturePool.isUnderMemoryPressure() { return min(requested, 0.25) }
         let thermal = ProcessInfo.processInfo.thermalState
         switch thermal {
         case .critical: return min(requested, 0.25)
@@ -94,11 +97,11 @@ public actor RenderActor {
         lutDomains: [String: LUTDomain] = [:],
         showTransparency: Bool = false,
         sample: CanvasSampleRequest? = nil
-    ) throws {
+    ) async throws {
         let destTex = destination.texture
         let mvTex = motionVectors?.texture
 
-        guard let commandBuffer = commandQueue.makeCommandBuffer() else { return }
+        guard let commandBuffer = commandQueue.makeCommandBuffer() else { throw UpscalerError.pipelineUnavailable("Metal command queue") }
         commandBuffer.label = snapshot.isExporting ? "MotionFX Export Frame" : "MotionFX Preview Frame"
 
         var comp = snapshot.composition
@@ -144,7 +147,7 @@ public actor RenderActor {
         // 全域超分與即時分割對比
         var finalLinear = canvas
         if snapshot.upscaler.engine != .none {
-            let upscaled = ctx.borrowTexture(width: destTex.width, height: destTex.height)
+            let upscaled = try ctx.borrowTexture(width: destTex.width, height: destTex.height)
             try encodeUpscaler(
                 commandBuffer: commandBuffer,
                 input: canvas,
@@ -158,11 +161,11 @@ public actor RenderActor {
                 if canvas.width == destTex.width && canvas.height == destTex.height {
                     leftSource = canvas
                 } else {
-                    let resized = ctx.borrowTexture(width: destTex.width, height: destTex.height)
+                    let resized = try ctx.borrowTexture(width: destTex.width, height: destTex.height)
                     try kernelRegistry.encodeIdentityResample(context: ctx, input: canvas, output: resized)
                     leftSource = resized
                 }
-                let compared = ctx.borrowTexture(width: destTex.width, height: destTex.height)
+                let compared = try ctx.borrowTexture(width: destTex.width, height: destTex.height)
                 try encodeSplitCompare(
                     commandBuffer: commandBuffer,
                     left: leftSource,
@@ -202,18 +205,30 @@ public actor RenderActor {
             }
         }
 
-        let boxedBorrowed = ctx.borrowedTextures.map { SendableTextureBox($0) }
-        let retainedMasks = transientMaskTextures
+        let boxedBorrowed = (ctx.borrowedTextures + ctx.scratch).map { SendableTextureBox($0) }
+        lastWorkingTextureBytes = boxedBorrowed.reduce(0) { $0 + $1.texture.allocatedSize }
+        let retainedInputs = transientMaskTextures + Array(sourceTextures.values) + Array(lutTextures.values)
+        if let drawable = destination.presentationDrawable {
+            commandBuffer.present(drawable)
+        }
         let pool = self.texturePool
         commandBuffer.addCompletedHandler { _ in
-            _ = retainedMasks
+            withExtendedLifetime(retainedInputs) {}
             for item in boxedBorrowed {
                 pool.recycle(item.texture)
             }
         }
-        commandBuffer.commit()
-        if snapshot.isExporting {
-            commandBuffer.waitUntilCompleted()
+        // The viewport holds its in-flight flag until the GPU has actually finished.
+        // Suspend the caller without blocking the main thread or the render actor.
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            commandBuffer.addCompletedHandler { buffer in
+                if buffer.status == .completed {
+                    done.resume()
+                } else {
+                    done.resume(throwing: buffer.error ?? UpscalerError.pipelineUnavailable("Metal command buffer"))
+                }
+            }
+            commandBuffer.commit()
         }
     }
 
@@ -239,7 +254,8 @@ public actor RenderActor {
         let renderW = max(1, Int((Double(comp.width) * scale).rounded()))
         let renderH = max(1, Int((Double(comp.height) * scale).rounded()))
 
-        var canvas = context.borrowTexture(width: renderW, height: renderH)
+        let layerMark = context.borrowedTextures.count
+        var canvas = try context.borrowTexture(width: renderW, height: renderH)
         clearTexture(canvas, color: isolated == nil ? comp.backgroundColor : RGBA(r: 0, g: 0, b: 0, a: 0), commandBuffer: context.commandBuffer)
 
         let hasSolo = comp.layers.contains { $0.isSolo && $0.isEnabled }
@@ -277,6 +293,7 @@ public actor RenderActor {
             if layer.type == .audio || layer.type == .null { continue }
 
             let localTime = evaluationTime - layer.startTime
+            defer { context.releaseScratch(since: layerMark, keeping: canvas) }
 
             if let pair = pairs[layer.id], let idx = comp.layers.firstIndex(where: { $0.id == layer.id }) {
                 // Keep both transform hierarchies intact. Only draw the requested layer on clear.
@@ -295,7 +312,7 @@ public actor RenderActor {
                 let mixed = try applyEffectStack(post, at: localTime, input: b, width: comp.width, height: comp.height,
                                                  scale: scale, context: &context, retained: &transientMaskTextures,
                                                  transitionSource: a)
-                let output = context.borrowTexture(width: renderW, height: renderH)
+                let output = try context.borrowTexture(width: renderW, height: renderH)
                 try encodeCompositePass(base: canvas, layerTexture: mixed, output: output, worldMatrix: .identity,
                                         logicalLayerSize: (renderW, renderH), opacity: 1, blendMode: .normal,
                                         crop: .zero, flipHorizontal: false, flipVertical: false, scale: 1,
@@ -358,13 +375,14 @@ public actor RenderActor {
 
             var processed = try applyEffectStack(
                 layer, at: localTime, input: rawSource, width: logicalWidth, height: logicalHeight,
-                scale: scale, context: &context, retained: &transientMaskTextures
+                scale: scale, context: &context, retained: &transientMaskTextures,
+                auxiliary: sourceTextures[layer.id]?.auxiliary ?? [:]
             )
 
             if let maskTex = try maskTexture(layer.masks, width: logicalWidth, height: logicalHeight,
                                              scale: scale, at: localTime) {
                 transientMaskTextures.append(SendableTextureBox(maskTex))
-                let masked = context.borrowTexture(width: processed.width, height: processed.height)
+                let masked = try context.borrowTexture(width: processed.width, height: processed.height)
                 try kernelRegistry.encodeMaskApply(
                     context: context,
                     layer: processed,
@@ -396,13 +414,47 @@ public actor RenderActor {
         return canvas
     }
 
+    static func scaledParams(_ params: EvaluatedEffectParams, _ scale: Double) -> EvaluatedEffectParams {
+        guard scale < 1, let descriptor = EffectRegistry.shared.descriptor(for: params.effectID) else { return params }
+        var values = params.values
+        for spec in descriptor.parameters where spec.unitLabel == "px" {
+            // Twist uses the amount as an angle, despite the shared pixel label.
+            if params.effectID == "distort.turbulent_displace", spec.key == "amount",
+               params.string("mode") == "twist" { continue }
+            if let x = values[spec.key]?.doubleValue { values[spec.key] = .double(x * scale) }
+        }
+        let offsets: [String]
+        switch params.effectID {
+        case "distort.transform": offsets = ["position", "anchor"]
+        case "distort.turbulent_displace": offsets = ["offset"]
+        default: offsets = []
+        }
+        for key in offsets {
+            if let v = values[key]?.vec2Value { values[key] = .vec2(Vec2(x: v.x * scale, y: v.y * scale)) }
+        }
+        return EvaluatedEffectParams(effectID: params.effectID, values: values)
+    }
+
     private func applyEffectStack(
         _ layer: Layer, at localTime: RationalTime, input: any MTLTexture,
         width: Int, height: Int, scale: Double,
         context: inout RenderContext, retained: inout [SendableTextureBox],
-        transitionSource: (any MTLTexture)? = nil
+        transitionSource: (any MTLTexture)? = nil, auxiliary: [UUID: [SendableTextureBox]] = [:]
     ) throws -> any MTLTexture {
+        let stackMark = context.borrowedTextures.count
         var current = input
+        // Only raw media needs shrinking. The adjustment, precomp and paired canvases
+        // are already rendered at preview resolution. Preserve logical layer geometry.
+        let rawMedia = layer.type == .video || layer.type == .image
+        let shrink = rawMedia && transitionSource == nil && !context.isExporting && scale < 1 &&
+            layer.effects.contains { $0.isEnabled && $0.effectOpacity.evaluate(at: localTime) > 0 }
+        if shrink {
+            current = try context.borrowTexture(width: max(1, Int((Double(input.width)*scale).rounded())),
+                                                height: max(1, Int((Double(input.height)*scale).rounded())))
+            try kernelRegistry.encodeIdentityResample(context: context, input: input, output: current)
+        }
+        let scaled = shrink || layer.type == .adjustment || layer.type == .precomp || transitionSource != nil
+        let pixelScale = scaled && !context.isExporting ? scale : 1
         let frameStep = RationalTime.fromSeconds(1.0 / max(context.fps, 1.0))
         let prevTime = localTime - frameStep
 
@@ -415,14 +467,24 @@ public actor RenderActor {
             guard fx.isEnabled else { continue }
             let opacity = Float(min(1, max(0, fx.effectOpacity.evaluate(at: localTime) / 100)))
             if opacity == 0 { continue }
-            let evaluated = EffectRegistry.shared.evaluate(instance: fx, at: localTime)
-            let prevEvaluated = EffectRegistry.shared.evaluate(instance: fx, at: prevTime)
-            let next = context.borrowTexture(width: current.width, height: current.height)
+            defer { context.releaseScratch(since: stackMark, keeping: current) }
+            if fx.effectID == "fx.text_animator" {
+                if let animated = auxiliary[fx.id]?.first {
+                    current = try blend(before: current, after: animated.texture, masks: fx.activeMasks(in: layer),
+                                        opacity: opacity, width: width, height: height, scale: scale,
+                                        at: localTime, context: &context, retained: &retained)
+                }
+                continue
+            }
+            let evaluated = Self.scaledParams(EffectRegistry.shared.evaluate(instance: fx, at: localTime), pixelScale)
+            let prevEvaluated = Self.scaledParams(EffectRegistry.shared.evaluate(instance: fx, at: prevTime), pixelScale)
+            let next = try context.borrowTexture(width: current.width, height: current.height)
             let handled = try kernelRegistry.applyEffect(
                 context: &context,
                 effectID: fx.effectID,
                 params: evaluated,
                 previousParams: prevEvaluated,
+                history: auxiliary[fx.id] ?? [],
                 transitionSource: fx.id == layer.effects.first?.id ? transitionSource : nil,
                 input: current,
                 output: next
@@ -442,7 +504,7 @@ public actor RenderActor {
         let mask = try maskTexture(masks, width: width, height: height, scale: scale, at: time)
         guard mask != nil || opacity < 1 else { return after }
         if let mask { retained.append(SendableTextureBox(mask)) }
-        let result = context.borrowTexture(width: after.width, height: after.height)
+        let result = try context.borrowTexture(width: after.width, height: after.height)
         try kernelRegistry.encodeEffectBlend(context: context, before: before, after: after,
                                              mask: mask, opacity: opacity, output: result)
         return result
@@ -535,7 +597,7 @@ public actor RenderActor {
         }
 
         if effectiveSamples <= 1 {
-            let output = context.borrowTexture(width: base.width, height: base.height)
+            let output = try context.borrowTexture(width: base.width, height: base.height)
             let localTime = evaluationTime - layer.startTime
             let opacity = Float(layer.transform.opacity.evaluate(at: localTime) / 100.0)
             try encodeCompositePass(
@@ -555,9 +617,9 @@ public actor RenderActor {
             return output
         }
 
-        let accumTex = context.borrowTexture(width: base.width, height: base.height)
+        let accumTex = try context.borrowTexture(width: base.width, height: base.height)
         clearTexture(accumTex, color: RGBA(r: 0, g: 0, b: 0, a: 0), commandBuffer: context.commandBuffer)
-        let subCanvas = context.borrowTexture(width: base.width, height: base.height)
+        let subCanvas = try context.borrowTexture(width: base.width, height: base.height)
         let weight = Float(1.0 / Double(effectiveSamples))
 
         for i in 0..<effectiveSamples {

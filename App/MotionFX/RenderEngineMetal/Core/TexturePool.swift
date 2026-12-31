@@ -9,10 +9,16 @@ import os
 /// 供跨 actor（MediaDecodeActor / ExportBakeActor / RenderActor）安全傳遞唯讀或獨佔寫入 MTLTexture 之封裝。
 public struct SendableTextureBox: @unchecked Sendable {
     public let texture: any MTLTexture
+    // Per-render auxiliary inputs, keyed by effect instance. Never mutate cached boxes.
+    var auxiliary: [UUID: [SendableTextureBox]] = [:]
 
-    // Retain the backing CVMetalTexture and pixel buffer for uncached previews.
+    // Keep Core Video's binding alive independently of the decoder LRU.
+    var hasRetainedBacking: Bool { backing != nil }
+    let presentationDrawable: (any MTLDrawable)?
     private let backing: AnyObject?
-    public init(_ texture: any MTLTexture, retaining backing: AnyObject? = nil) {
+    public init(_ texture: any MTLTexture, retaining backing: AnyObject? = nil,
+                presenting drawable: (any MTLDrawable)? = nil) {
+        self.presentationDrawable = drawable
         self.backing = backing
         self.texture = texture
     }
@@ -45,7 +51,7 @@ public final class TexturePool: @unchecked Sendable {
     public init(
         device: any MTLDevice,
         maxCachedPerBucket: Int = 6,
-        maxPoolBytes: Int64 = 512 * 1024 * 1024
+        maxPoolBytes: Int64 = 192 * 1024 * 1024
     ) {
         self.device = device
         self.maxCachedPerBucket = max(1, maxCachedPerBucket)
@@ -57,7 +63,7 @@ public final class TexturePool: @unchecked Sendable {
         height: Int,
         pixelFormat: MTLPixelFormat = .rgba16Float,
         usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
-    ) -> any MTLTexture {
+    ) throws -> any MTLTexture {
         let safeW = max(1, width)
         let safeH = max(1, height)
         let key = TextureKey(width: safeW, height: safeH, pixelFormat: pixelFormat, usage: usage)
@@ -65,7 +71,7 @@ public final class TexturePool: @unchecked Sendable {
         lock.lock()
         if var list = buckets[key], let reused = list.popLast() {
             buckets[key] = list
-            estimatedCachedBytes -= Self.estimateBytes(width: safeW, height: safeH, format: pixelFormat)
+            estimatedCachedBytes -= Int64(reused.allocatedSize)
             lock.unlock()
             return reused
         }
@@ -79,8 +85,11 @@ public final class TexturePool: @unchecked Sendable {
         )
         desc.usage = usage
         desc.storageMode = .private
+        if isUnderMemoryPressure() { purgeUnused() }
+        if let texture = device.makeTexture(descriptor: desc) { return texture }
+        purgeUnused()
         guard let texture = device.makeTexture(descriptor: desc) else {
-            preconditionFailure("Failed to allocate MTLTexture \(safeW)x\(safeH)")
+            throw LayerTextureError.textureAllocationFailed(width: safeW, height: safeH)
         }
         return texture
     }
@@ -99,10 +108,10 @@ public final class TexturePool: @unchecked Sendable {
             pixelFormat: texture.pixelFormat,
             usage: texture.usage
         )
-        let bytes = Self.estimateBytes(width: texture.width, height: texture.height, format: texture.pixelFormat)
-        if estimatedCachedBytes + bytes > maxPoolBytes {
-            purgeHalf()
-        }
+        let bytes = Int64(texture.allocatedSize)
+        guard bytes <= maxPoolBytes else { return }
+        if estimatedCachedBytes + bytes > maxPoolBytes { purgeHalf() }
+        guard estimatedCachedBytes + bytes <= maxPoolBytes else { return }
 
         var list = buckets[key] ?? []
         guard list.count < maxCachedPerBucket else { return }
@@ -131,31 +140,11 @@ public final class TexturePool: @unchecked Sendable {
     }
 
     private func purgeHalf() {
-        for (key, list) in buckets where list.count > 1 {
-            let trimmed = Array(list.suffix(list.count / 2))
-            buckets[key] = trimmed
-        }
-        recomputeEstimatedBytes()
-    }
-
-    private func recomputeEstimatedBytes() {
-        var total: Int64 = 0
         for (key, list) in buckets {
-            let format = MTLPixelFormat(rawValue: key.pixelFormatRaw) ?? .rgba16Float
-            total += Int64(list.count) * Self.estimateBytes(width: key.width, height: key.height, format: format)
+            let keep = list.count / 2
+            for item in list.dropLast(keep) { estimatedCachedBytes -= Int64(item.allocatedSize) }
+            buckets[key] = keep == 0 ? nil : Array(list.suffix(keep))
         }
-        estimatedCachedBytes = total
-    }
-
-    private static func estimateBytes(width: Int, height: Int, format: MTLPixelFormat) -> Int64 {
-        let bpp: Int64
-        switch format {
-        case .rgba16Float: bpp = 8
-        case .rg16Float, .depth32Float, .bgra8Unorm, .rgba8Unorm: bpp = 4
-        case .rgba32Float: bpp = 16
-        default: bpp = 8
-        }
-        return Int64(width) * Int64(height) * bpp
     }
 }
 #endif
