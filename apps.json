@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.5.2",
+          "buildVersion": "76",
+          "date": "2026-12-31T00:38:28Z",
+          "localizedDescription": "文字圖層的藍色選取框和四角控制點現在貼合字形與描邊，會隨字體、字級、換行和對齊方式更新。 拖曳磁吸、置中與貼合畫布也改用文字範圍。既有字幕的位置及匯出畫面維持不變。（Xcode 27.3 Apple Silicon，build 76，commit b0cfcd5，發布 Run 52871997935）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.5.2/MotionFX-unsigned.ipa",
+          "size": 23070174,
+          "sha256": "caaedcab0cfb45a980f0ea81d4dee456797fdbef01059fa7f511509721a52097",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.5.1",
           "buildVersion": "75",
           "date": "2026-12-31T00:26:16Z",
@@ -251,13 +261,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.5.1 已發布",
-      "identifier": "motionfx-2.5.1-82938fe",
-      "caption": "修正字幕開啟黑色描邊時，中文字筆畫交叉處出現黑線或斷筆的問題。 修正半透明字幕的字形與描邊重疊處顏色變深的問題。（commit 82938fe）",
-      "date": "2026-12-31T00:26:16Z",
+      "title": "MotionFX v2.5.2 已發布",
+      "identifier": "motionfx-2.5.2-b0cfcd5",
+      "caption": "文字圖層的藍色選取框和四角控制點現在貼合字形與描邊，會隨字體、字級、換行和對齊方式更新。 拖曳磁吸、置中與貼合畫布也改用文字範圍。既有字幕的位置及匯出畫面維持不變。（commit b0cfcd5）",
+      "date": "2026-12-31T00:38:28Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.1",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.2",
       "appID": "com.motionfx.editor",
       "notify": true
     }
