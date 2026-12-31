@@ -61,6 +61,32 @@ final class VideoExportTests: XCTestCase {
         XCTAssertGreaterThan(changed.count, 100)
     }
 
+    func testSubtitleOutlineDoesNotCrossGlyphInteriors() throws {
+        let fonts = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("App/MotionFX/Resources/Fonts")
+        for name in ["NotoSansTC", "NotoSerifTC"] {
+            func render(_ outlined: Bool, alpha: Double = 1) throws -> [UInt8] {
+                let ctx = try LayerTextureGenerator.textBitmap(
+                    content: "文字", fontName: name, fontSize: 112,
+                    color: .init(r: 1, g: 1, b: 1, a: alpha), width: 320, height: 180,
+                    style: .init(outlined: outlined), fontURL: fonts.appendingPathComponent(name + ".ttf"))
+                let data = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+                return Array(UnsafeBufferPointer(start: data, count: ctx.bytesPerRow * ctx.height))
+            }
+            let plain = try render(false)
+            let outlined = try render(true)
+            let translucent = try render(true, alpha: 0.5)
+            let pixels = stride(from: 0, to: plain.count, by: 4)
+            let interior = pixels.filter { plain[$0 + 3] == 255 }
+            XCTAssertGreaterThan(interior.count, 1000)
+            XCTAssertEqual(interior.filter { outlined[$0] < 250 }.count, 0, name)
+            XCTAssertGreaterThan(pixels.filter { plain[$0 + 3] == 0 && outlined[$0 + 3] > 120 }.count, 100)
+            XCTAssertEqual(interior.filter { abs(Int(translucent[$0]) - 128) > 2 }.count, 0, name)
+            XCTAssertLessThanOrEqual(pixels.map { translucent[$0 + 3] }.max() ?? 0, 129)
+        }
+    }
+
     func testSubtitleHorizontalAlignmentChangesCachedTexture() async throws {
         let generator = try XCTUnwrap(LayerTextureGenerator())
         var centers = [Double]()

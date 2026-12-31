@@ -258,7 +258,9 @@ public actor LayerTextureGenerator {
 
         if !content.isEmpty {
             let ctFont = Self.resolveCTFont(name: fontName, size: CGFloat(safeFontSize), url: fontURL)
-            let cgColor = Self.makeCGColor(color)
+            var fill = color
+            if style.outlined { fill.a = 1 }
+            let cgColor = Self.makeCGColor(fill)
 
             var alignment: CTTextAlignment
             switch style.alignment {
@@ -282,11 +284,6 @@ public actor LayerTextureGenerator {
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgColor,
                 NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraphStyle
             ]
-            if style.outlined {
-                // Core Text uses negative percentages to draw both stroke and fill.
-                attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = -4.0
-                attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = CGColor(gray: 0, alpha: color.a)
-            }
             let attrString = NSAttributedString(string: content, attributes: attrs)
             let framesetter = CTFramesetterCreateWithAttributedString(attrString as CFAttributedString)
 
@@ -311,7 +308,26 @@ public actor LayerTextureGenerator {
             let frameRect = CGRect(x: padX, y: originY, width: maxWidth, height: frameHeight)
             let path = CGPath(rect: frameRect, transform: nil)
             let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+            if style.outlined {
+                // Variable fonts can have overlapping contours. Draw the stroke behind
+                // the full glyph so internal contour edges never cut across the fill.
+                attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = 4.0
+                attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = CGColor(gray: 0, alpha: 1)
+                let stroke = NSAttributedString(string: content, attributes: attrs)
+                let strokeSetter = CTFramesetterCreateWithAttributedString(stroke as CFAttributedString)
+                let outline = CTFramesetterCreateFrame(strokeSetter, CFRange(location: 0, length: 0), path, nil)
+                // Apply opacity once to the complete subtitle, including the outline.
+                if color.a < 1 {
+                    ctx.setAlpha(max(0, color.a))
+                    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+                }
+                ctx.saveGState()
+                ctx.setLineJoin(.round)
+                CTFrameDraw(outline, ctx)
+                ctx.restoreGState()
+            }
             CTFrameDraw(frame, ctx)
+            if style.outlined && color.a < 1 { ctx.endTransparencyLayer() }
         }
 
         return ctx
