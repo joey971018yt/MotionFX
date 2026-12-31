@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.7.0",
+          "buildVersion": "78",
+          "date": "2026-12-31T10:40:42Z",
+          "localizedDescription": "特效面板新增「轉場」分類，提供變焦、旋轉、交叉溶解與亮度溶解，支援進場、出場和雙圖層 A/B。 轉場進度可設定關鍵幀、編輯曲線，或一鍵套用兩個圖層的重疊時段。（Xcode 27.3 Apple Silicon，build 78，commit 3512833，發布 Run 52949750890）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.7.0/MotionFX-unsigned.ipa",
+          "size": 23138398,
+          "sha256": "dcd4e8397a3058131950fdbc25c33fc36060682f58c51fd83c3ac6733eb6000c",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.6.0",
           "buildVersion": "77",
           "date": "2026-12-31T05:51:21Z",
@@ -271,13 +281,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.6.0 已發布",
-      "identifier": "motionfx-2.6.0-642a270",
-      "caption": "簡易與專業變速曲線依圖表刻度計算，拉開倒放與定格刻度。舊曲線保留原播放效果，編輯後採用新算法。 曲線編輯頁新增可拖曳預覽時間軸，變速頁可循環播放選取片段。長按播放鍵兩側的按鈕可連續逐格移動。（commit 642a270）",
-      "date": "2026-12-31T05:51:21Z",
+      "title": "MotionFX v2.7.0 已發布",
+      "identifier": "motionfx-2.7.0-3512833",
+      "caption": "特效面板新增「轉場」分類，提供變焦、旋轉、交叉溶解與亮度溶解，支援進場、出場和雙圖層 A/B。 轉場進度可設定關鍵幀、編輯曲線，或一鍵套用兩個圖層的重疊時段。（commit 3512833）",
+      "date": "2026-12-31T10:40:42Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.6.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.7.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
