@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.9.0",
+          "buildVersion": "80",
+          "date": "2026-12-31T17:11:18Z",
+          "localizedDescription": "改善預覽卡頓。暫停時按需重繪，減少 GPU 工作堆積，延長影片影格的保留時間，並調整鎖屏恢復後的畫面提交順序。 影片與圖片特效跟隨預覽比例運算，重用暫存紋理並降低快取上限。匯出維持完整解析度。（Xcode 27.3 Apple Silicon，build 80，commit 0001ee3，發布 Run 53005911205）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.9.0/MotionFX-unsigned.ipa",
+          "size": 23221773,
+          "sha256": "8fecd063e9366e759206f8851631a9901739718022f1b841c701dd8a90233256",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.8.0",
           "buildVersion": "79",
           "date": "2026-12-31T11:37:01Z",
@@ -291,13 +301,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.8.0 已發布",
-      "identifier": "motionfx-2.8.0-be4c3a8",
-      "caption": "特效目錄的「全部」按分類顯示項目數量，預設收合，可同時展開多個分類。點選上方分類即可直接瀏覽該類特效。 搜尋名稱或別名時自動展開符合的分類，清除搜尋後恢復原本的展開狀態。（commit be4c3a8）",
-      "date": "2026-12-31T11:37:01Z",
+      "title": "MotionFX v2.9.0 已發布",
+      "identifier": "motionfx-2.9.0-0001ee3",
+      "caption": "改善預覽卡頓。暫停時按需重繪，減少 GPU 工作堆積，延長影片影格的保留時間，並調整鎖屏恢復後的畫面提交順序。 影片與圖片特效跟隨預覽比例運算，重用暫存紋理並降低快取上限。匯出維持完整解析度。（commit 0001ee3）",
+      "date": "2026-12-31T17:11:18Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.8.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.9.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
