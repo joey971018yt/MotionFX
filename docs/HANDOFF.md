@@ -1,13 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-31 01:55 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.5.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2026-12-31 08:27 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.5.1**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
-- [MotionFX v2.5.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.0)（build 74，iOS / iPadOS 26.0 起），程式碼 `9187c10`，發布標籤 `191dd4a`。新增文字時直接選取圖層並在屬性面板編輯。
-- 本機 Xcode 27.3、SwiftPM 94/94 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52807234625)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52807234497)成功。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.5.0/MotionFX-unsigned.ipa) 共 23,065,671 bytes，SHA-256 為 `0e77323ecd0633ca2913e8e7b68b6c4a39922707ed13a94feb1fca099cf954d2`。
-- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`d4a4183`，保留 21 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [MotionFX v2.5.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.1)（build 75，iOS / iPadOS 26.0 起），程式碼 `82938fe`，發布標籤 `f9760e4`。修正中文字幕描邊斷筆及半透明重疊變深。
+- 本機 Xcode 27.3、SwiftPM 95/95 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52870216482)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52870275305)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.5.1/MotionFX-unsigned.ipa) 共 23,065,360 bytes，SHA-256 為 `e511d784a0dbc47257f13eb70b3705a0eb69021125508f42f12880b7e8f590eb`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`3296691`，保留 22 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [前版 v2.5.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.0)（build 74）可直接在屬性面板編輯字幕。
 - [前版 v2.4.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.4.0)（build 73，`483150c`）新增可編輯字幕與專案字體。
 - [前版 v2.3.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.3.0)（build 72，`21004bf`）新增合成長度與特效非線性滑桿。
 - [前版 v2.2.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.2.1)（build 71，`8595355`）修正補幀影片比例與相簿寫入閃退。
@@ -40,6 +41,7 @@
 2. **建置方式**：所有 Xcode 編譯、測試及正式打包**一律在本地 Mac 運行**（詳見第 5 節），不要依賴雲端 GitHub Actions 排隊驗證，也不要為了驗證編譯而臨時修改 `.github/workflows/ios-build.yml`。
 3. **交接前**：在下方「交接紀錄」最上方新增一筆紀錄（包含：時間、Agent／環境、基準與結束 Commit／未提交狀態、完成內容與主要異動檔案、驗證結果、給下一位 Agent 的待辦與注意事項）。
 4. **純文件提交**：若僅更新文件並推送至 `main`，commit message 請加上 `[skip ci]`，避免觸發不必要的雲端建置。
+5. **直接發布**：依使用者指示，本機 Xcode 編譯成功後直接打包並發布至 GitHub Releases 和 BariStore，無須再次確認。核對公開下載與更新來源後，將結果寫入交接紀錄。
 
 ### 標準紀錄模板
 ```markdown
@@ -52,6 +54,17 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2026-12-31 08:27 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.5.1）
+- 由 `51e6a6e` 經 `82938fe` 發布 `f9760e4`。更新 VERSION、project.yml、CHANGELOG.md、.github/local-ipa.json 和接力規則。以後本機 Xcode 編譯成功直接發布，無須另行確認。
+- 字幕描邊修正通過 95 項測試。build 75 本機打包成功，GitHub Latest 加版本查詢參數後與本機 IPA 完全一致，BariStore 來源版本、大小、SHA-256 相符。
+- 待 iPad 原專案實測字幕預覽及匯出。
+
+#### 2026-12-31 08:23 (UTC+8) — Codex（本機 Xcode 27.3）
+- **狀態**：基準 `51e6a6e`，本機未提交、未發布，線上仍為 v2.5.0。
+- **修正**：內建黑體、明體皆可重現「文字」交叉筆畫被黑色描邊切斷。LayerTextureGenerator.textBitmap 改為先描邊再填滿完整字形，半透明字幕合成後只套用一次透明度。
+- **驗證**：VideoExportTests 新增 testSubtitleOutlineDoesNotCrossGlyphInteriors，修正前失敗、修正後通過。兩款字體均已比對渲染圖。SwiftPM 95/95 通過，本機 Xcode iOS Release 未簽名編譯成功。
+- **待驗收**：在 iPad 原專案檢查描邊與半透明字幕的預覽及匯出。
 
 #### 2026-12-31 01:55 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.5.0）
 - **狀態**：`8e00e7f` → `9187c10` → `191dd4a`，已發布 build 74。
