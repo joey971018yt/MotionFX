@@ -638,7 +638,8 @@ public struct MetalCanvasView: View {
             in: comp,
             assetsByID: assetsByID,
             allCompositions: store.project.compositions,
-            at: store.playheadTime
+            at: store.playheadTime,
+            normalizedContentBounds: store.subtitleSelectionRect(for: layer, in: comp)
         )
         let viewCorners = bounds.corners.map { CGPoint(x: $0.x * scaleX, y: $0.y * scaleY) }
         let centerPt = CGPoint(x: bounds.centerX * scaleX, y: bounds.centerY * scaleY)
@@ -894,7 +895,8 @@ public struct MetalCanvasView: View {
                         in: comp,
                         assetsByID: assetsByID,
                         allCompositions: store.project.compositions,
-                        at: store.playheadTime
+                        at: store.playheadTime,
+                        normalizedContentBounds: store.subtitleSelectionRect(for: layer, in: comp)
                     )
                     isDraggingLayer = true
                     store.beginLayerPositionDrag(layerID: layer.id)

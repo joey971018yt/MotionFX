@@ -244,6 +244,99 @@ public actor LayerTextureGenerator {
         #endif
     }
 
+    /// Measure in texture coordinates, then flip Core Text's bottom-left origin for the canvas.
+    nonisolated static func subtitleBounds(_ text: TextLayerValues, width: Int, height: Int, fontURL: URL?) -> CGRect {
+        let w = max(1, min(width, 4096)), h = max(1, min(height, 4096))
+        let size = max(4.0, min(text.size, 800.0))
+        let (frame, _) = textLayout(content: text.content, fontName: text.fontName, fontSize: size,
+                                    color: text.color, width: w, height: h, style: text.style, fontURL: fontURL)
+        let lines = CTFrameGetLines(frame) as! [CTLine]
+        let box = CTFrameGetPath(frame).boundingBox
+        var ink = CGRect.null
+        if !lines.isEmpty {
+            var origins = [CGPoint](repeating: .zero, count: lines.count)
+            CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+            for (line, origin) in zip(lines, origins) {
+                let rect = CTLineGetImageBounds(line, nil)
+                if !rect.isEmpty {
+                    ink = ink.union(rect.offsetBy(dx: box.minX + origin.x, dy: box.minY + origin.y))
+                }
+            }
+        }
+        if ink.isNull {
+            // Keep an empty layer selectable without displaying a full-canvas box.
+            let x: CGFloat
+            switch text.style.alignment {
+            case .left: x = box.minX
+            case .center: x = box.midX - size / 2
+            case .right: x = box.maxX - size
+            }
+            ink = CGRect(x: x, y: box.midY - size / 2, width: size, height: size)
+        }
+        let pad = 1 + (text.style.outlined ? size * 0.02 : 0)
+        ink = ink.insetBy(dx: -pad, dy: -pad)
+        return CGRect(x: ink.minX / CGFloat(w), y: 1 - ink.maxY / CGFloat(h),
+                      width: ink.width / CGFloat(w), height: ink.height / CGFloat(h))
+    }
+
+    private nonisolated static func textLayout(content: String, fontName: String, fontSize safeFontSize: Double,
+                                               color: RGBA, width safeW: Int, height safeH: Int,
+                                               style: TextLayerStyle, fontURL: URL?)
+        -> (CTFrame, [NSAttributedString.Key: Any]) {
+        let ctFont = Self.resolveCTFont(name: fontName, size: CGFloat(safeFontSize), url: fontURL)
+        var fill = color
+        if style.outlined { fill.a = 1 }
+        let cgColor = Self.makeCGColor(fill)
+
+        var alignment: CTTextAlignment
+        switch style.alignment {
+        case .left: alignment = .left
+        case .center: alignment = .center
+        case .right: alignment = .right
+        }
+        let paragraphStyle = withUnsafePointer(to: &alignment) { alignPtr -> CTParagraphStyle in
+            var setting = CTParagraphStyleSetting(
+                spec: .alignment,
+                valueSize: MemoryLayout<CTTextAlignment>.size,
+                value: alignPtr
+            )
+            return withUnsafePointer(to: &setting) { settingPtr in
+                CTParagraphStyleCreate(settingPtr, 1)
+            }
+        }
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): ctFont,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgColor,
+            NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraphStyle
+        ]
+        let attrString = NSAttributedString(string: content, attributes: attrs)
+        let framesetter = CTFramesetterCreateWithAttributedString(attrString as CFAttributedString)
+
+        let padX = CGFloat(safeW) * 0.04
+        let maxWidth = max(1.0, CGFloat(safeW) - padX * 2.0)
+        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+            framesetter,
+            CFRange(location: 0, length: attrString.length),
+            nil,
+            CGSize(width: maxWidth, height: CGFloat(safeH)),
+            nil
+        )
+        let frameHeight = min(CGFloat(safeH), max(suggested.height + CGFloat(safeFontSize) * 0.35, CGFloat(safeFontSize) * 1.4))
+        let available = CGFloat(safeH) - frameHeight
+        let inset = min(available / 2, CGFloat(safeH) * 0.08)
+        let originY: CGFloat
+        switch style.placement {
+        case .top: originY = available - inset
+        case .center: originY = available / 2
+        case .bottom: originY = inset
+        }
+        let frameRect = CGRect(x: padX, y: originY, width: maxWidth, height: frameHeight)
+        let path = CGPath(rect: frameRect, transform: nil)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+        return (frame, attrs)
+    }
+
     /// The editor preview and exported texture use the same Core Text layout.
     nonisolated static func textBitmap(content: String, fontName: String, fontSize safeFontSize: Double,
                                        color: RGBA, width safeW: Int, height safeH: Int,
@@ -257,60 +350,13 @@ public actor LayerTextureGenerator {
         ctx.setShouldSmoothFonts(true)
 
         if !content.isEmpty {
-            let ctFont = Self.resolveCTFont(name: fontName, size: CGFloat(safeFontSize), url: fontURL)
-            var fill = color
-            if style.outlined { fill.a = 1 }
-            let cgColor = Self.makeCGColor(fill)
-
-            var alignment: CTTextAlignment
-            switch style.alignment {
-            case .left: alignment = .left
-            case .center: alignment = .center
-            case .right: alignment = .right
-            }
-            let paragraphStyle = withUnsafePointer(to: &alignment) { alignPtr -> CTParagraphStyle in
-                var setting = CTParagraphStyleSetting(
-                    spec: .alignment,
-                    valueSize: MemoryLayout<CTTextAlignment>.size,
-                    value: alignPtr
-                )
-                return withUnsafePointer(to: &setting) { settingPtr in
-                    CTParagraphStyleCreate(settingPtr, 1)
-                }
-            }
-
-            var attrs: [NSAttributedString.Key: Any] = [
-                NSAttributedString.Key(kCTFontAttributeName as String): ctFont,
-                NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgColor,
-                NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraphStyle
-            ]
-            let attrString = NSAttributedString(string: content, attributes: attrs)
-            let framesetter = CTFramesetterCreateWithAttributedString(attrString as CFAttributedString)
-
-            let padX = CGFloat(safeW) * 0.04
-            let maxWidth = max(1.0, CGFloat(safeW) - padX * 2.0)
-            let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
-                framesetter,
-                CFRange(location: 0, length: attrString.length),
-                nil,
-                CGSize(width: maxWidth, height: CGFloat(safeH)),
-                nil
-            )
-            let frameHeight = min(CGFloat(safeH), max(suggested.height + CGFloat(safeFontSize) * 0.35, CGFloat(safeFontSize) * 1.4))
-            let available = CGFloat(safeH) - frameHeight
-            let inset = min(available / 2, CGFloat(safeH) * 0.08)
-            let originY: CGFloat
-            switch style.placement {
-            case .top: originY = available - inset
-            case .center: originY = available / 2
-            case .bottom: originY = inset
-            }
-            let frameRect = CGRect(x: padX, y: originY, width: maxWidth, height: frameHeight)
-            let path = CGPath(rect: frameRect, transform: nil)
-            let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+            let (frame, attributes) = textLayout(content: content, fontName: fontName, fontSize: safeFontSize,
+                                                 color: color, width: safeW, height: safeH, style: style, fontURL: fontURL)
             if style.outlined {
                 // Variable fonts can have overlapping contours. Draw the stroke behind
                 // the full glyph so internal contour edges never cut across the fill.
+                var attrs = attributes
+                let path = CTFrameGetPath(frame)
                 attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = 4.0
                 attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = CGColor(gray: 0, alpha: 1)
                 let stroke = NSAttributedString(string: content, attributes: attrs)

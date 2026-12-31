@@ -1098,18 +1098,34 @@ public final class EditorStore {
         scheduleAutoSave()
     }
 
+    // Selection and snapping reuse the same layout while scrubbing or dragging.
+    @ObservationIgnored private var cachedSubtitle: (text: TextLayerValues, width: Int, height: Int,
+                                                     url: URL?, rect: CGRect)?
+
+    func subtitleSelectionRect(for layer: Layer, in comp: Composition) -> CGRect? {
+        guard let text = TextLayerValues(layer) else { return nil }
+        let url = text.style.fontAssetID.flatMap { resolvedAssetURL(for: $0) }
+        if let last = cachedSubtitle, last.text == text, last.width == comp.width,
+           last.height == comp.height, last.url == url { return last.rect }
+        let rect = LayerTextureGenerator.subtitleBounds(text, width: comp.width, height: comp.height, fontURL: url)
+        cachedSubtitle = (text, comp.width, comp.height, url, rect)
+        return rect
+    }
+
     public func centerLayerInCanvas(layerID: UUID) {
         let comp = activeComposition
         let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
         let time = playheadTime
         guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
+        let selection = subtitleSelectionRect(for: layer, in: comp)
 
         let bounds = LayerTransformResolver.worldBounds(
             for: layer,
             in: comp,
             assetsByID: assetsByID,
             allCompositions: project.compositions,
-            at: time
+            at: time,
+            normalizedContentBounds: selection
         )
         let worldDelta = Vec2(
             x: Double(comp.width) * 0.5 - bounds.centerX,
@@ -1142,6 +1158,7 @@ public final class EditorStore {
         let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
         let time = playheadTime
         guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
+        let selection = subtitleSelectionRect(for: layer, in: comp)
 
         let baseSize = LayerTransformResolver.baseFittedSize(
             for: layer,
@@ -1150,8 +1167,10 @@ public final class EditorStore {
             allCompositions: project.compositions
         )
         let crop = layer.transform.crop
-        let visibleW = max(1.0, baseSize.x * max(0.05, 1.0 - crop.left - crop.right))
-        let visibleH = max(1.0, baseSize.y * max(0.05, 1.0 - crop.top - crop.bottom))
+        let visible = selection?.intersection(CGRect(x: crop.left, y: crop.top,
+                                                     width: 1 - crop.left - crop.right, height: 1 - crop.top - crop.bottom))
+        let visibleW = max(1.0, baseSize.x * (visible?.width ?? max(0.05, 1.0 - crop.left - crop.right)))
+        let visibleH = max(1.0, baseSize.y * (visible?.height ?? max(0.05, 1.0 - crop.top - crop.bottom)))
 
         let scaleX = Double(comp.width) / visibleW
         let scaleY = Double(comp.height) / visibleH
@@ -1187,7 +1206,8 @@ public final class EditorStore {
                 in: updatedComp,
                 assetsByID: assetsByID,
                 allCompositions: proj.compositions,
-                at: time
+                at: time,
+                normalizedContentBounds: selection
             )
             let worldDelta = Vec2(
                 x: Double(updatedComp.width) * 0.5 - bounds.centerX,
@@ -1277,7 +1297,8 @@ public final class EditorStore {
                 in: candidateComp,
                 assetsByID: assetsByID,
                 allCompositions: project.compositions,
-                at: time
+                at: time,
+                normalizedContentBounds: subtitleSelectionRect(for: candidateComp.layers[lIdx], in: candidateComp)
             )
             let threshold = max(22.0, (isY ? compH : compW) * 0.018)
             let snapResult = ViewportSnapEngine.snap(
@@ -1361,7 +1382,8 @@ public final class EditorStore {
                     in: candidateComp,
                     assetsByID: assetsByID,
                     allCompositions: allComps,
-                    at: time
+                    at: time,
+                    normalizedContentBounds: subtitleSelectionRect(for: candidateComp.layers[lIdx], in: candidateComp)
                 )
             }
 

@@ -61,6 +61,45 @@ final class VideoExportTests: XCTestCase {
         XCTAssertGreaterThan(changed.count, 100)
     }
 
+    func testSubtitleSelectionMatchesRenderedPixels() throws {
+        let comp = Composition(width: 640, height: 360)
+        let layer = Layer.subtitle(in: comp, at: .zero)
+        var text = try XCTUnwrap(TextLayerValues(layer))
+        let font = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("App/MotionFX/Resources/Fonts/NotoSansTC.ttf")
+        func check() throws {
+            let rect = LayerTextureGenerator.subtitleBounds(text, width: 640, height: 360, fontURL: font)
+            let bounds = LayerTransformResolver.worldBounds(for: layer, in: comp, assetsByID: [:],
+                                                            at: .zero, normalizedContentBounds: rect)
+            let ctx = try LayerTextureGenerator.textBitmap(content: text.content, fontName: text.fontName,
+                fontSize: text.size, color: text.color, width: 640, height: 360, style: text.style, fontURL: font)
+            let data = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+            var pixels = CGRect.null
+            for y in 0..<360 {
+                for x in 0..<640 where data[y * ctx.bytesPerRow + x * 4 + 3] > 8 {
+                    pixels = pixels.union(CGRect(x: x, y: y, width: 1, height: 1))
+                }
+            }
+            XCTAssertEqual(bounds.minX, pixels.minX, accuracy: 3)
+            XCTAssertEqual(bounds.maxX, pixels.maxX, accuracy: 3)
+            XCTAssertEqual(bounds.minY, pixels.minY, accuracy: 3)
+            XCTAssertEqual(bounds.maxY, pixels.maxY, accuracy: 3)
+        }
+        try check()
+        text.size = 52
+        text.content = "字幕 ABC\n文字"
+        text.style = .init(placement: .top, alignment: .left)
+        try check()
+        text.content = "這是一段需要自動換行的字幕 ABC"
+        text.style = .init(placement: .center, outlined: true, alignment: .right)
+        try check()
+        text.content = ""
+        let empty = LayerTextureGenerator.subtitleBounds(text, width: 640, height: 360, fontURL: font)
+        XCTAssertGreaterThan(empty.width, 0)
+        XCTAssertLessThan(empty.width, 0.2)
+    }
+
     func testSubtitleOutlineDoesNotCrossGlyphInteriors() throws {
         let fonts = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()

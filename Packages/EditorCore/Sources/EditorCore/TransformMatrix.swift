@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import CurveMath
 
 /// Row-major 3x3 2D 仿射變換矩陣。
@@ -487,7 +490,8 @@ public enum LayerTransformResolver {
         in composition: Composition,
         assetsByID: [UUID: AssetReference],
         allCompositions: [Composition] = [],
-        at compositionTime: RationalTime
+        at compositionTime: RationalTime,
+        normalizedContentBounds: CGRect? = nil
     ) -> LayerBounds {
         let size = logicalSize(
             for: layer,
@@ -496,10 +500,14 @@ public enum LayerTransformResolver {
             allCompositions: allCompositions
         )
         let crop = layer.transform.crop
-        let x0 = size.x * crop.left
-        let x1 = size.x * max(crop.left, 1.0 - crop.right)
-        let y0 = size.y * crop.top
-        let y1 = size.y * max(crop.top, 1.0 - crop.bottom)
+        // Restrict the selection only. Keep the original texture size and transform pivot.
+        let rect = normalizedContentBounds ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let left = min(max(crop.left, rect.minX), 1 - crop.right)
+        let top = min(max(crop.top, rect.minY), 1 - crop.bottom)
+        let x0 = size.x * left
+        let x1 = size.x * max(left, min(rect.maxX, 1 - crop.right))
+        let y0 = size.y * top
+        let y1 = size.y * max(top, min(rect.maxY, 1 - crop.bottom))
 
         let world = contentToWorldMatrix(
             for: layer,
