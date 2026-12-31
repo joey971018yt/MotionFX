@@ -22,13 +22,13 @@ jobs:
 
           catalog = pathlib.Path("Packages/EffectRegistry/Sources/EffectRegistry/BuiltinEffectCatalog.swift").read_text()
           catalog_ids = sorted(set(re.findall(r'id:\s*"([a-z]+\.[a-z0-9_]+)"', catalog)))
-          if len(catalog_ids) != 46:
-              sys.exit(f"Expected 46 catalog effect IDs, found {len(catalog_ids)}: {catalog_ids}")
+          if len(catalog_ids) != 50:
+              sys.exit(f"Expected 50 catalog effect IDs, found {len(catalog_ids)}: {catalog_ids}")
 
           ekp = pathlib.Path("App/MotionFX/RenderEngineMetal/Core/EffectKernelProtocol.swift").read_text()
           expected_ids = [i for i in catalog_ids if i != "time.optical_flow_retime"]
-          if len(expected_ids) != 45 or "key.color_mask" not in expected_ids:
-              sys.exit("Expected 45 GPU effects including key.color_mask")
+          if len(expected_ids) != 49 or "key.color_mask" not in expected_ids:
+              sys.exit("Expected 49 GPU effects including key.color_mask")
           missing_ids = [i for i in expected_ids if f'"{i}"' not in ekp]
           if missing_ids:
               sys.exit(f"Missing effect kernel branches in EffectKernelProtocol.swift: {missing_ids}")

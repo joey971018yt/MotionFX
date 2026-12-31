@@ -1469,6 +1469,98 @@ private struct InspectorTransformKeyframeStrip: View {
 // MARK: - 2. 特效分頁（別名搜尋選擇器 + 動態參數控制列）
 
 @MainActor
+private struct TransitionControls: View {
+    let store: EditorStore
+    let layer: Layer
+    let effect: EffectInstance
+
+    private var mode: String { effect.parameters["mode"]?.staticValue.enumValue ?? "進場" }
+    private var sources: [Layer] {
+        store.activeComposition.layers.filter { $0.id != layer.id && $0.canTransition }
+    }
+    private var sourceID: String { effect.parameters["sourceLayer"]?.staticValue.enumValue ?? "" }
+
+    private func set(_ key: String, _ value: String) {
+        let newMode = key == "mode" ? value : mode
+        let source = sources.first { $0.id.uuidString == (key == "sourceLayer" ? value : sourceID) }
+        let half = RationalTime.fromSeconds(0.5)
+        let headEnd = min(layer.outPoint, layer.inPoint + half)
+        let tailStart = max(layer.inPoint, layer.outPoint - half)
+        mutateInspectorLayer(store: store, layer.id, label: "設定轉場") { target in
+            guard let i = target.effects.firstIndex(where: { $0.id == effect.id }) else { return }
+            target.effects[i].parameters[key] = .init(staticValue: .enumIndex(value))
+            // Reposition the two default keys without replacing handles or custom timing.
+            guard var progress = effect.parameters["progress"], progress.keyframes.count == 2,
+                  progress.keyframes[0].value == .double(0), progress.keyframes[1].value == .double(100) else { return }
+            let times = progress.keyframes.map { $0.time + layer.startTime }
+            guard times == [layer.inPoint, headEnd] || times == [tailStart, layer.outPoint] else { return }
+            var start = newMode == "出場" ? tailStart : layer.inPoint
+            var end = newMode == "出場" ? layer.outPoint : headEnd
+            if newMode == "雙圖層" {
+                guard let source else { return }
+                start = max(layer.inPoint, source.inPoint)
+                end = min(layer.outPoint, source.outPoint)
+            }
+            guard start < end else { return }
+            progress.keyframes[0].time = start - layer.startTime
+            progress.keyframes[1].time = end - layer.startTime
+            target.effects[i].parameters["progress"] = progress
+        }
+    }
+
+    private func timing(_ start: RationalTime, _ end: RationalTime) {
+        mutateInspectorLayer(store: store, layer.id, label: "設定轉場時段") { target in
+            guard let i = target.effects.firstIndex(where: { $0.id == effect.id }) else { return }
+            let progress = target.transitionProgress(from: start, to: end)
+            target.effects[i].parameters["progress"] = progress
+        }
+        store.pause()
+        store.seek(to: start)
+    }
+
+    var body: some View {
+        Picker("轉場模式", selection: Binding(get: { mode }, set: { set("mode", $0) })) {
+            Text("進場").tag("進場")
+            Text("出場").tag("出場")
+            Text("雙圖層 A/B").tag("雙圖層")
+        }.pickerStyle(.segmented)
+        if mode == "雙圖層" {
+            let source = sources.first { $0.id.uuidString == sourceID }
+            HStack {
+                Text("來源圖層 A")
+                Spacer()
+                Picker("來源圖層", selection: Binding(get: { source?.id.uuidString ?? "" }, set: { set("sourceLayer", $0) })) {
+                    Text("選擇圖層").tag("")
+                    ForEach(sources) { item in
+                        Text(item.name).tag(item.id.uuidString)
+                    }
+                }.labelsHidden().pickerStyle(.menu)
+            }.font(.caption)
+            if let source {
+                let start = max(layer.inPoint, source.inPoint)
+                let end = min(layer.outPoint, source.outPoint)
+                if end <= start {
+                    Text("請先讓兩個圖層在時間軸上重疊。").font(.caption).foregroundStyle(.orange)
+                } else {
+                    Button("套用重疊時段（重設進度關鍵幀）") { timing(start, end) }
+                        .font(.caption).buttonStyle(.bordered)
+                    Text("0% 顯示 A，100% 顯示目前圖層。僅在兩層同時可見時生效。").font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("選擇與目前圖層重疊的素材，或先在時間軸新增另一個圖層。").font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            let entrance = mode == "進場"
+            let half = RationalTime.fromSeconds(0.5)
+            Button(entrance ? "重設進度至片頭 0.5 秒" : "重設進度至片尾 0.5 秒") {
+                timing(entrance ? layer.inPoint : max(layer.inPoint, layer.outPoint - half),
+                       entrance ? min(layer.outPoint, layer.inPoint + half) : layer.outPoint)
+            }.font(.caption).buttonStyle(.bordered)
+        }
+    }
+}
+
+@MainActor
 private struct InspectorEffectsTabView: View {
     let store: EditorStore
 
@@ -1478,7 +1570,9 @@ private struct InspectorEffectsTabView: View {
     @State private var expandedEffectIDs: Set<UUID> = []
 
     private var filteredDescriptors: [EffectDescriptor] {
-        let base = EffectRegistry.shared.search(query: effectSearchQuery)
+        let base = EffectRegistry.shared.search(query: effectSearchQuery).filter {
+            $0.category != .transition || store.selectedLayer?.canTransition == true
+        }
         guard let category = selectedCategory else { return base }
         return base.filter { $0.category == category }
     }
@@ -1796,7 +1890,12 @@ private struct InspectorEffectStackCard: View {
                 if effect.effectID == "time.optical_flow_retime", layer.type == .video {
                     VelocityBakeControls(store: store, layer: layer)
                 } else {
-                    ForEach(desc.parameters, id: \.key) { param in
+                    if desc.category == .transition {
+                        TransitionControls(store: store, layer: layer, effect: effect)
+                    }
+                    ForEach(desc.parameters.filter {
+                        desc.category != .transition || !["mode", "sourceLayer"].contains($0.key)
+                    }, id: \.key) { param in
                         InspectorEffectParameterRow(store: store, layer: layer, effect: effect, descriptor: param)
                     }
                     InspectorMaskSection(store: store, layer: layer, effect: effect)
@@ -2177,7 +2276,7 @@ private struct InspectorEffectParameterRow: View {
                 }
             )) {
                 ForEach(options, id: \.self) { opt in
-                    Text(effect.effectID == "key.color_mask" ? colorMaskLabel(opt) : opt).tag(opt)
+                    Text(optionLabel(opt)).tag(opt)
                 }
             }
             .pickerStyle(.menu)
@@ -2425,6 +2524,14 @@ private struct InspectorEffectParameterRow: View {
             isEditingNumericText = false
             isNumericParamFieldFocused = false
         }
+    }
+
+    private func optionLabel(_ value: String) -> String {
+        if effect.effectID == "key.color_mask" { return colorMaskLabel(value) }
+        if effect.effectID.hasPrefix("transition."), descriptor.key == "edgeMode" {
+            return ["clamp": "延伸", "reflect": "鏡像", "transparent": "透明", "tile": "重複"][value] ?? value
+        }
+        return value
     }
 
     private func colorMaskLabel(_ value: String) -> String {
@@ -3147,6 +3254,7 @@ fileprivate func inspectorVec2SliderRange(effectID: String, key: String) -> Clos
 
 fileprivate func inspectorCategoryLabel(_ category: EffectCategory) -> String {
     switch category {
+    case .transition: return "轉場"
     case .distort: return "扭曲"
     case .blur: return "模糊銳化"
     case .color: return "調色"

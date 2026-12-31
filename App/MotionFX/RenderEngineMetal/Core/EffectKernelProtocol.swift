@@ -120,10 +120,36 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         effectID: String,
         params: EvaluatedEffectParams,
         previousParams: EvaluatedEffectParams? = nil,
+        transitionSource: (any MTLTexture)? = nil,
         input: any MTLTexture,
         output: any MTLTexture
     ) throws -> Bool {
         switch effectID {
+        case "transition.zoom", "transition.spin", "transition.dissolve", "transition.luma":
+            let mode = params.string("mode")
+            if mode == "雙圖層" && transitionSource == nil { return false }
+            func number(_ key: String, _ fallback: Double, _ limits: ClosedRange<Double>) -> Float {
+                let x = params.double(key, default: fallback)
+                return Float(min(limits.upperBound, max(limits.lowerBound, x.isFinite ? x : fallback)))
+            }
+            let motion = effectID == "transition.zoom" || effectID == "transition.spin"
+            let p = number("progress", 50, 0...100) / 100
+            let zoom = motion ? 1 + number("zoom", 0, -80...500) / 100 : 1
+            let angle = motion ? number("rotation", 0, -720...720) * .pi / 180 : 0
+            let blur = motion ? number("blur", 0, 0...100) / 100 : 0
+            let edge = Self.wrapModeCode(params.string("edgeMode"))
+            var data = [
+                SIMD4<Float>(p, log(zoom), angle, blur),
+                SIMD4<Float>(number("centerX", 50, 0...100)/100, number("centerY", 50, 0...100)/100,
+                             Float(edge), mode == "雙圖層" ? 2 : (mode == "出場" ? 1 : 0)),
+                SIMD4<Float>(effectID == "transition.luma" ? number("softness", 20, 1...100)/100 : 0, 0, 0, 0)
+            ]
+            try data.withUnsafeMutableBufferPointer { buffer in
+                try dispatchCompute(name: "layer_transition_kernel", context: context,
+                                    textures: [transitionSource ?? input, input, output],
+                                    bytes: buffer.baseAddress!, length: 3 * MemoryLayout<SIMD4<Float>>.stride)
+            }
+            return true
         case "distort.turbulent_displace":
             try encodeTurbulentDisplace(context: &context, params: params, input: input, output: output)
             return true

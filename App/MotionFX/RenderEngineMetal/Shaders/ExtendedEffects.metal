@@ -594,3 +594,41 @@ kernel void picker_patch_kernel(
     float3 c = linearToSrgb(saturate(src.rgb / max(src.a, 1e-5f)));
     patch.write(half4(half3(c), half(src.a)), gid);
 }
+
+// Both inputs are premultiplied, linear-light images in the same coordinate space.
+inline float4 transitionSample(texture2d<half, access::sample> tex, float2 uv,
+                               float2 size, float4 motion, float4 layout, float phase) {
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 d = (uv - layout.xy) * size;
+    float shutter = motion.w * motion.x * (1.f - motion.x);
+    int taps = shutter > 0.001f && (motion.y != 0.f || motion.z != 0.f) ? 12 : 1;
+    float4 sum = 0;
+    for (int i = 0; i < taps; ++i) {
+        float t = phase + shutter * ((float(i) + 0.5f) / float(taps) - 0.5f);
+        float a = -motion.z * t;
+        float2 q = float2(cos(a)*d.x - sin(a)*d.y, sin(a)*d.x + cos(a)*d.y);
+        sum += float4(sampleWithWrap(tex, s, layout.xy + q * exp(-motion.y*t) / size, int(layout.z)));
+    }
+    return sum / float(taps);
+}
+
+kernel void layer_transition_kernel(texture2d<half, access::sample> from [[texture(0)]],
+                                    texture2d<half, access::sample> to [[texture(1)]],
+                                    texture2d<half, access::write> dst [[texture(2)]],
+                                    constant float4 *args [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 uv = (float2(gid) + 0.5f) / size;
+    float p = args[0].x;
+    int mode = int(args[1].w);
+    float4 a = 0, b = 0;
+    if (mode != 0 && p < 1.f) a = transitionSample(from, uv, size, args[0], args[1], p);
+    if (mode != 1 && p > 0.f) b = transitionSample(to, uv, size, args[0], args[1], p - 1.f);
+    float soft = args[2].x;
+    if (soft > 0 && p > 0 && p < 1) {
+        float4 ref = mode == 0 ? b : a;
+        float luma = saturate(dot(ref.rgb, float3(0.2126f,0.7152f,0.0722f)) / max(ref.a, 1e-5f));
+        p = smoothstep(0.f, soft, p * (1.f + soft) - (1.f - luma));
+    }
+    dst.write(half4(mix(a, b, p)), gid);
+}

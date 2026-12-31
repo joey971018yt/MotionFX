@@ -561,7 +561,35 @@ public enum BuiltinEffectCatalog {
                 )
             ]
         )
-    ] + creativeEffects
+    ] + creativeEffects + transitions
+
+    private static let transitions: [EffectDescriptor] = {
+        let common = [
+            ParameterDescriptor(key: "mode", displayName: "模式", type: .enumChoice,
+                                defaultValue: .enumIndex("進場"), enumOptions: ["進場", "出場", "雙圖層"], isAnimatable: false),
+            ParameterDescriptor(key: "sourceLayer", displayName: "來源圖層", type: .enumChoice,
+                                defaultValue: .enumIndex(""), enumOptions: [""], isAnimatable: false),
+            scalar("progress", "轉場進度", 50, 0...100, "%")
+        ]
+        func motion(_ zoom: Double, _ spin: Double) -> [ParameterDescriptor] {
+            common + [scalar("zoom", "變焦強度", zoom, -80...500, "%"),
+                      scalar("rotation", "旋轉角度", spin, -720...720, "°"),
+                      scalar("blur", "動態模糊", 50, 0...100, "%"),
+                      scalar("centerX", "中心 X", 50, 0...100, "%"),
+                      scalar("centerY", "中心 Y", 50, 0...100, "%"),
+                      choice("edgeMode", "邊緣模式", ["clamp", "reflect", "transparent", "tile"])]
+        }
+        return [
+            EffectDescriptor(id: "transition.zoom", category: .transition, displayName: "變焦轉場",
+                             searchAliases: ["Zoom Blur", "推拉"], parameters: motion(150, 0)),
+            EffectDescriptor(id: "transition.spin", category: .transition, displayName: "旋轉轉場",
+                             searchAliases: ["Spin"], parameters: motion(30, 120)),
+            EffectDescriptor(id: "transition.dissolve", category: .transition, displayName: "交叉溶解",
+                             searchAliases: ["Cross Dissolve", "淡入淡出"], parameters: common),
+            EffectDescriptor(id: "transition.luma", category: .transition, displayName: "亮度溶解",
+                             searchAliases: ["Luma Fade"], parameters: common + [scalar("softness", "柔邊", 20, 1...100, "%")])
+        ]
+    }()
 
     // MARK: - 進階變形、色彩、光學與訊號效果
 

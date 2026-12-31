@@ -111,7 +111,7 @@ final class EffectRegistryTests: XCTestCase {
 
     func testExpandedEffectParametersDefaultsAndLegacyEvaluation() {
         let registry = EffectRegistry.shared
-        XCTAssertEqual(BuiltinEffectCatalog.all.count, 46)
+        XCTAssertEqual(BuiltinEffectCatalog.all.count, 50)
 
         let expectedParams: [String: [String]] = [
             "distort.turbulent_displace": ["aspectRatio", "randomSeed"],

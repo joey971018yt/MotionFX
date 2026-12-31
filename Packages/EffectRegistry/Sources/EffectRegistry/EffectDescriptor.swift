@@ -2,6 +2,7 @@ import Foundation
 import EditorCore
 
 public enum EffectCategory: String, Codable, Sendable, CaseIterable {
+    case transition
     case distort
     case blur
     case color

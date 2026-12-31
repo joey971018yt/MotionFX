@@ -234,24 +234,75 @@ public actor RenderActor {
         context: inout RenderContext,
         transientMaskTextures: inout [SendableTextureBox],
         depth: Int,
-        visited: Set<UUID>
+        visited: Set<UUID>, isolated: UUID? = nil
     ) throws -> any MTLTexture {
         let renderW = max(1, Int((Double(comp.width) * scale).rounded()))
         let renderH = max(1, Int((Double(comp.height) * scale).rounded()))
 
         var canvas = context.borrowTexture(width: renderW, height: renderH)
-        clearTexture(canvas, color: comp.backgroundColor, commandBuffer: context.commandBuffer)
+        clearTexture(canvas, color: isolated == nil ? comp.backgroundColor : RGBA(r: 0, g: 0, b: 0, a: 0), commandBuffer: context.commandBuffer)
 
         let hasSolo = comp.layers.contains { $0.isSolo && $0.isEnabled }
+
+        // Resolve disjoint pairs before drawing so A is not also composited underneath B.
+        var pairs: [UUID: (source: UUID, index: Int)] = [:]
+        var consumed = Set<UUID>()
+        if isolated == nil && comp.layers.contains(where: { $0.effects.contains(where: { $0.effectID.hasPrefix("transition.") }) }) {
+            let eligible = Set(comp.layers.filter {
+                $0.isActive(at: evaluationTime) && (!hasSolo || $0.isSolo) &&
+                $0.canTransition && ($0.type == .precomp || sourceTextures[$0.id] != nil)
+            }.map(\.id))
+            for target in comp.layers where eligible.contains(target.id) && !consumed.contains(target.id) {
+                for (index, fx) in target.effects.enumerated() where fx.isEnabled && fx.effectID.hasPrefix("transition.") {
+                    let t = evaluationTime - target.startTime
+                    guard fx.parameters["mode"]?.evaluate(at: t).enumValue == "雙圖層",
+                          fx.effectOpacity.evaluate(at: t) > 0,
+                          let key = fx.parameters["sourceLayer"]?.evaluate(at: t).enumValue,
+                          let id = UUID(uuidString: key), id != target.id, eligible.contains(id),
+                          !consumed.contains(id), pairs[id] == nil else { continue }
+                    pairs[target.id] = (id, index)
+                    consumed.insert(id)
+                    break
+                }
+            }
+        }
 
         // 由底層（陣列尾端）畫至頂層（index 0），使時間軸最上方圖層永遠位於畫面最前景，
         // 且置頂的調整圖層可正確作用於其下方所有圖層。
         for layer in comp.layers.reversed() {
+            if let isolated, isolated != layer.id { continue }
+            if consumed.contains(layer.id) { continue }
             guard layer.isActive(at: evaluationTime) else { continue }
             if hasSolo && !layer.isSolo { continue }
             if layer.type == .audio || layer.type == .null { continue }
 
             let localTime = evaluationTime - layer.startTime
+
+            if let pair = pairs[layer.id], let idx = comp.layers.firstIndex(where: { $0.id == layer.id }) {
+                // Keep both transform hierarchies intact. Only draw the requested layer on clear.
+                var inputs = comp
+                inputs.layers[idx].effects = Array(layer.effects.prefix(pair.index))
+                func isolatedImage(_ id: UUID) throws -> any MTLTexture {
+                    try renderComposition(inputs, at: evaluationTime, scale: scale, sourceTextures: sourceTextures,
+                                          assetsByID: assetsByID, compositionsByID: compositionsByID,
+                                          context: &context, transientMaskTextures: &transientMaskTextures,
+                                          depth: depth, visited: visited, isolated: id)
+                }
+                let a = try isolatedImage(pair.source)
+                let b = try isolatedImage(layer.id)
+                var post = layer
+                post.effects = Array(layer.effects.dropFirst(pair.index))
+                let mixed = try applyEffectStack(post, at: localTime, input: b, width: comp.width, height: comp.height,
+                                                 scale: scale, context: &context, retained: &transientMaskTextures,
+                                                 transitionSource: a)
+                let output = context.borrowTexture(width: renderW, height: renderH)
+                try encodeCompositePass(base: canvas, layerTexture: mixed, output: output, worldMatrix: .identity,
+                                        logicalLayerSize: (renderW, renderH), opacity: 1, blendMode: .normal,
+                                        crop: .zero, flipHorizontal: false, flipVertical: false, scale: 1,
+                                        commandBuffer: context.commandBuffer)
+                canvas = output
+                continue
+            }
 
             if layer.type == .adjustment {
                 let adjusted = try applyEffectStack(layer, at: localTime, input: canvas,
@@ -348,7 +399,8 @@ public actor RenderActor {
     private func applyEffectStack(
         _ layer: Layer, at localTime: RationalTime, input: any MTLTexture,
         width: Int, height: Int, scale: Double,
-        context: inout RenderContext, retained: inout [SendableTextureBox]
+        context: inout RenderContext, retained: inout [SendableTextureBox],
+        transitionSource: (any MTLTexture)? = nil
     ) throws -> any MTLTexture {
         var current = input
         let frameStep = RationalTime.fromSeconds(1.0 / max(context.fps, 1.0))
@@ -371,6 +423,7 @@ public actor RenderActor {
                 effectID: fx.effectID,
                 params: evaluated,
                 previousParams: prevEvaluated,
+                transitionSource: fx.id == layer.effects.first?.id ? transitionSource : nil,
                 input: current,
                 output: next
             )

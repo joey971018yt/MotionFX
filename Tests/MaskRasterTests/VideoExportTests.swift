@@ -1,5 +1,6 @@
 #if os(macOS)
 import XCTest
+import CurveMath
 import EditorCore
 @preconcurrency import AVFoundation
 @preconcurrency import Metal
@@ -26,6 +27,58 @@ final class VideoExportTests: XCTestCase {
         let renderer = try renderer()
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         return try XCTUnwrap(ExportBakeActor(renderActor: renderer, device: device))
+    }
+
+    func testTransitionModesAndOverlap() async throws {
+        let renderer = try renderer()
+        let generator = try XCTUnwrap(LayerTextureGenerator())
+        let red = RGBA(r: 1, g: 0, b: 0, a: 1), blue = RGBA(r: 0, g: 0, b: 1, a: 1)
+        var a = Layer(name: "A", type: .solid, outPoint: .fromSeconds(1), payload: .solid(color: red, width: 32, height: 32))
+        var b = Layer(name: "B", type: .solid, outPoint: .fromSeconds(2), payload: .solid(color: blue, width: 64, height: 64))
+        let sources = [a.id: try await generator.solidTexture(color: red, width: 32, height: 32),
+                       b.id: try await generator.solidTexture(color: blue, width: 64, height: 64)]
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 64, height: 64, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = [.shaderRead, .shaderWrite]
+        let dest = try XCTUnwrap(sources[a.id]?.texture.device.makeTexture(descriptor: desc))
+        func pixel(_ mode: String, _ time: Double, _ kind: String = "zoom") async throws -> [UInt8] {
+            b.effects = [EffectInstance(effectID: "transition." + kind, parameters: [
+                "mode": .init(staticValue: .enumIndex(mode)),
+                "sourceLayer": .init(staticValue: .enumIndex(a.id.uuidString)),
+                "progress": b.transitionProgress(from: .zero, to: .fromSeconds(0.8))
+            ])]
+            let layers = mode == "雙圖層" ? [b, a] : [b]
+            let comp = Composition(width: 64, height: 64, backgroundColor: .init(r: 0, g: 1, b: 0, a: 1), layers: layers)
+            let snap = CompositionSnapshot(composition: comp, assetsByID: [:], evaluationTime: .fromSeconds(time), isExporting: true)
+            try await renderer.render(snapshot: snap, sourceTextures: sources, destination: SendableTextureBox(dest))
+            var bytes = [UInt8](repeating: 0, count: 4)
+            dest.getBytes(&bytes, bytesPerRow: 4, from: MTLRegionMake2D(16, 16, 1, 1), mipmapLevel: 0)
+            return bytes
+        }
+        for kind in ["zoom", "spin", "dissolve", "luma"] {
+            let start = try await pixel("雙圖層", 0, kind)
+            let end = try await pixel("雙圖層", 0.8, kind)
+            XCTAssertGreaterThan(start[2], 245)
+            XCTAssertGreaterThan(end[0], 245)
+        }
+        let middle = try await pixel("雙圖層", 0.4)
+        XCTAssertGreaterThan(middle[0], 100)
+        XCTAssertGreaterThan(middle[2], 100)
+        let outside = try await pixel("雙圖層", 1.1)
+        XCTAssertGreaterThan(outside[0], 245)
+        // A transparent B must reveal the background, not an extra copy of A.
+        b.transform.opacity.staticValue = 0
+        let transparent = try await pixel("雙圖層", 0.8)
+        XCTAssertGreaterThan(transparent[1], 245)
+        XCTAssertLessThan(transparent[2], 10)
+        b.transform.opacity.staticValue = 100
+        a.isEnabled = false
+        let missing = try await pixel("雙圖層", 0)
+        XCTAssertGreaterThan(missing[0], 245)
+        let entrance = try await pixel("進場", 0)
+        let exit = try await pixel("出場", 0.8)
+        XCTAssertGreaterThan(entrance[1], 245)
+        XCTAssertGreaterThan(exit[1], 245)
     }
 
     func testEffectOnSubtitlePreservesBackground() async throws {

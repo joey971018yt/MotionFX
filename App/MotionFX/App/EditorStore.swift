@@ -2673,7 +2673,12 @@ public final class EditorStore {
     // MARK: - Effects & Parameters
 
     public func addEffect(effectID: String) {
-        guard let instance = EffectRegistry.shared.makeDefaultInstance(effectID: effectID) else { return }
+        guard var instance = EffectRegistry.shared.makeDefaultInstance(effectID: effectID) else { return }
+        if effectID.hasPrefix("transition.") {
+            guard let layer = selectedLayer, layer.canTransition else { return }
+            instance.parameters["progress"] = layer.transitionProgress(
+                from: layer.inPoint, to: min(layer.outPoint, layer.inPoint + .fromSeconds(0.5)))
+        }
 
         if selectedLayerID == nil {
             let adjustment = Layer(
@@ -2952,7 +2957,12 @@ public final class EditorStore {
                 return
             }
             let fxID = proj.compositions[cIdx].layers[lIdx].effects[eIdx].effectID
-            if let defaults = EffectRegistry.shared.makeDefaultInstance(effectID: fxID) {
+            if var defaults = EffectRegistry.shared.makeDefaultInstance(effectID: fxID) {
+                if fxID.hasPrefix("transition.") {
+                    let layer = proj.compositions[cIdx].layers[lIdx]
+                    defaults.parameters["progress"] = layer.transitionProgress(
+                        from: layer.inPoint, to: min(layer.outPoint, layer.inPoint + .fromSeconds(0.5)))
+                }
                 proj.compositions[cIdx].layers[lIdx].effects[eIdx].parameters = defaults.parameters
             }
         }

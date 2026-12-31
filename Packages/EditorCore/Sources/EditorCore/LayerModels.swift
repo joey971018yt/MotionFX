@@ -554,6 +554,15 @@ public struct TextLayerValues: Equatable, Sendable {
 }
 
 extension Layer {
+    public var canTransition: Bool { type != .adjustment && type != .audio && type != .null }
+
+    public func transitionProgress(from start: RationalTime, to end: RationalTime) -> AnimatableProperty<PropertyValue> {
+        .init(staticValue: .double(100), keyframes: [
+            Keyframe(time: start - startTime, value: .double(0), interpolation: .bezier),
+            Keyframe(time: end - startTime, value: .double(100), interpolation: .bezier)
+        ])
+    }
+
     public static func subtitle(in comp: Composition, at time: RationalTime) -> Layer {
         let duration = RationalTime.fromSeconds(3)
         let start = time < comp.duration ? max(.zero, time) : max(.zero, comp.duration - duration)
