@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.6.0",
+          "buildVersion": "77",
+          "date": "2026-12-31T05:51:21Z",
+          "localizedDescription": "簡易與專業變速曲線依圖表刻度計算，拉開倒放與定格刻度。舊曲線保留原播放效果，編輯後採用新算法。 曲線編輯頁新增可拖曳預覽時間軸，變速頁可循環播放選取片段。長按播放鍵兩側的按鈕可連續逐格移動。（Xcode 27.3 Apple Silicon，build 77，commit 642a270，發布 Run 52911430306）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.6.0/MotionFX-unsigned.ipa",
+          "size": 23096919,
+          "sha256": "d6525a71867a0f2e6036ba31428a2263666cc9b5c6dff2f027c559ad679498b0",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.5.2",
           "buildVersion": "76",
           "date": "2026-12-31T00:38:28Z",
@@ -261,13 +271,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.5.2 已發布",
-      "identifier": "motionfx-2.5.2-b0cfcd5",
-      "caption": "文字圖層的藍色選取框和四角控制點現在貼合字形與描邊，會隨字體、字級、換行和對齊方式更新。 拖曳磁吸、置中與貼合畫布也改用文字範圍。既有字幕的位置及匯出畫面維持不變。（commit b0cfcd5）",
-      "date": "2026-12-31T00:38:28Z",
+      "title": "MotionFX v2.6.0 已發布",
+      "identifier": "motionfx-2.6.0-642a270",
+      "caption": "簡易與專業變速曲線依圖表刻度計算，拉開倒放與定格刻度。舊曲線保留原播放效果，編輯後採用新算法。 曲線編輯頁新增可拖曳預覽時間軸，變速頁可循環播放選取片段。長按播放鍵兩側的按鈕可連續逐格移動。（commit 642a270）",
+      "date": "2026-12-31T05:51:21Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.2",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.6.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
