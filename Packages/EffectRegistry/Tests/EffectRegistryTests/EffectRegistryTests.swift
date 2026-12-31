@@ -3,6 +3,25 @@ import XCTest
 import EditorCore
 
 final class EffectRegistryTests: XCTestCase {
+    func testCatalogExpansionRestoresManualGroupsAfterSearch() {
+        var groups = EffectCatalogExpansion()
+        XCTAssertFalse(EffectCategory.allCases.contains(where: groups.isExpanded))
+        groups.toggle(.transition)
+        groups.toggle(.blur)
+        XCTAssertTrue(groups.isExpanded(.transition))
+        XCTAssertTrue(groups.isExpanded(.blur))
+        groups.searchChanged("glow")
+        XCTAssertTrue(groups.isExpanded(.stylize))
+        groups.toggle(.stylize)
+        XCTAssertFalse(groups.isExpanded(.stylize))
+        groups.searchChanged("gl")
+        XCTAssertTrue(groups.isExpanded(.stylize))
+        groups.searchChanged(" ")
+        XCTAssertFalse(groups.isExpanded(.stylize))
+        XCTAssertTrue(groups.isExpanded(.transition))
+        XCTAssertTrue(groups.isExpanded(.blur))
+    }
+
     func testEffectSliderEqualDecades() {
         let scale = EffectSliderScale(0...1000)
         let stops = [0.0, 1, 10, 100, 1000]

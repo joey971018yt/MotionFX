@@ -121,3 +121,26 @@ public struct EffectRegistry: Sendable {
         return EvaluatedEffectParams(effectID: instance.effectID, values: resolved)
     }
 }
+
+/// Search temporarily opens matching sections without overwriting manual expansion.
+public struct EffectCatalogExpansion {
+    private var expanded = Set<EffectCategory>()
+    private var collapsedMatches = Set<EffectCategory>()
+    private var searching = false
+
+    public init() {}
+
+    public mutating func searchChanged(_ query: String) {
+        searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        collapsedMatches.removeAll()
+    }
+
+    public func isExpanded(_ category: EffectCategory) -> Bool {
+        searching ? !collapsedMatches.contains(category) : expanded.contains(category)
+    }
+
+    public mutating func toggle(_ category: EffectCategory) {
+        if searching { collapsedMatches.formSymmetricDifference([category]) }
+        else { expanded.formSymmetricDifference([category]) }
+    }
+}

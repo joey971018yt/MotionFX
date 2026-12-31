@@ -1569,6 +1569,15 @@ private struct InspectorEffectsTabView: View {
     @State private var showEffectPicker: Bool = false
     @State private var expandedEffectIDs: Set<UUID> = []
 
+    @State private var catalogExpansion = EffectCatalogExpansion()
+
+    private var categorySelection: Binding<EffectCategory?> {
+        Binding(get: { selectedCategory }, set: { category in
+            selectedCategory = category
+            showEffectPicker = true
+        })
+    }
+
     private var filteredDescriptors: [EffectDescriptor] {
         let base = EffectRegistry.shared.search(query: effectSearchQuery).filter {
             $0.category != .transition || store.selectedLayer?.canTransition == true
@@ -1580,6 +1589,7 @@ private struct InspectorEffectsTabView: View {
     var body: some View {
         Group {
     if let layer = store.selectedLayer {
+        let results = filteredDescriptors
         // 特效搜尋框與新增區
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -1603,15 +1613,16 @@ private struct InspectorEffectsTabView: View {
             .padding(.vertical, 8)
             .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
             .onChange(of: effectSearchQuery) { _, query in
+                catalogExpansion.searchChanged(query)
                 if !query.isEmpty { showEffectPicker = true }
             }
 
             // 分類篩選膠囊
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    InspectorCategoryChip(selectedCategory: $selectedCategory, title: "全部", category: nil)
+                    InspectorCategoryChip(selectedCategory: categorySelection, title: "全部", category: nil)
                     ForEach(EffectCategory.allCases, id: \.self) { cat in
-                        InspectorCategoryChip(selectedCategory: $selectedCategory, title: inspectorCategoryLabel(cat), category: cat)
+                        InspectorCategoryChip(selectedCategory: categorySelection, title: inspectorCategoryLabel(cat), category: cat)
                     }
                 }
             }
@@ -1625,7 +1636,7 @@ private struct InspectorEffectsTabView: View {
                     Label(showEffectPicker ? "收合特效目錄" : "新增特效...", systemImage: showEffectPicker ? "chevron.up" : "plus.circle.fill")
                         .font(.caption.weight(.semibold))
                     Spacer()
-                    Text("\(filteredDescriptors.count) 項")
+                    Text("\(results.count) 項")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -1635,13 +1646,13 @@ private struct InspectorEffectsTabView: View {
             }
             .buttonStyle(.plain)
 
-            if showEffectPicker || !effectSearchQuery.isEmpty {
+            if showEffectPicker {
                 VStack(alignment: .leading, spacing: 6) {
-                    if filteredDescriptors.isEmpty {
+                    if results.isEmpty {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass")
                                 .foregroundStyle(Color.secondary)
-                            Text("找不到符合「\(effectSearchQuery)」的特效")
+                            Text(effectSearchQuery.isEmpty ? "此圖層沒有可用的特效" : "找不到符合「\(effectSearchQuery)」的特效")
                                 .font(.caption)
                                 .foregroundStyle(Color.secondary)
                         }
@@ -1649,38 +1660,11 @@ private struct InspectorEffectsTabView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 12)
                     } else {
-                        LazyVStack(spacing: 6) {
-                            ForEach(filteredDescriptors) { desc in
-                                Button {
-                                    store.addEffect(effectID: desc.id)
-                                    effectSearchQuery = ""
-                                    showEffectPicker = false
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(desc.displayName)
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(Color.white)
-                                                .lineLimit(1)
-                                            Text(desc.id)
-                                                .font(.system(size: 10, design: .monospaced))
-                                                .foregroundStyle(Color.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
-                                        Image(systemName: "plus.circle.fill")
-                                            .font(.body)
-                                            .foregroundStyle(Studio.accent)
-                                            .fixedSize()
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
-                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
+                        InspectorEffectCatalog(results: results, grouped: selectedCategory == nil,
+                                               expansion: $catalogExpansion) { desc in
+                            store.addEffect(effectID: desc.id)
+                            effectSearchQuery = ""
+                            showEffectPicker = false
                         }
                     }
                 }
@@ -3201,6 +3185,78 @@ private struct InspectorNumericSliderRow: View {
         if let onReset { return onReset }
         guard let defaultValue else { return nil }
         return { value.wrappedValue = defaultValue }
+    }
+}
+
+@MainActor
+private struct InspectorEffectCatalog: View {
+    let results: [EffectDescriptor]
+    let grouped: Bool
+    @Binding var expansion: EffectCatalogExpansion
+    let add: (EffectDescriptor) -> Void
+
+    var body: some View {
+        LazyVStack(spacing: 6) {
+            if grouped {
+                let sections = Dictionary(grouping: results, by: \.category)
+                ForEach(EffectCategory.allCases, id: \.self) { category in
+                    if let items = sections[category] {
+                        let open = expansion.isExpanded(category)
+                        Button {
+                            withAnimation(.snappy(duration: 0.18)) { expansion.toggle(category) }
+                        } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.bold()).rotationEffect(.degrees(open ? 90 : 0))
+                                    .foregroundStyle(open ? Studio.accent : Studio.secondary)
+                                Text(inspectorCategoryLabel(category)).font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text("\(items.count) 項").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12).frame(minHeight: 44)
+                            .background(open ? Studio.accent.opacity(0.14) : Color.white.opacity(0.06),
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityValue(open ? "已展開" : "已收合")
+                        if open {
+                            ForEach(items) { row($0).padding(.leading, 14) }
+                        }
+                    }
+                }
+            } else {
+                ForEach(results) { row($0) }
+            }
+        }
+    }
+
+    private func row(_ desc: EffectDescriptor) -> some View {
+        Button { add(desc) } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(desc.displayName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                        .lineLimit(1)
+                    Text(desc.id)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "plus.circle.fill")
+                    .font(.body)
+                    .foregroundStyle(Studio.accent)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
