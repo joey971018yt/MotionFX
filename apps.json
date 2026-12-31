@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.5.1",
+          "buildVersion": "75",
+          "date": "2026-12-31T00:26:16Z",
+          "localizedDescription": "修正字幕開啟黑色描邊時，中文字筆畫交叉處出現黑線或斷筆的問題。 修正半透明字幕的字形與描邊重疊處顏色變深的問題。（Xcode 27.3 Apple Silicon，build 75，commit 82938fe，發布 Run 52870275305）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.5.1/MotionFX-unsigned.ipa",
+          "size": 23065360,
+          "sha256": "e511d784a0dbc47257f13eb70b3705a0eb69021125508f42f12880b7e8f590eb",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.5.0",
           "buildVersion": "74",
           "date": "2026-12-30T17:55:01Z",
@@ -241,13 +251,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.5.0 已發布",
-      "identifier": "motionfx-2.5.0-9187c10",
-      "caption": "點「＋」→「文字」立即建立並選取文字圖層，自動開啟屬性面板，直接在畫布顯示預設文字。 在屬性面板直接輸入多行字幕、切換或匯入字體、調整字級、顏色、描邊及位置。畫布即時更新，不必再按「套用」。（commit 9187c10）",
-      "date": "2026-12-30T17:55:01Z",
+      "title": "MotionFX v2.5.1 已發布",
+      "identifier": "motionfx-2.5.1-82938fe",
+      "caption": "修正字幕開啟黑色描邊時，中文字筆畫交叉處出現黑線或斷筆的問題。 修正半透明字幕的字形與描邊重疊處顏色變深的問題。（commit 82938fe）",
+      "date": "2026-12-31T00:26:16Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.1",
       "appID": "com.motionfx.editor",
       "notify": true
     }
