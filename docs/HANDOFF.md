@@ -1,13 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-31 18:41 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.7.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2026-12-31 19:37 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.8.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
-- [MotionFX v2.7.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.7.0)（build 78，iOS / iPadOS 26.0 起），程式碼 `3512833`，發布標籤 `ca0f5f3`。四款原生轉場及雙圖層進度控制。
-- 本機 Xcode 27.3、SwiftPM 101/101 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52949697976)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52949750890)成功。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.7.0/MotionFX-unsigned.ipa) 共 23,138,398 bytes，SHA-256 為 `dcd4e8397a3058131950fdbc25c33fc36060682f58c51fd83c3ac6733eb6000c`。
-- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`7eef5de`，保留 25 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [MotionFX v2.8.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.8.0)（build 79，iOS / iPadOS 26.0 起），程式碼 `be4c3a8`，發布標籤 `d678d5c`。可收合的特效分類與分組搜尋。
+- 本機 Xcode 27.3、SwiftPM 102/102 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52957476438)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52957527335)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.8.0/MotionFX-unsigned.ipa) 共 23,156,951 bytes，SHA-256 為 `4787a1cfcbaf58dc8349aea1e293f5f7393cefd71570340ab2e92c2c958e797f`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`031f2bc`，保留 26 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [前版 v2.7.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.7.0)（build 78）四款原生轉場及雙圖層進度控制。
 - [前版 v2.6.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.6.0)（build 77）文字錨點、變速曲線與預覽時間軸。
 - [前版 v2.5.2](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.2)（build 76）文字選取框與磁吸貼合字形。
 - [前版 v2.5.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.1)（build 75）修正字幕描邊斷筆。
@@ -57,6 +58,11 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2026-12-31 19:37 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.8.0）
+- 依本次明確指示發布，未恢復自動發布。`f550736` → `be4c3a8` → `d678d5c`，build 79。
+- InspectorPanelView 與 EffectRegistry 支援「全部」分類計數、獨立展開與收合、搜尋自動展開、清除後恢復手動狀態。橫向分類直接開啟清單。
+- SwiftPM 102/102，本機 Release 成功，iPad 模擬器獨立副本確認預設九類、同時展開、搜尋 blur 三類七項。公開 IPA 與本機一致，BariStore 已核對。尚未在實機驗證。
 
 #### 2026-12-31 18:41 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.7.0）
 - 依使用者明確要求發布，未恢復自動發布。基準 `8236c61` → `3512833` → `ca0f5f3`，build 78。更新 VERSION、project.yml、CHANGELOG.md 和 .github/local-ipa.json。
