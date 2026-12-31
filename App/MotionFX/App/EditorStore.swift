@@ -215,13 +215,45 @@ public final class EditorStore {
         return document.project
     }
 
-    public var activeComposition: Composition {
-        _ = documentRevision
-        if let activeID = document.project.activeCompositionID,
-           let match = document.project.compositions.first(where: { $0.id == activeID }) {
-            return match
+    @ObservationIgnored private var layoutSnapshot: (revision: Int, compositions: [Composition])?
+    @ObservationIgnored private var subtitleCache: [UUID: (text: TextLayerValues, width: Int, height: Int,
+                                                           url: URL?, rect: CGRect)] = [:]
+
+    // Give overlays, child layers, preview and export the same transient font metrics.
+    var canvasCompositions: [Composition] {
+        let revision = documentRevision
+        if let snapshot = layoutSnapshot, snapshot.revision == revision { return snapshot.compositions }
+        var result = document.project.compositions
+        var active = Set<UUID>()
+        for c in result.indices {
+            let width = result[c].width, height = result[c].height
+            for i in result[c].layers.indices {
+                let layer = result[c].layers[i]
+                guard let text = TextLayerValues(layer) else { continue }
+                active.insert(layer.id)
+                let url = text.style.fontAssetID.flatMap { resolvedAssetURL(for: $0) }
+                let rect: CGRect
+                if let entry = subtitleCache[layer.id], entry.text == text, entry.width == width,
+                   entry.height == height, entry.url == url {
+                    rect = entry.rect
+                } else {
+                    rect = LayerTextureGenerator.subtitleBounds(text, width: width, height: height, fontURL: url)
+                    subtitleCache[layer.id] = (text, width, height, url, rect)
+                }
+                result[c].layers[i].subtitleLayout = SubtitleLayout(bounds: rect, width: width, height: height,
+                                                                    crop: layer.transform.crop)
+            }
         }
-        return document.project.compositions.first ?? Composition()
+        subtitleCache = subtitleCache.filter { active.contains($0.key) }
+        layoutSnapshot = (revision, result)
+        return result
+    }
+
+    public var activeComposition: Composition {
+        let compositions = canvasCompositions
+        if let activeID = document.project.activeCompositionID,
+           let match = compositions.first(where: { $0.id == activeID }) { return match }
+        return compositions.first ?? Composition()
     }
 
     public var playheadTime: RationalTime
@@ -604,13 +636,29 @@ public final class EditorStore {
         playbackTask = nil
     }
 
+    // Match the expanded speed plot. The out point is exclusive.
+    var graphPreviewRange: ClosedRange<Double> {
+        let end = max(0, activeComposition.duration.seconds)
+        guard activeSheet == .velocityEditor, let layer = selectedLayer else { return 0...end }
+        let start = min(end, max(0, layer.inPoint.seconds))
+        let tick = 1 / Double(RationalTime.defaultTimescale)
+        return start...max(start, min(end, layer.outPoint.seconds) - tick)
+    }
+
+    func stepGraphPreview(_ frames: Int) {
+        pause()
+        let range = graphPreviewRange
+        let target = playheadTime.seconds + Double(frames) / max(1, activeComposition.fps)
+        seek(to: .fromSeconds(target.clamped(to: range)))
+    }
+
     private func startPlayback() {
         isPlaying = true
         playbackTask?.cancel()
 
-        let duration = activeComposition.duration
-        if playheadTime >= duration {
-            playheadTime = .zero
+        let range = graphPreviewRange
+        if playheadTime.seconds < range.lowerBound || playheadTime.seconds >= range.upperBound {
+            playheadTime = .fromSeconds(range.lowerBound)
         }
 
         playbackTask = Task { @MainActor [weak self] in
@@ -624,10 +672,10 @@ public final class EditorStore {
                 let elapsed = lastTick.duration(to: now)
                 lastTick = now
                 let dt = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18
-                let compDuration = max(self.activeComposition.duration.seconds, 0.1)
+                let bounds = self.graphPreviewRange
                 let nextSeconds = self.playheadTime.seconds + max(0, dt)
-                if nextSeconds >= compDuration {
-                    self.playheadTime = .zero
+                if nextSeconds >= bounds.upperBound || nextSeconds < bounds.lowerBound {
+                    self.playheadTime = .fromSeconds(bounds.lowerBound)
                 } else {
                     self.playheadTime = .fromSeconds(nextSeconds)
                 }
@@ -1070,6 +1118,7 @@ public final class EditorStore {
             proj.compositions[cIdx].layers[lIdx].transform.position.staticValue = Vec2(x: 0, y: 0)
             proj.compositions[cIdx].layers[lIdx].transform.positionX.staticValue = 0
             proj.compositions[cIdx].layers[lIdx].transform.positionY.staticValue = 0
+            proj.compositions[cIdx].layers[lIdx].transform.customTextAnchor = nil
             Self.applyAnchorPoint(Vec2(x: 0, y: 0), to: &proj.compositions[cIdx].layers[lIdx].transform, localTime: localTime)
             proj.compositions[cIdx].layers[lIdx].transform.scale.staticValue = Vec2(x: 100, y: 100)
             proj.compositions[cIdx].layers[lIdx].transform.scaleX.staticValue = 100
@@ -1098,34 +1147,18 @@ public final class EditorStore {
         scheduleAutoSave()
     }
 
-    // Selection and snapping reuse the same layout while scrubbing or dragging.
-    @ObservationIgnored private var cachedSubtitle: (text: TextLayerValues, width: Int, height: Int,
-                                                     url: URL?, rect: CGRect)?
-
-    func subtitleSelectionRect(for layer: Layer, in comp: Composition) -> CGRect? {
-        guard let text = TextLayerValues(layer) else { return nil }
-        let url = text.style.fontAssetID.flatMap { resolvedAssetURL(for: $0) }
-        if let last = cachedSubtitle, last.text == text, last.width == comp.width,
-           last.height == comp.height, last.url == url { return last.rect }
-        let rect = LayerTextureGenerator.subtitleBounds(text, width: comp.width, height: comp.height, fontURL: url)
-        cachedSubtitle = (text, comp.width, comp.height, url, rect)
-        return rect
-    }
-
     public func centerLayerInCanvas(layerID: UUID) {
         let comp = activeComposition
         let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
         let time = playheadTime
         guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
-        let selection = subtitleSelectionRect(for: layer, in: comp)
 
         let bounds = LayerTransformResolver.worldBounds(
             for: layer,
             in: comp,
             assetsByID: assetsByID,
             allCompositions: project.compositions,
-            at: time,
-            normalizedContentBounds: selection
+            at: time
         )
         let worldDelta = Vec2(
             x: Double(comp.width) * 0.5 - bounds.centerX,
@@ -1158,7 +1191,7 @@ public final class EditorStore {
         let assetsByID = Dictionary(uniqueKeysWithValues: project.assets.map { ($0.id, $0) })
         let time = playheadTime
         guard let layer = comp.layers.first(where: { $0.id == layerID }) else { return }
-        let selection = subtitleSelectionRect(for: layer, in: comp)
+        let selection = layer.subtitleLayout?.bounds
 
         let baseSize = LayerTransformResolver.baseFittedSize(
             for: layer,
@@ -1199,15 +1232,15 @@ public final class EditorStore {
                 proj.compositions[cIdx].layers[lIdx].transform.rotation.keyframes[rotIdx].value = 0
             }
 
-            let updatedComp = proj.compositions[cIdx]
+            var updatedComp = comp
+            updatedComp.layers[lIdx].transform = proj.compositions[cIdx].layers[lIdx].transform
             let updatedLayer = updatedComp.layers[lIdx]
             let bounds = LayerTransformResolver.worldBounds(
                 for: updatedLayer,
                 in: updatedComp,
                 assetsByID: assetsByID,
                 allCompositions: proj.compositions,
-                at: time,
-                normalizedContentBounds: selection
+                at: time
             )
             let worldDelta = Vec2(
                 x: Double(updatedComp.width) * 0.5 - bounds.centerX,
@@ -1297,8 +1330,7 @@ public final class EditorStore {
                 in: candidateComp,
                 assetsByID: assetsByID,
                 allCompositions: project.compositions,
-                at: time,
-                normalizedContentBounds: subtitleSelectionRect(for: candidateComp.layers[lIdx], in: candidateComp)
+                at: time
             )
             let threshold = max(22.0, (isY ? compH : compW) * 0.018)
             let snapResult = ViewportSnapEngine.snap(
@@ -1382,8 +1414,7 @@ public final class EditorStore {
                     in: candidateComp,
                     assetsByID: assetsByID,
                     allCompositions: allComps,
-                    at: time,
-                    normalizedContentBounds: subtitleSelectionRect(for: candidateComp.layers[lIdx], in: candidateComp)
+                    at: time
                 )
             }
 
@@ -1594,6 +1625,7 @@ public final class EditorStore {
 
     public func isRotationAnchorAtMediaCenter(for layer: Layer) -> Bool {
         let localTime = playheadTime - layer.startTime
+        if layer.type == .text { return layer.followsSubtitleCenter }
         let anchor = layer.transform.anchorPoint.evaluate(at: localTime)
         return abs(anchor.x) < 1e-2 && abs(anchor.y) < 1e-2
     }
@@ -1664,7 +1696,7 @@ public final class EditorStore {
             at: localPlayhead
         )
         let rotDeg = layer.transform.rotation.evaluate(at: localPlayhead - layer.startTime)
-        let needsPositionComp = abs(rotDeg) >= 1e-6
+        let needsPositionComp = abs(rotDeg) >= 1e-6 || layer.type == .text
 
         document.applyContinuousEdit { proj in
             guard let cIdx = Self.activeCompositionIndex(in: proj),
@@ -1672,6 +1704,7 @@ public final class EditorStore {
                 return
             }
             let localTime = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
+            if layer.type == .text { proj.compositions[cIdx].layers[lIdx].transform.customTextAnchor = true }
             Self.applyAnchorPoint(
                 resolved.anchorPoint,
                 to: &proj.compositions[cIdx].layers[lIdx].transform,
@@ -1764,7 +1797,7 @@ public final class EditorStore {
             at: localPlayhead
         )
         let rotDeg = layer.transform.rotation.evaluate(at: localPlayhead - layer.startTime)
-        let needsPositionComp = abs(rotDeg) >= 1e-6
+        let needsPositionComp = abs(rotDeg) >= 1e-6 || layer.type == .text
 
         applyTransformSliderMutation(label: isY ? "調整旋轉錨點 Y" : "調整旋轉錨點 X") { proj in
             guard let cIdx = Self.activeCompositionIndex(in: proj),
@@ -1772,6 +1805,7 @@ public final class EditorStore {
                 return
             }
             let localTime = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
+            if layer.type == .text { proj.compositions[cIdx].layers[lIdx].transform.customTextAnchor = true }
             Self.applyAnchorPoint(
                 resolved.anchorPoint,
                 to: &proj.compositions[cIdx].layers[lIdx].transform,
@@ -1809,7 +1843,7 @@ public final class EditorStore {
             at: localPlayhead
         )
         let rotDeg = layer.transform.rotation.evaluate(at: localPlayhead - layer.startTime)
-        let needsPositionComp = abs(rotDeg) >= 1e-6
+        let needsPositionComp = abs(rotDeg) >= 1e-6 || layer.type == .text
 
         document.mutate(label: "手動設定旋轉錨點") { proj in
             guard let cIdx = Self.activeCompositionIndex(in: proj),
@@ -1817,6 +1851,7 @@ public final class EditorStore {
                 return
             }
             let localTime = localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime
+            if layer.type == .text { proj.compositions[cIdx].layers[lIdx].transform.customTextAnchor = true }
             Self.applyAnchorPoint(
                 resolved.anchorPoint,
                 to: &proj.compositions[cIdx].layers[lIdx].transform,
@@ -1848,7 +1883,20 @@ public final class EditorStore {
         let localTime = localPlayhead - layer.startTime
         let rotDeg = layer.transform.rotation.evaluate(at: localTime)
 
-        if abs(rotDeg) < 1e-6 {
+        if let center = layer.subtitleLayout?.center {
+            let mapped = LayerTransformResolver.localMatrix(for: layer, at: localPlayhead).transformPoint(center)
+            let position = Vec2(x: mapped.x - center.x, y: mapped.y - center.y)
+            document.mutate(label: "重置文字錨點") { proj in
+                guard let c = Self.activeCompositionIndex(in: proj),
+                      let i = proj.compositions[c].layers.firstIndex(where: { $0.id == layerID }) else { return }
+                var transform = proj.compositions[c].layers[i].transform
+                transform.customTextAnchor = nil
+                Self.applyAnchorPoint(transform.anchorPoint.keyframes.isEmpty ? Vec2(x: 0, y: 0) : center,
+                                      to: &transform, localTime: localTime)
+                Self.applyPosition(position, to: &transform, localTime: localTime)
+                proj.compositions[c].layers[i].transform = transform
+            }
+        } else if abs(rotDeg) < 1e-6 {
             document.mutate(label: "重置旋轉錨點") { proj in
                 guard let cIdx = Self.activeCompositionIndex(in: proj),
                       let lIdx = proj.compositions[cIdx].layers.firstIndex(where: { $0.id == layerID }) else {
@@ -2942,6 +2990,9 @@ public final class EditorStore {
         } else if channel == .scaleX || channel == .scaleY {
             setSeparateScaleDimensions(layerID: layerID, enabled: true)
         }
+        let initialAnchor = (channel == .anchorX || channel == .anchorY)
+            ? activeComposition.layers.first(where: { $0.id == layerID && $0.followsSubtitleCenter })?.subtitleLayout?.center
+            : nil
         let localPlayhead = playheadTime
         document.mutate(label: "切換屬性關鍵幀動畫") { proj in
             guard let cIdx = Self.activeCompositionIndex(in: proj),
@@ -2949,6 +3000,10 @@ public final class EditorStore {
                 return
             }
             let lt = max(.zero, localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime)
+            if let initialAnchor {
+                proj.compositions[cIdx].layers[lIdx].transform.anchorPoint.staticValue = initialAnchor
+                proj.compositions[cIdx].layers[lIdx].transform.customTextAnchor = true
+            }
             Self.toggleTransformPropertyAnimation(&proj.compositions[cIdx].layers[lIdx].transform, channel: channel, at: lt)
         }
         documentRevision &+= 1
@@ -2962,6 +3017,9 @@ public final class EditorStore {
         } else if channel == .scaleX || channel == .scaleY {
             setSeparateScaleDimensions(layerID: layerID, enabled: true)
         }
+        let initialAnchor = (channel == .anchorX || channel == .anchorY)
+            ? activeComposition.layers.first(where: { $0.id == layerID && $0.followsSubtitleCenter })?.subtitleLayout?.center
+            : nil
         let localPlayhead = playheadTime
         document.mutate(label: "新增／移除屬性關鍵幀") { proj in
             guard let cIdx = Self.activeCompositionIndex(in: proj),
@@ -2969,6 +3027,10 @@ public final class EditorStore {
                 return
             }
             let lt = max(.zero, localPlayhead - proj.compositions[cIdx].layers[lIdx].startTime)
+            if let initialAnchor {
+                proj.compositions[cIdx].layers[lIdx].transform.anchorPoint.staticValue = initialAnchor
+                proj.compositions[cIdx].layers[lIdx].transform.customTextAnchor = true
+            }
             Self.toggleTransformPropertyKeyframe(&proj.compositions[cIdx].layers[lIdx].transform, channel: channel, at: lt)
         }
         documentRevision &+= 1
@@ -4000,7 +4062,7 @@ public final class EditorStore {
                     at: time
                 )
                 let rotDeg = layer.transform.rotation.evaluate(at: time - layer.startTime)
-                let needsPositionComp = abs(rotDeg) >= 1e-6
+                let needsPositionComp = abs(rotDeg) >= 1e-6 || layer.type == .text
 
                 applyMutation(label: isY ? "調整旋轉錨點 Y" : "調整旋轉錨點 X") { proj in
                     guard let cIdx = Self.activeCompositionIndex(in: proj),
@@ -4008,6 +4070,7 @@ public final class EditorStore {
                         return
                     }
                     let lt = max(.zero, time - proj.compositions[cIdx].layers[lIdx].startTime)
+                    if layer.type == .text { proj.compositions[cIdx].layers[lIdx].transform.customTextAnchor = true }
                     Self.applyAnchorPoint(
                         resolved.anchorPoint,
                         to: &proj.compositions[cIdx].layers[lIdx].transform,
@@ -4406,7 +4469,14 @@ public final class EditorStore {
     public func editTrack(_ layer: Layer, _ change: (inout TimeRemapTrack) -> Void) {
         editSpeed(layer.id) { current in
             guard var track = current.timeRemap, current.usesCurve else { return }
+            let previous = track
             change(&track)
+            if track.isSimple && track.simplePoints != previous.simplePoints {
+                track.logarithmicSimpleSpeed = true
+            }
+            if track.mode == .speedRamp && !track.isSimple && track.speedPoints != previous.speedPoints {
+                track.usesProGraphScale = true
+            }
             current.applyTrack(track)
         }
     }
@@ -4858,6 +4928,7 @@ public final class EditorStore {
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(safeName)-\(timestamp).\(fileExtension)")
 
+        let exportCompositions = canvasCompositions
         isExporting = true
         exportTask = Task { @MainActor [weak self] in
             let stream = await actor.export(
@@ -4866,7 +4937,7 @@ public final class EditorStore {
                 assetURLs: assetURLs,
                 settings: settings,
                 outputURL: outputURL,
-                allCompositions: currentProject.compositions
+                allCompositions: exportCompositions
             )
 
             for await progress in stream {
@@ -5313,7 +5384,7 @@ public final class EditorStore {
         }
     }
 
-    private static func formatTimecode(_ time: RationalTime) -> String {
+    static func formatTimecode(_ time: RationalTime) -> String {
         let total = max(0, time.seconds)
         let mins = Int(total) / 60
         let secs = Int(total) % 60

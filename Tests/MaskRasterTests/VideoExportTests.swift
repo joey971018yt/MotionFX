@@ -61,6 +61,69 @@ final class VideoExportTests: XCTestCase {
         XCTAssertGreaterThan(changed.count, 100)
     }
 
+    func testSubtitlePivotFollowsInkAndPreservesManualAnchor() throws {
+        var comp = Composition(width: 640, height: 360)
+        var layer = Layer.subtitle(in: comp, at: .zero)
+        let font = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("App/MotionFX/Resources/Fonts/NotoSansTC.ttf")
+        func layout() throws {
+            let rect = LayerTextureGenerator.subtitleBounds(try XCTUnwrap(TextLayerValues(layer)),
+                                                            width: 640, height: 360, fontURL: font)
+            layer.subtitleLayout = SubtitleLayout(bounds: rect, width: 640, height: 360, crop: layer.transform.crop)
+            comp.layers = [layer]
+        }
+        func bounds() -> LayerBounds {
+            LayerTransformResolver.worldBounds(for: layer, in: comp, assetsByID: [:], at: .zero)
+        }
+        func anchor() -> (x: Double, y: Double) {
+            let point = LayerTransformResolver.rotationAnchorInWorld(for: layer, in: comp, assetsByID: [:], at: .zero)
+            return (point.x, point.y)
+        }
+        try layout()
+        let start = bounds()
+        XCTAssertGreaterThan(start.centerY, 240)
+        layer.transform.separateScaleDimensions = true
+        layer.transform.scaleX.staticValue = 225
+        layer.transform.scaleY.staticValue = 70
+        layer.transform.rotation.staticValue = 47
+        try layout()
+        XCTAssertEqual(bounds().centerX, start.centerX, accuracy: 1e-6)
+        XCTAssertEqual(bounds().centerY, start.centerY, accuracy: 1e-6)
+        var values = try XCTUnwrap(TextLayerValues(layer))
+        values.content = "字幕\n文字 ABC"
+        values.size = 40
+        values.style.alignment = .left
+        values.apply(to: &layer)
+        try layout()
+        XCTAssertLessThan(anchor().x, 200)
+        XCTAssertEqual(bounds().centerX, anchor().x, accuracy: 1e-6)
+        XCTAssertEqual(bounds().centerY, anchor().y, accuracy: 1e-6)
+        let before = bounds()
+        let target = (x: 200.0, y: 170.0)
+        let moved = LayerTransformResolver.resolveAnchorMove(toWorldPoint: .init(x: target.x, y: target.y), for: layer, in: comp,
+                                                             assetsByID: [:], at: .zero)
+        layer.transform.anchorPoint.staticValue = moved.anchorPoint
+        layer.transform.customTextAnchor = true
+        layer.transform.position.staticValue = moved.position
+        try layout()
+        for (a, b) in zip(before.corners, bounds().corners) {
+            XCTAssertEqual(a.x, b.x, accuracy: 1e-6)
+            XCTAssertEqual(a.y, b.y, accuracy: 1e-6)
+        }
+        layer = try JSONDecoder().decode(Layer.self, from: JSONEncoder().encode(layer))
+        XCTAssertNil(layer.subtitleLayout)
+        values.style.alignment = .right
+        values.apply(to: &layer)
+        try layout()
+        XCTAssertEqual(anchor().x, target.x, accuracy: 1e-6)
+        XCTAssertEqual(anchor().y, target.y, accuracy: 1e-6)
+        layer.transform.anchorPoint.staticValue = .init(x: 0, y: 0)
+        XCTAssertFalse(layer.followsSubtitleCenter)
+        layer.transform.customTextAnchor = nil
+        XCTAssertTrue(layer.followsSubtitleCenter)
+    }
+
     func testSubtitleSelectionMatchesRenderedPixels() throws {
         let comp = Composition(width: 640, height: 360)
         let layer = Layer.subtitle(in: comp, at: .zero)

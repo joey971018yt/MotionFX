@@ -49,6 +49,10 @@ public struct FrameSampleRequest: Sendable, Equatable {
 /// 預建每段 128 點 Composite Simpson 累積積分查找表（Prefix-Sum LUT），
 /// 執行期查表僅需 O(log N)，確保 120Hz 預覽零開銷與積分誤差 ≤ 1e-4 秒。
 public struct VelocityIntegrator: Sendable, Equatable {
+    public enum InterpolationSpace: Sendable {
+        case speed, logarithmic, professionalGraph
+    }
+
     public let initialSourceTime: Double
     public let controlPoints: [SpeedControlPoint]
 
@@ -59,7 +63,8 @@ public struct VelocityIntegrator: Sendable, Equatable {
     public init(
         controlPoints: [SpeedControlPoint],
         initialSourceTime: Double = 0.0,
-        samplesPerSegment: Int = 128
+        samplesPerSegment: Int = 128,
+        space: InterpolationSpace = .speed
     ) {
         let sorted = controlPoints.sorted { $0.outputTime < $1.outputTime }
         self.initialSourceTime = initialSourceTime
@@ -99,6 +104,21 @@ public struct VelocityIntegrator: Sendable, Equatable {
                 inInfluence: k1.inInfluence
             )
 
+            // Ease in display space, then integrate physical speed (never log speed).
+            let useLog = space == .logarithmic && k0.speed > 0 && k1.speed > 0
+            let logRatio = useLog ? log(k1.speed / k0.speed) : 0
+            // Below 1× the professional axis is already linear, including holds and reverse.
+            let useGraph = space == .professionalGraph && max(k0.speed, k1.speed) > 1
+            let y0 = useGraph ? SpeedScale.proPosition(k0.speed) : 0
+            let y1 = useGraph ? SpeedScale.proPosition(k1.speed) : 0
+            func rate(_ x: Double) -> Double {
+                if x == 0 || dv == 0 { return k0.speed }
+                if x == 1 { return k1.speed }
+                let t = curve.evaluate(atX: x)
+                if useGraph { return SpeedScale.proSpeed(y0 + (y1 - y0) * t) }
+                return useLog ? k0.speed * exp(logRatio * t) : k0.speed + dv * t
+            }
+
             let h = dt / Double(evenSamples)
             if times.isEmpty {
                 times.append(k0.outputTime)
@@ -112,9 +132,9 @@ public struct VelocityIntegrator: Sendable, Equatable {
                 let xM = (Double(i) + 0.5) / Double(evenSamples)
                 let xB = Double(i + 1) / Double(evenSamples)
 
-                let rA = k0.speed + dv * curve.evaluate(atX: xA)
-                let rM = k0.speed + dv * curve.evaluate(atX: xM)
-                let rB = k0.speed + dv * curve.evaluate(atX: xB)
+                let rA = rate(xA)
+                let rM = rate(xM)
+                let rB = rate(xB)
 
                 accumulated += (h / 6.0) * (rA + 4.0 * rM + rB)
                 times.append(k0.outputTime + xB * dt)

@@ -490,11 +490,14 @@ public struct EditorWorkspaceView: View {
     private var transportBar: some View {
         HStack(spacing: 14) {
             Button {
+                store.pause()
                 store.skipFrames(-1)
             } label: {
                 Image(systemName: "backward.frame.fill")
                     .font(.subheadline)
             }
+            .buttonRepeatBehavior(.enabled)
+            .accessibilityLabel("上一格")
             .buttonStyle(.plain)
 
             Button {
@@ -510,11 +513,14 @@ public struct EditorWorkspaceView: View {
             .buttonStyle(.plain)
 
             Button {
+                store.pause()
                 store.skipFrames(1)
             } label: {
                 Image(systemName: "forward.frame.fill")
                     .font(.subheadline)
             }
+            .buttonRepeatBehavior(.enabled)
+            .accessibilityLabel("下一格")
             .buttonStyle(.plain)
 
             Spacer()

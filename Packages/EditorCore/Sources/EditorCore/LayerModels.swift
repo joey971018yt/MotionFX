@@ -55,8 +55,10 @@ public struct TransformState: Codable, Sendable, Equatable {
     public var position: AnimatableProperty<Vec2>
     public var positionX: AnimatableProperty<Double>
     public var positionY: AnimatableProperty<Double>
-    /// 自訂旋轉錨點相對於素材中心點的偏移量（預設 `(0, 0)` 代表素材中心點；縮放基準點固定於素材中心點不可更改）。
+    /// 自訂旋轉錨點相對於素材中心點的偏移量（文字預設跟隨可見字形中心）。
     public var anchorPoint: AnimatableProperty<Vec2>
+    /// Distinguish an explicitly chosen (0, 0) from an untouched legacy text anchor.
+    public var customTextAnchor: Bool?
     /// 為 true 時，Scale 改讀 scaleX / scaleY，方便分別調整與繪製 X/Y 縮放速度曲線。
     public var separateScaleDimensions: Bool
     /// 縮放百分比（預設 100%, 100%）
@@ -114,7 +116,7 @@ public struct TransformState: Codable, Sendable, Equatable {
         case position
         case positionX
         case positionY
-        case anchorPoint
+        case anchorPoint, customTextAnchor
         case separateScaleDimensions
         case scale
         case scaleX
@@ -134,6 +136,7 @@ public struct TransformState: Codable, Sendable, Equatable {
         self.position = try container.decode(AnimatableProperty<Vec2>.self, forKey: .position)
         self.positionX = try container.decode(AnimatableProperty<Double>.self, forKey: .positionX)
         self.positionY = try container.decode(AnimatableProperty<Double>.self, forKey: .positionY)
+        self.customTextAnchor = try container.decodeIfPresent(Bool.self, forKey: .customTextAnchor)
         self.anchorPoint = try container.decode(AnimatableProperty<Vec2>.self, forKey: .anchorPoint)
         let decodedScale = try container.decode(AnimatableProperty<Vec2>.self, forKey: .scale)
         self.scale = decodedScale
@@ -335,6 +338,8 @@ public struct TimeRemapTrack: Codable, Sendable, Equatable {
     public var curveStyle: CurveSpeedStyle
     public var simplePresetID: String?
     public var simplePoints: [SimpleSpeedPoint]
+    public var logarithmicSimpleSpeed = true
+    public var usesProGraphScale = true
     // Source seconds, independent of output duration and the parked linear stretch.
     public var sourceHead: Double?
     public var sourceSpan: Double?
@@ -367,6 +372,9 @@ public struct TimeRemapTrack: Codable, Sendable, Equatable {
                   curveStyle: try c.decodeIfPresent(CurveSpeedStyle.self, forKey: .curveStyle) ?? .proAE,
                   simplePresetID: try c.decodeIfPresent(String.self, forKey: .simplePresetID),
                   simplePoints: try c.decodeIfPresent([SimpleSpeedPoint].self, forKey: .simplePoints) ?? [])
+        // Older projects retain their original timing until the simple curve is edited.
+        logarithmicSimpleSpeed = try c.decodeIfPresent(Bool.self, forKey: .logarithmicSimpleSpeed) ?? simplePoints.isEmpty
+        usesProGraphScale = try c.decodeIfPresent(Bool.self, forKey: .usesProGraphScale) ?? speedPoints.isEmpty
         sourceHead = try c.decodeIfPresent(Double.self, forKey: .sourceHead)
         sourceSpan = try c.decodeIfPresent(Double.self, forKey: .sourceSpan)
         savedMode = try c.decodeIfPresent(TimeRemapMode.self, forKey: .savedMode)
@@ -576,6 +584,8 @@ public struct Layer: Codable, Sendable, Equatable, Identifiable {
     public var masks: [MaskPath]
     public var effects: [EffectInstance]
     public var textStyle: TextLayerStyle?
+    /// Derived from the current font and composition. Never persist layout in a project.
+    public var subtitleLayout: SubtitleLayout?
     public var payload: LayerPayload
     public var isReversed: Bool
 

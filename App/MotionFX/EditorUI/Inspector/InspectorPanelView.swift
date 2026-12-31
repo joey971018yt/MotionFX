@@ -937,7 +937,7 @@ private struct InspectorTransformCard: View {
                 Text("縮放")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text("基準：素材中心")
+                Text(layer.type == .text ? (layer.followsSubtitleCenter ? "基準：文字中心" : "基準：自訂錨點") : "基準：素材中心")
                     .font(.caption2)
                     .foregroundStyle(Color.white.opacity(0.5))
                 Spacer()
@@ -1226,7 +1226,7 @@ private struct InspectorRotationAnchorSection: View {
 
     return VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 6) {
-            Label("旋轉錨點", systemImage: "scope")
+            Label(layer.type == .text ? "縮放與旋轉錨點" : "旋轉錨點", systemImage: "scope")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.white.opacity(0.85))
             Spacer()
@@ -1241,7 +1241,7 @@ private struct InspectorRotationAnchorSection: View {
             .controlSize(.mini)
             .tint(.yellow)
             .disabled(isAtCenter)
-            .accessibilityLabel("重置旋轉錨點至素材中心")
+            .accessibilityLabel(layer.type == .text ? "重置錨點至文字中心" : "重置旋轉錨點至素材中心")
 
             Toggle(isOn: $store.isAnchorPointUnlocked) {
                 Label(

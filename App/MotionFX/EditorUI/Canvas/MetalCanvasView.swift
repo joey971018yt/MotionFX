@@ -524,7 +524,7 @@ public struct MetalCanvasView: View {
     @ViewBuilder
     private func canvasFrame(size: CGSize) -> some View {
         let snapshot = store.makeSnapshot(isExporting: false)
-        let compositions = store.project.compositions
+        let compositions = store.canvasCompositions
         let assetURLs = store.resolvedAssetURLs()
 
         ZStack {
@@ -638,8 +638,7 @@ public struct MetalCanvasView: View {
             in: comp,
             assetsByID: assetsByID,
             allCompositions: store.project.compositions,
-            at: store.playheadTime,
-            normalizedContentBounds: store.subtitleSelectionRect(for: layer, in: comp)
+            at: store.playheadTime
         )
         let viewCorners = bounds.corners.map { CGPoint(x: $0.x * scaleX, y: $0.y * scaleY) }
         let centerPt = CGPoint(x: bounds.centerX * scaleX, y: bounds.centerY * scaleY)
@@ -895,8 +894,7 @@ public struct MetalCanvasView: View {
                         in: comp,
                         assetsByID: assetsByID,
                         allCompositions: store.project.compositions,
-                        at: store.playheadTime,
-                        normalizedContentBounds: store.subtitleSelectionRect(for: layer, in: comp)
+                        at: store.playheadTime
                     )
                     isDraggingLayer = true
                     store.beginLayerPositionDrag(layerID: layer.id)

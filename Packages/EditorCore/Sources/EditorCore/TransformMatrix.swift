@@ -126,12 +126,42 @@ public struct LayerBaseFit: Sendable, Equatable {
     }
 }
 
+public struct SubtitleLayout: Sendable, Equatable {
+    public let bounds: CGRect
+    public let center: Vec2
+
+    public init(bounds: CGRect, width: Int, height: Int, crop: LayerCrop) {
+        self.bounds = bounds
+        let visible = Self.visibleRect(bounds, crop: crop)
+        center = Vec2(x: (visible.midX - 0.5) * Double(width), y: (visible.midY - 0.5) * Double(height))
+    }
+
+    static func visibleRect(_ rect: CGRect, crop: LayerCrop) -> CGRect {
+        let left = min(max(crop.left, rect.minX), 1 - crop.right)
+        let top = min(max(crop.top, rect.minY), 1 - crop.bottom)
+        return CGRect(x: left, y: top, width: max(0, min(rect.maxX, 1 - crop.right) - left),
+                      height: max(0, min(rect.maxY, 1 - crop.bottom) - top))
+    }
+}
+
+extension Layer {
+    public var followsSubtitleCenter: Bool {
+        type == .text && transform.customTextAnchor != true && transform.anchorPoint.keyframes.isEmpty
+            && transform.anchorPoint.staticValue == Vec2(x: 0, y: 0)
+    }
+
+    public func resolvedAnchor(at localTime: RationalTime) -> Vec2 {
+        if followsSubtitleCenter, let layout = subtitleLayout { return layout.center }
+        return transform.anchorPoint.evaluate(at: localTime)
+    }
+}
+
 /// 解析圖層局部矩陣與含 Parenting 階層的世界矩陣（附環狀參照保護）。
 public enum LayerTransformResolver {
     public static func localMatrix(for layer: Layer, at compositionTime: RationalTime) -> Matrix3x3 {
         let localTime = compositionTime - layer.startTime
         let pos = layer.transform.evaluatedPosition(at: localTime)
-        let anchor = layer.transform.anchorPoint.evaluate(at: localTime)
+        let anchor = layer.resolvedAnchor(at: localTime)
         let scalePercent = layer.transform.evaluatedScale(at: localTime)
         let rotationDeg = layer.transform.rotation.evaluate(at: localTime)
 
@@ -141,7 +171,10 @@ public enum LayerTransformResolver {
         let tAnchorBack = Matrix3x3.translation(x: -anchor.x, y: -anchor.y)
         let tScale = Matrix3x3.scale(x: scalePercent.x / 100.0, y: scalePercent.y / 100.0)
 
-        // 縮放基準固定於素材中心點 (0,0)，旋轉則繞自訂旋轉錨點 anchor 進行。
+        // Text shares one pivot for both operations. Other layers still scale at their media center.
+        if layer.type == .text {
+            return tPos * tAnchorFwd * tRot * tScale * tAnchorBack
+        }
         return tPos * tAnchorFwd * tRot * tAnchorBack * tScale
     }
 
@@ -318,7 +351,7 @@ public enum LayerTransformResolver {
         return tPivot * parentWorld
     }
 
-    /// 將圖層原始內容像素座標映射至合成世界座標（所有圖層皆以素材中心點為縮放基準，影片／圖片自動套用畫布置中擬合）。
+    /// 將圖層原始內容像素座標映射至合成世界座標（文字使用字形中心或自訂錨點，影片／圖片自動套用畫布置中擬合）。
     public static func contentToWorldMatrix(
         for layer: Layer,
         in composition: Composition,
@@ -378,7 +411,7 @@ public enum LayerTransformResolver {
         )
         let localTime = compositionTime - layer.startTime
         let pos = layer.transform.evaluatedPosition(at: localTime)
-        let anchor = layer.transform.anchorPoint.evaluate(at: localTime)
+        let anchor = layer.resolvedAnchor(at: localTime)
         let parentCtx = parentContextMatrix(
             for: layer,
             in: composition,
@@ -419,8 +452,21 @@ public enum LayerTransformResolver {
 
         let localTime = compositionTime - layer.startTime
         let oldPos = layer.transform.evaluatedPosition(at: localTime)
-        let oldAnchor = layer.transform.anchorPoint.evaluate(at: localTime)
+        let oldAnchor = layer.resolvedAnchor(at: localTime)
         let rotDeg = layer.transform.rotation.evaluate(at: localTime)
+
+        if layer.type == .text {
+            // Map the requested pivot through the old transform, then compensate translation.
+            let scale = layer.transform.evaluatedScale(at: localTime)
+            let delta = Vec2(x: aLocal.x - oldPos.x - oldAnchor.x, y: aLocal.y - oldPos.y - oldAnchor.y)
+            let unrotated = Matrix3x3.rotation(degrees: -rotDeg).linearTransform(delta)
+            let offset = Vec2(x: abs(scale.x) > 1e-6 ? unrotated.x * 100 / scale.x : 0,
+                              y: abs(scale.y) > 1e-6 ? unrotated.y * 100 / scale.y : 0)
+            let anchor = Vec2(x: oldAnchor.x + offset.x, y: oldAnchor.y + offset.y)
+            let shift = Matrix3x3.rotation(degrees: rotDeg).linearTransform(
+                Vec2(x: offset.x * scale.x / 100, y: offset.y * scale.y / 100))
+            return (anchor, Vec2(x: oldPos.x + shift.x - offset.x, y: oldPos.y + shift.y - offset.y))
+        }
 
         if abs(rotDeg) < 1e-6 {
             let newAnchor = Vec2(x: aLocal.x - oldPos.x, y: aLocal.y - oldPos.y)
@@ -500,14 +546,12 @@ public enum LayerTransformResolver {
             allCompositions: allCompositions
         )
         let crop = layer.transform.crop
-        // Restrict the selection only. Keep the original texture size and transform pivot.
-        let rect = normalizedContentBounds ?? CGRect(x: 0, y: 0, width: 1, height: 1)
-        let left = min(max(crop.left, rect.minX), 1 - crop.right)
-        let top = min(max(crop.top, rect.minY), 1 - crop.bottom)
-        let x0 = size.x * left
-        let x1 = size.x * max(left, min(rect.maxX, 1 - crop.right))
-        let y0 = size.y * top
-        let y1 = size.y * max(top, min(rect.maxY, 1 - crop.bottom))
+        let rect = normalizedContentBounds ?? layer.subtitleLayout?.bounds ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let visible = SubtitleLayout.visibleRect(rect, crop: crop)
+        let x0 = size.x * visible.minX
+        let x1 = size.x * visible.maxX
+        let y0 = size.y * visible.minY
+        let y1 = size.y * visible.maxY
 
         let world = contentToWorldMatrix(
             for: layer,

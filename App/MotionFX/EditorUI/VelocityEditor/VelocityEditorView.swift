@@ -74,9 +74,15 @@ private struct SpeedGraphData {
         return track.sourceTimeKeyframes.evaluate(at: .fromSeconds(seconds(u)))
     }
 
+    var axisLabels: [Double] {
+        if isMap { return [range.lowerBound, value(0.5), range.upperBound] }
+        return track.isSimple ? [0.1, 1, 10] : [-2, -1, 0, 1, 2, 5, 10]
+    }
+
     func y(_ value: Double) -> Double {
         let v = value.clamped(to: range)
         if track.isSimple { return (1 - log10(v)) / 2 }
+        if !isMap { return 1 - SpeedScale.proPosition(v) }
         return (range.upperBound - v) / (range.upperBound - range.lowerBound)
     }
 
@@ -224,6 +230,15 @@ private struct SpeedPlot: View {
             let size = geo.size
             let beats = store.project.beatMarkers.filter { $0.time >= graph.layer.inPoint && $0.time <= graph.layer.outPoint }
             ZStack {
+                if !graph.isMap {
+                    ForEach(graph.axisLabels, id: \.self) { value in
+                        Text(String(format: "%.3g×", value)).font(Studio.number)
+                            .foregroundStyle(Studio.secondary)
+                            .frame(width: 34, alignment: .trailing)
+                            .position(x: -29, y: size.height * CGFloat(graph.y(value)))
+                            .allowsHitTesting(false)
+                    }
+                }
                 SpeedPlotLines(store: store, graph: graph, beats: beats, u: u)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0).onChanged { event in
@@ -253,7 +268,7 @@ private struct SpeedPlot: View {
             }
             .coordinateSpace(name: "velocityPlot")
         }
-        .padding(.horizontal, 20).padding(.vertical, 22)
+        .padding(.leading, graph.isMap ? 20 : 48).padding(.trailing, 20).padding(.vertical, 22)
         .background(Color.black.opacity(0.48), in: RoundedRectangle(cornerRadius: Studio.radiusPanel))
     }
 
@@ -278,6 +293,7 @@ private struct SpeedPlot: View {
                 let limits = graph.range
                 var v = limits.upperBound - y * (limits.upperBound - limits.lowerBound)
                 if graph.track.isSimple { v = pow(10, 1 - 2*y) }
+                else if !graph.isMap { v = SpeedScale.proSpeed(1 - y) }
                 if !graph.isMap {
                     let stops = graph.track.isSimple ? SpeedScale.stops : [-2, -1, 0, 1, 2, 5, 10]
                     let stop = stops.first { abs(graph.y($0) - y) < 0.018 }
@@ -326,15 +342,16 @@ private struct SpeedPlotLines: View {
                 let x = w * CGFloat(graph.progress(beat.time))
                 context.fill(Path(CGRect(x: x, y: 0, width: 1, height: h)), with: .color(.orange.opacity(0.52)))
             }
-            let labels = [graph.range.lowerBound, graph.isMap ? graph.value(0.5) : 1, graph.range.upperBound]
-            for v in labels {
+            for v in graph.axisLabels {
                 let y = h * CGFloat(graph.y(v))
                 var line = Path()
                 line.move(to: CGPoint(x: 0, y: y))
                 line.addLine(to: CGPoint(x: w, y: y))
                 context.stroke(line, with: .color(.white.opacity(0.34)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                let label = Text(String(format: "%.3g", v) + graph.unit).font(Studio.number).foregroundColor(Studio.secondary)
-                context.draw(label, at: CGPoint(x: 10, y: y - 2), anchor: .bottomLeading)
+                if graph.isMap {
+                    let label = Text(String(format: "%.3g", v) + graph.unit).font(Studio.number).foregroundColor(Studio.secondary)
+                    context.draw(label, at: CGPoint(x: 10, y: max(9, y - 9)), anchor: .leading)
+                }
             }
             var line = Path()
             for i in 0...300 {

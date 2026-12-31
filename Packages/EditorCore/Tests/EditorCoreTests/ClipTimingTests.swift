@@ -49,6 +49,33 @@ final class ClipTimingTests: XCTestCase {
         XCTAssertEqual(l.timeRemap?.simplePoints, points)
     }
 
+    func testSimpleSpeedUsesLogScaleAndPreservesLegacyTiming() throws {
+        let track = TimeRemapTrack(mode: .speedRamp, simplePoints: [
+            .init(normalizedTime: 0, speed: 10), .init(normalizedTime: 1, speed: 0.1)
+        ])
+        let ramp = track.simpleIntegrator
+        XCTAssertEqual(ramp.instantSpeed(atOutputTime: 0.5), 1, accuracy: 1e-8)
+        XCTAssertEqual(ramp.instantSpeed(atOutputTime: 0.25) * ramp.instantSpeed(atOutputTime: 0.75), 1, accuracy: 1e-8)
+        var layer = clip()
+        layer.applyTrack(track)
+        let map = ClipTimeMap(layer, duration: 20)
+        XCTAssertEqual(map.sample(at: 4 + layer.outputSpan / 2, fps: 60).instantSpeed, 1, accuracy: 1e-6)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(track)) as? [String: Any])
+        json.removeValue(forKey: "logarithmicSimpleSpeed")
+        let legacy = try JSONDecoder().decode(TimeRemapTrack.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(legacy.simpleIntegrator.instantSpeed(atOutputTime: 0.5), 5.05, accuracy: 1e-8)
+        XCTAssertEqual(try JSONDecoder().decode(TimeRemapTrack.self, from: JSONEncoder().encode(track)), track)
+    }
+
+    func testProSpeedAxisRoundTripAndReverseSpacing() {
+        for i in -200...1000 {
+            let speed = Double(i) / 100
+            XCTAssertEqual(SpeedScale.proSpeed(SpeedScale.proPosition(speed)), speed, accuracy: 1e-10)
+        }
+        XCTAssertGreaterThan(SpeedScale.proPosition(-1) - SpeedScale.proPosition(-2), 0.18)
+        XCTAssertEqual(SpeedScale.proPosition(0), 2 * SpeedScale.proPosition(-1), accuracy: 1e-10)
+    }
+
     func testAllTemplatesConserveAndNeverOvershoot() {
         XCTAssertEqual(SpeedTemplate.allCases.count, 7)
         for preset in SpeedTemplate.allCases {
@@ -61,7 +88,12 @@ final class ClipTimingTests: XCTestCase {
             for (a, b) in zip(points, points.dropFirst()) {
                 let dt = b.normalizedTime - a.normalizedTime
                 XCTAssertGreaterThan(dt, 0)
-                average += dt * (a.speed + b.speed) / 2
+                // Independent midpoint quadrature for the geometric interpolation.
+                for j in 0..<2048 {
+                    let u = (Double(j) + 0.5) / 2048
+                    let w = u * u * (3 - 2 * u)
+                    average += dt * pow(a.speed, 1 - w) * pow(b.speed, w) / 2048
+                }
                 for i in 0...100 {
                     let v = ramp.instantSpeed(atOutputTime: a.normalizedTime + dt * Double(i)/100)
                     XCTAssertGreaterThanOrEqual(v, min(a.speed,b.speed) - 1e-9)
@@ -99,6 +131,31 @@ final class ClipTimingTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testProfessionalBezierMatchesGraphAndRetainsLegacyPlayback() throws {
+        let points = [SpeedPoint(outputTime: .fromSeconds(4), speed: 7),
+                      SpeedPoint(outputTime: .fromSeconds(10), speed: 0.3)]
+        var track = TimeRemapTrack(mode: .speedRamp, speedPoints: points)
+        let start = SpeedScale.proPosition(7), end = SpeedScale.proPosition(0.3)
+        let ramp = track.proIntegrator(head: 0)
+        XCTAssertEqual(SpeedScale.proPosition(ramp.instantSpeed(atOutputTime: 7)), (start + end) / 2, accuracy: 1e-7)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(track)) as? [String: Any])
+        json.removeValue(forKey: "usesProGraphScale")
+        let legacy = try JSONDecoder().decode(TimeRemapTrack.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(legacy.proIntegrator(head: 0).instantSpeed(atOutputTime: 7), 3.65, accuracy: 1e-7)
+        track.speedPoints[0].outInfluence = .init(x: 1.0/3, y: 1.0/3)
+        track.speedPoints[1].inInfluence = .init(x: 1.0/3, y: 2.0/3)
+        track.speedPoints[1].speed = -2
+        var layer = clip()
+        layer.applyTrack(track)
+        let map = ClipTimeMap(layer, duration: 20)
+        for i in 0...128 {
+            let u = Double(i) / 128
+            let speed = map.sample(at: 4 + 6 * u, fps: 60).instantSpeed
+            XCTAssertEqual(SpeedScale.proPosition(speed), start * (1 - u), accuracy: 1e-6)
+        }
+        XCTAssertEqual(try JSONDecoder().decode(TimeRemapTrack.self, from: JSONEncoder().encode(track)), track)
     }
 
     func testProfessionalNegativeSpeedStartsAtTrimTail() {
@@ -160,7 +217,7 @@ final class ClipTimingTests: XCTestCase {
         XCTAssertEqual(held.source(at: 9), 2)
     }
 
-    func testProfessionalDirectionChangesReleaseBothTrimLimits() {
+    func testProfessionalDirectionChangesReleaseBothTrimLimits() throws {
         for sign in [1.0, -1.0] {
             var layer = clip()
             layer.applyTrack(.init(mode: .speedRamp, speedPoints: [
@@ -170,7 +227,14 @@ final class ClipTimingTests: XCTestCase {
             ]))
             let map = ClipTimeMap(layer, duration: 20)
             let edge = sign > 0 ? 8.0 : 2.0
-            XCTAssertEqual(map.source(at: 8.5), edge, accuracy: 1e-6)
+            // The new asymmetric axis moves the zero crossing away from the time midpoint.
+            let ramp = try XCTUnwrap(layer.timeRemap).proIntegrator(head: 0)
+            var lo = 8.0, hi = 9.0
+            for _ in 0..<32 {
+                let mid = (lo + hi) / 2
+                if sign * ramp.instantSpeed(atOutputTime: mid) > 0 { lo = mid } else { hi = mid }
+            }
+            XCTAssertEqual(map.source(at: lo), edge, accuracy: 1e-6)
             XCTAssertGreaterThan(sign * (edge - map.source(at: 8.75)), 0.01)
             XCTAssertEqual(map.source(at: 9) - map.source(at: 9.5), sign, accuracy: 1e-6)
         }
@@ -204,7 +268,14 @@ final class ClipTimingTests: XCTestCase {
             SpeedPoint(outputTime: .fromSeconds(10), speed: -2)]))
         let ramp = ClipTimeMap(l, duration: 20)
         XCTAssertEqual(ramp.source(at: 4), 2)
-        XCTAssertEqual(ramp.source(at: 7), 5, accuracy: 0.0001)
+        // Numerically integrate the displayed ease independently of the playback LUT.
+        let curve = CubicBezierCurve(x1: 0.33, y1: 0, x2: 0.67, y2: 1)
+        var travel = 0.0
+        for i in 0..<4096 {
+            let y = curve.evaluate(atX: (Double(i) + 0.5) / 4096)
+            travel += 3 * SpeedScale.proSpeed(SpeedScale.proPosition(2) * (1 - y) + SpeedScale.proPosition(0) * y) / 4096
+        }
+        XCTAssertEqual(ramp.source(at: 7), 2 + travel, accuracy: 0.0001)
         XCTAssertEqual(ramp.source(at: 10), 2, accuracy: 0.0001)
     }
 

@@ -56,14 +56,14 @@ public extension TimeRemapTrack {
         VelocityIntegrator(controlPoints: simplePoints.map {
             SpeedControlPoint(outputTime: $0.normalizedTime, speed: $0.speed.clamped(to: 0.1...10),
                               outInfluence: Vec2(x: 1.0/3, y: 0), inInfluence: Vec2(x: 1.0/3, y: 1))
-        })
+        }, space: logarithmicSimpleSpeed ? .logarithmic : .speed)
     }
 
     func proIntegrator(head: Double) -> VelocityIntegrator {
         VelocityIntegrator(controlPoints: speedPoints.map {
             SpeedControlPoint(outputTime: $0.outputTime.seconds, speed: $0.speed.clamped(to: -2...10),
                               outInfluence: $0.outInfluence, inInfluence: $0.inInfluence)
-        }, initialSourceTime: head)
+        }, initialSourceTime: head, space: usesProGraphScale ? .professionalGraph : .speed)
     }
 
     mutating func shift(by delta: RationalTime) {
