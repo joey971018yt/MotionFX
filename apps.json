@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.8.0",
+          "buildVersion": "79",
+          "date": "2026-12-31T11:37:01Z",
+          "localizedDescription": "特效目錄的「全部」按分類顯示項目數量，預設收合，可同時展開多個分類。點選上方分類即可直接瀏覽該類特效。 搜尋名稱或別名時自動展開符合的分類，清除搜尋後恢復原本的展開狀態。（Xcode 27.3 Apple Silicon，build 79，commit be4c3a8，發布 Run 52957527335）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.8.0/MotionFX-unsigned.ipa",
+          "size": 23156951,
+          "sha256": "4787a1cfcbaf58dc8349aea1e293f5f7393cefd71570340ab2e92c2c958e797f",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.7.0",
           "buildVersion": "78",
           "date": "2026-12-31T10:40:42Z",
@@ -281,13 +291,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.7.0 已發布",
-      "identifier": "motionfx-2.7.0-3512833",
-      "caption": "特效面板新增「轉場」分類，提供變焦、旋轉、交叉溶解與亮度溶解，支援進場、出場和雙圖層 A/B。 轉場進度可設定關鍵幀、編輯曲線，或一鍵套用兩個圖層的重疊時段。（commit 3512833）",
-      "date": "2026-12-31T10:40:42Z",
+      "title": "MotionFX v2.8.0 已發布",
+      "identifier": "motionfx-2.8.0-be4c3a8",
+      "caption": "特效目錄的「全部」按分類顯示項目數量，預設收合，可同時展開多個分類。點選上方分類即可直接瀏覽該類特效。 搜尋名稱或別名時自動展開符合的分類，清除搜尋後恢復原本的展開狀態。（commit be4c3a8）",
+      "date": "2026-12-31T11:37:01Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.7.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.8.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
