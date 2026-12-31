@@ -1,13 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-31 08:38 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.5.2**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2026-12-31 13:51 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.6.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
-- [MotionFX v2.5.2](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.2)（build 76，iOS / iPadOS 26.0 起），程式碼 `b0cfcd5`，發布標籤 `d5167d1`。文字選取框與磁吸貼合字形。
-- 本機 Xcode 27.3、SwiftPM 96/96 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52871943089)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52871997935)成功。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.5.2/MotionFX-unsigned.ipa) 共 23,070,174 bytes，SHA-256 為 `caaedcab0cfb45a980f0ea81d4dee456797fdbef01059fa7f511509721a52097`。
-- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`ad5970b`，保留 23 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [MotionFX v2.6.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.6.0)（build 77，iOS / iPadOS 26.0 起），程式碼 `642a270`，發布標籤 `c151463`。文字錨點、變速曲線與預覽時間軸。
+- 本機 Xcode 27.3、SwiftPM 100/100 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52911381595)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52911430306)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.6.0/MotionFX-unsigned.ipa) 共 23,096,919 bytes，SHA-256 為 `d6525a71867a0f2e6036ba31428a2263666cc9b5c6dff2f027c559ad679498b0`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`564234b`，保留 24 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [前版 v2.5.2](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.2)（build 76）文字選取框與磁吸貼合字形。
 - [前版 v2.5.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.1)（build 75）修正字幕描邊斷筆。
 - [前版 v2.5.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.0)（build 74）可直接在屬性面板編輯字幕。
 - [前版 v2.4.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.4.0)（build 73，`483150c`）新增可編輯字幕與專案字體。
@@ -42,7 +43,7 @@
 2. **建置方式**：所有 Xcode 編譯、測試及正式打包**一律在本地 Mac 運行**（詳見第 5 節），不要依賴雲端 GitHub Actions 排隊驗證，也不要為了驗證編譯而臨時修改 `.github/workflows/ios-build.yml`。
 3. **交接前**：在下方「交接紀錄」最上方新增一筆紀錄（包含：時間、Agent／環境、基準與結束 Commit／未提交狀態、完成內容與主要異動檔案、驗證結果、給下一位 Agent 的待辦與注意事項）。
 4. **純文件提交**：若僅更新文件並推送至 `main`，commit message 請加上 `[skip ci]`，避免觸發不必要的雲端建置。
-5. **直接發布**：依使用者指示，本機 Xcode 編譯成功後直接打包並發布至 GitHub Releases 和 BariStore，無須再次確認。核對公開下載與更新來源後，將結果寫入交接紀錄。
+5. **發布需明確指示**：使用者已撤回「Xcode 編譯成功直接發布」。本機編譯完成後停止，不自動推送或發布。只有使用者明確要求發布時，才執行正式發布流程。
 
 ### 標準紀錄模板
 ```markdown
@@ -56,13 +57,35 @@
 
 ### 交接紀錄（最新在前）
 
+#### 2026-12-31 13:51 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.6.0）
+- 本次依使用者明確要求發布，未恢復自動發布。基準 `20e47ee` → `642a270` → `c151463`，build 77。包含下方三筆修改，更新 VERSION、project.yml、CHANGELOG.md 和 .github/local-ipa.json。
+- SwiftPM 100/100，本機 Release 成功，公開 IPA 與本機完全一致，BariStore 版本、大小、SHA-256 相符。待 iPad 真機實測長按與影片匯出。舊專案已變換文字可能因新預設錨點而移位。
+
+#### 2026-12-31 13:49 (UTC+8) — Codex（本機 Xcode 27.3）
+- 基準 `20e47ee`，保留文字錨點與變速頁修改，未提交、未推送、未發布。等使用者明確指示才發布。
+- 專業模式 Speed Graph 現在以 SpeedScale.proPosition 的刻度做貝茲插值，經 proSpeed 還原實際倍率並積分。VelocityIntegrator、ClipTiming、LayerModels 與 EditorStore 已同步，舊檔已有速度點時沿用舊算法，編輯速度點或手把後才啟用新算法。Time Remap 不變。
+- SwiftPM 100/100，含 ClipTimingTests 線性跨越正負倍率、緩動中點、舊檔、定格及換向。iOS Release 成功。獨立 iPad 模擬器測試副本比對相同 7× 至 0.3× 曲線（build/pro.png 與 build/pro79.png）。已移除獨立測試版。待真機驗證，專業模式維持固定輸出長度，超出素材範圍時仍停在邊界。
+
+#### 2026-12-31 13:40 (UTC+8) — Codex（本機 Xcode 27.3）
+- 基準 `20e47ee`，保留前次文字錨點修改。未提交、未推送、未發布。使用者已撤回自動發布。
+- VelocityIntegrator、ClipTiming、LayerModels 與 EditorStore 支援簡易曲線的對數倍率插值，積分採用實際速度。舊檔保留原曲線，編輯簡易曲線才切換。專業模式只修改 SpeedScale 和 VelocityEditorView 縱軸，−2× 到 1× 等距，1× 以上用對數。
+- GraphWorkspace 預覽時間軸支援點按與拖曳，變速頁以片段為單位循環及逐格定位。曲線頁與 EditorWorkspaceView 主工具列左右鍵使用 buttonRepeatBehavior。
+- SwiftPM 99/99，含 ClipTimingTests 新舊檔、七組預設時長、倍率中點及負速軸往返測試。本機 iOS Release 成功。獨立 iPad 模擬器測試副本移除 MetalFX 連結、使用純色背景，確認兩種布局，截圖在 build/simple.png、build/pro.png。未實測長按與真實素材。
+- 模擬器 iPad Pro 11-inch (M5) 首次安裝測試副本時 Info.plist 固定識別碼 com.motionfx.editor，移除該安裝被自動審核拒絕，為保留資料未清除。改正測試副本識別碼後已清除 com.motionfx.curvepreviewtest 並關閉模擬器。日後在該模擬器測試正式 App 時需確認安裝的是正確建置。
+
+#### 2026-12-31 13:28 (UTC+8) — Codex（本機 Xcode 27.3）
+- **發布規則已變更**。使用者撤回編譯完成直接發布。基準 `20e47ee`，本次僅本機修改、測試、編譯，未提交、未推送、未發布。線上仍為 v2.5.2。
+- EditorStore、MetalCanvasView、InspectorPanelView、LayerModels、TransformMatrix 共用文字排版範圍。預設以藍框中心縮放與旋轉。手動錨點可保存，移動時補償位置，重置保留既有錨點動畫。舊專案已變換且使用預設錨點的字幕可能改變位置。
+- VideoExportTests 新增文字中心、分軸縮放、旋轉、移動錨點、存檔測試。SwiftPM 97/97，本機 iOS Release 編譯成功。待 iPad 實測預覽及匯出。
+- 僅分析簡易變速曲線。ClipTiming 的 simpleIntegrator 對實際倍率做三次平滑插值，VelocityEditorView 縱軸採 log10。未更動變速。
+
 #### 2026-12-31 08:38 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.5.2）
 - `1b6decc` → `b0cfcd5` → `d5167d1`，build 76。LayerTextureGenerator 共用 Core Text 排版量測字形及描邊。EditorStore 快取文字邊界，MetalCanvasView 和 TransformMatrix 將其套用於選取框、磁吸、置中與貼合。保留合成尺寸紋理及原旋轉樞紐。
 - SwiftPM 96/96，VideoExportTests 比對實際字幕像素，涵蓋換行、對齊、描邊與空字串。iOS Release 成功，公開 IPA 與本機一致，BariStore 已核對。
 - 待 iPad 原專案驗收拖曳、旋轉、自訂字體和縮放。
 
 #### 2026-12-31 08:27 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.5.1）
-- 由 `51e6a6e` 經 `82938fe` 發布 `f9760e4`。更新 VERSION、project.yml、CHANGELOG.md、.github/local-ipa.json 和接力規則。以後本機 Xcode 編譯成功直接發布，無須另行確認。
+- 由 `51e6a6e` 經 `82938fe` 發布 `f9760e4`。更新 VERSION、project.yml、CHANGELOG.md、.github/local-ipa.json 和接力規則。當時採用編譯成功直接發布，使用者已於後續撤回。
 - 字幕描邊修正通過 95 項測試。build 75 本機打包成功，GitHub Latest 加版本查詢參數後與本機 IPA 完全一致，BariStore 來源版本、大小、SHA-256 相符。
 - 待 iPad 原專案實測字幕預覽及匯出。
 
@@ -316,7 +339,7 @@
    - `RenderActor.clearTexture` 必須維持 `srgbToLinear` 預乘。
    - `VideoExporter` 輸出給 `AVAssetWriter` 的 `CVPixelBuffer` 必須維持 `.bgra8Unorm`（不可改 sRGB，否則會雙重 gamma）。
 2. **座標、縮放樞紐與自動貼合**：
-   - `.video` / `.image` 透過 `LayerTransformResolver.contentToWorldMatrix` 自動貼合置中；所有圖層皆以**素材中心點**為固定縮放基準（不可更改），並繞自訂 `anchorPoint`（相對素材中心點偏移，視窗範圍夾緊於 `[0, width] × [0, height]`）旋轉。
+   - `.video` / `.image` 透過 `LayerTransformResolver.contentToWorldMatrix` 自動貼合置中；文字圖層預設以藍框中心縮放和旋轉，自訂錨點優先。其他圖層以**素材中心點**為固定縮放基準，並繞自訂 `anchorPoint`（相對素材中心點偏移，視窗範圍夾緊於 `[0, width] × [0, height]`）旋轉。
    - `.solid` / `.shape` / `.text` / `.precomp` / `.null` / `.adjustment` / `.audio` 維持 `usesAutoFit = false` 以保護既有測試與自訂色塊行為。
    - `fitLayerToCanvas` 必須使用 `LayerTransformResolver.baseFittedSize(...)`。
 3. **資料模型向下相容**：
