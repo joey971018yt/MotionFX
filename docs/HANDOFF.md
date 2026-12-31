@@ -1,13 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-31 13:51 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.6.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2026-12-31 18:41 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.7.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
-- [MotionFX v2.6.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.6.0)（build 77，iOS / iPadOS 26.0 起），程式碼 `642a270`，發布標籤 `c151463`。文字錨點、變速曲線與預覽時間軸。
-- 本機 Xcode 27.3、SwiftPM 100/100 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52911381595)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52911430306)成功。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.6.0/MotionFX-unsigned.ipa) 共 23,096,919 bytes，SHA-256 為 `d6525a71867a0f2e6036ba31428a2263666cc9b5c6dff2f027c559ad679498b0`。
-- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`564234b`，保留 24 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [MotionFX v2.7.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.7.0)（build 78，iOS / iPadOS 26.0 起），程式碼 `3512833`，發布標籤 `ca0f5f3`。四款原生轉場及雙圖層進度控制。
+- 本機 Xcode 27.3、SwiftPM 101/101 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52949697976)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52949750890)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.7.0/MotionFX-unsigned.ipa) 共 23,138,398 bytes，SHA-256 為 `dcd4e8397a3058131950fdbc25c33fc36060682f58c51fd83c3ac6733eb6000c`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`7eef5de`，保留 25 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [前版 v2.6.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.6.0)（build 77）文字錨點、變速曲線與預覽時間軸。
 - [前版 v2.5.2](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.2)（build 76）文字選取框與磁吸貼合字形。
 - [前版 v2.5.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.1)（build 75）修正字幕描邊斷筆。
 - [前版 v2.5.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.0)（build 74）可直接在屬性面板編輯字幕。
@@ -56,6 +57,16 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2026-12-31 18:41 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.7.0）
+- 依使用者明確要求發布，未恢復自動發布。基準 `8236c61` → `3512833` → `ca0f5f3`，build 78。更新 VERSION、project.yml、CHANGELOG.md 和 .github/local-ipa.json。
+- 101 項測試通過，本機 Release 成功，公開 IPA 與本機完全一致，BariStore 版本、大小、SHA-256 相符。待 iPad 真機驗證複雜合成和 4K 效能。
+
+#### 2026-12-31 18:29 (UTC+8) — Codex（本機 Xcode 27.3）
+- 基準 `8236c61`，本機未提交、未發布，線上仍為 v2.6.0。等使用者明確指示發布。
+- EffectRegistry、LayerModels、EditorStore 和 InspectorPanelView 加入轉場分類，包含變焦、旋轉、交叉溶解、亮度溶解。預設片頭進場 0.5 秒，支援片尾出場及來源 UUID 指定雙圖層，進度沿用特效關鍵幀和曲線，可重設至重疊時段。
+- RenderActor、EffectKernelProtocol、ExtendedEffects.metal 共用預覽及匯出。雙圖層以透明背景分別合成至畫布空間，在 B 層位置正常混合，後續特效套用於合成結果。僅同時可見時生效，每層同一時間限一組 A/B，依時間軸由上而下優先。待實機測試複雜預合成、自訂混合模式及 4K 效能。
+- SwiftPM 101/101，VideoExportTests 實際 Metal 測試含進出場、雙層端點、中間混合、透明、缺來源與非重疊。更新靜態檢查預期數量，49/50 GPU、47 Metal kernels 通過。本機 iOS Release 成功。獨立 iPad 模擬器測試版略過 MetalFX，確認標題和純色轉場並修正鏡像殘字，預設邊緣改延伸，截圖 build/transition-preview.png，已清除獨立測試版。
 
 #### 2026-12-31 13:51 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.6.0）
 - 本次依使用者明確要求發布，未恢復自動發布。基準 `20e47ee` → `642a270` → `c151463`，build 77。包含下方三筆修改，更新 VERSION、project.yml、CHANGELOG.md 和 .github/local-ipa.json。
