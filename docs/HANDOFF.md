@@ -1,13 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2026-12-31 19:37 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.8.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2027-01-01 01:11 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.9.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
-- [MotionFX v2.8.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.8.0)（build 79，iOS / iPadOS 26.0 起），程式碼 `be4c3a8`，發布標籤 `d678d5c`。可收合的特效分類與分組搜尋。
-- 本機 Xcode 27.3、SwiftPM 102/102 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/52957476438)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/52957527335)成功。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.8.0/MotionFX-unsigned.ipa) 共 23,156,951 bytes，SHA-256 為 `4787a1cfcbaf58dc8349aea1e293f5f7393cefd71570340ab2e92c2c958e797f`。
-- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`031f2bc`，保留 26 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [MotionFX v2.9.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.9.0)（build 80，iOS / iPadOS 26.0 起），程式碼 `0001ee3`，發布標籤 `94cc3e4`。新增 19 款轉場與 3 款圖層特效，改善預覽效能與 GPU 同步。
+- 本機 Xcode 27.3、SwiftPM 109/109 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/53005755517)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/53005911205)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.9.0/MotionFX-unsigned.ipa) 共 23,221,773 bytes，SHA-256 為 `8fecd063e9366e759206f8851631a9901739718022f1b841c701dd8a90233256`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`9d7d10d`，保留 27 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [前版 v2.8.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.8.0)（build 79）可收合的特效分類與分組搜尋。
 - [前版 v2.7.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.7.0)（build 78）四款原生轉場及雙圖層進度控制。
 - [前版 v2.6.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.6.0)（build 77）文字錨點、變速曲線與預覽時間軸。
 - [前版 v2.5.2](https://github.com/joey971018yt/MotionFX/releases/tag/v2.5.2)（build 76）文字選取框與磁吸貼合字形。
@@ -58,6 +59,36 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2027-01-01 01:11 (UTC+8) — Codex（本機 Xcode 27.3）
+- 依本次明確指示發布 v2.9.0 build 80。從 7fd7eaa 至 0001ee3（原始碼）與 94cc3e4（發布清單）。僅本次發布，未恢復自動發布。
+- 本機重跑 109 項測試、XcodeGen、iOS Release、ZIP 與 Metal 函式庫驗證。GitHub Latest 回下載與 build/local80/MotionFX-unsigned.ipa 逐位元一致，BariStore 公開來源版本、建置、大小、SHA-256 均相符。
+- 待實機確認 M4 iPad 暫停與鎖屏恢復狀況，尚不能斷言 IOFence 阻塞已完全消失。
+
+#### 2027-01-01 01:07 (UTC+8) — Codex（本機 Xcode 27.3）
+- MotionFX gpuEvent（284），restart_reason 7、blocked by IOFence，1 個 IOSurface、5 筆等待。報告沒有 App 版本、個別 shader 或 Jetsam 證據，v2.8.0 依使用者描述。優先排查共用影像同步，不能從記錄確定是哪個資源或特效造成。
+- MediaDecodeActor 一般及預烘焙解碼回傳的紋理現在強持有 CachedFrame，避免清快取時失去 CVMetalTexture、CVPixelBuffer。RenderActor 保留輸入到 GPU 完成，以 commandBuffer.present 在 commit 前排程顯示。MetalCanvasView 完成解碼後在主執行緒外取得 drawable，避免切換前景與視窗尺寸改變後繼續提交過期畫面。
+- iOS Release 本機無簽名編譯成功，SwiftPM 109/109 通過，含 testVideoSurfaceSurvivesDecoderEviction（解碼真實 MP4 後清快取，再套用使用者的四款特效）。尚未在 M4 iPad 實測鎖屏、恢復及長時間停格。保持未發布，沒有提交或推送。
+
+#### 2027-01-01 01:03 (UTC+8) — Codex（本機 Xcode 27.3）
+- 使用者明確要求先不發布。本機修改未提交、未推送，保留兩批 Film Impact 風格效果。v2.8.0 在 iPad Pro M4 停在同一幀也會卡住，需關屏再開。素材可能為 1080p 或 2K、60 fps，預覽完整或 1/2。無實機診斷記錄，尚未確認直接成因。
+- 比對 v2.8.0，暫停時原本仍有 MTKView 定時回呼，內容相同通常略過渲染。改為按需更新，合併進行中的更新，回前景重繪，暫停重試限兩次。RenderActor 等 GPU 完成才結束一幀，影片和圖片特效依預覽比例縮小並校正像素參數，匯出維持原尺寸。
+- 暫存紋理按特效及圖層生命週期在同一 command buffer 內重用，閒置池硬上限 192 MiB，配置失敗清快取後重試、可拋錯。記憶體警告清除預覽快取，不取消解碼 reader。
+- 本機未簽名 iOS Release 成功，SwiftPM 108/108 通過。testPausedFourEffectPreview 使用合成測試圖與預設湍流置換、三向色輪、高畫質微對比銳化、體積光線，60 fps 固定同一幀各重繪三次。暫存紋理完整 / 一半分別為 1920×1080 的 50,135,040 / 12,533,760 bytes 及 2560×1440 的 88,473,600 / 22,609,920 bytes，非整體記憶體或新舊版比較。另測 1080p 兩層與八層高斯模糊在半解析度均為 16,711,680 bytes。
+- 下一步用原始專案在 M4 iPad 驗證暫停、調參、鎖屏恢復，必要時取得同時間 MotionFX、JetsamEvent 或系統卡頓紀錄。Mac 渲染測試未覆蓋 UIKit、實機解碼與系統異常。
+
+#### 2027-01-01 00:50 (UTC+8) — Codex（本機 Xcode 27.3）
+- 接續 7fd7eaa 之上的第一批未提交改動。兩批都還在本機，未推送、未發布。線上 v2.8.0，使用者要求後才發布。
+- 第二批 Film Impact 風格原生實作。穿梭運鏡、彈性拉伸、對開分裂、膠卷滾動、立體方塊、立體翻面、立體滾動、螢光餘暉、光束爆發共 9 款新轉場，支援緩入、緩出、回彈與依進度變化取樣的動態模糊。合計 23 款轉場、72 項特效。
+- 文字圖層「生成」含逐字動畫（Core Text 排版，正序、倒序、種子隨機）。「風格化」含流光掃過、影片專用時間殘影（最多 4 個歷史影格，預覽及匯出按時間解碼）。逐字動畫與殘影每層各限一個，固定在特效最前方。流光及逐字動畫預設片頭 0.5 秒進度關鍵幀。
+- 兩批的 Film Impact 搜尋項目均提供 Surprise Me，保留來源、模式、進度及有關鍵幀的控制。種子用於隨機型效果。
+- 本機 iOS Release 未簽名編譯成功，SwiftPM 106/106 通過，靜態檢查通過（70 個 GPU 效果、50 個 Metal kernel）。已檢視 build/impact-grid.png（本機測試圖，43% 進度）。尚未在實機驗證 4K 播放與多幀解碼負載。
+
+#### 2027-01-01 00:39 (UTC+8) — Codex（本機 Xcode 27.3）
+- 基準 7fd7eaa，本機未提交、未發布，線上仍為 v2.8.0。使用者已撤回自動發布指示。
+- 新增 10 款 Film Impact 風格的原生 Metal 轉場，可搜尋 Film Impact。快速甩鏡、景深模糊、漏光、底片燃燒、故障、閃白、液態、像素、方向擦除、形狀擦除。轉場共 14 款，特效共 60 項。已同步更新 CI 數量檢查。
+- BuiltinEffectCatalog 註冊參數，EffectKernelProtocol 傳遞參數至 ExtendedEffects.metal 的 creative_transition_kernel。沿用進出場、雙圖層、進度曲線。
+- 本機 iOS Release 無簽名編譯成功，SwiftPM 103/103 通過。VideoExportTests 涵蓋端點、透明進出場、重複取樣及紋理圖案。已檢視本機 build/transition-grid.png（43%），尚未實機驗證 4K 效能。
 
 #### 2026-12-31 19:37 (UTC+8) — Codex（本機 Xcode 27.3 發布 v2.8.0）
 - 依本次明確指示發布，未恢復自動發布。`f550736` → `be4c3a8` → `d678d5c`，build 79。
