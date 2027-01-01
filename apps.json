@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.10.0",
+          "buildVersion": "81",
+          "date": "2027-01-01T04:25:38Z",
+          "localizedDescription": "在首頁「設定」的「影片與效能」選擇系統自動、硬體優先或軟體優先。H.264 和 HEVC 無法使用指定模式時會回到系統處理。 新增播放預讀與效能監視器，可查看 FPS、GPU 耗時、記憶體、快取與編解碼狀態。預讀預設開啟，監視器預設關閉。（Xcode 27.3 Apple Silicon，build 81，commit 847675c，發布 Run 53088155403）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.10.0/MotionFX-unsigned.ipa",
+          "size": 23305675,
+          "sha256": "da013f0e7d73cd84b3e56e984677883f4aecc9bd115d551410250836f7994a0a",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.9.0",
           "buildVersion": "80",
           "date": "2026-12-31T17:11:18Z",
@@ -301,13 +311,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.9.0 已發布",
-      "identifier": "motionfx-2.9.0-0001ee3",
-      "caption": "改善預覽卡頓。暫停時按需重繪，減少 GPU 工作堆積，延長影片影格的保留時間，並調整鎖屏恢復後的畫面提交順序。 影片與圖片特效跟隨預覽比例運算，重用暫存紋理並降低快取上限。匯出維持完整解析度。（commit 0001ee3）",
-      "date": "2026-12-31T17:11:18Z",
+      "title": "MotionFX v2.10.0 已發布",
+      "identifier": "motionfx-2.10.0-847675c",
+      "caption": "在首頁「設定」的「影片與效能」選擇系統自動、硬體優先或軟體優先。H.264 和 HEVC 無法使用指定模式時會回到系統處理。 新增播放預讀與效能監視器，可查看 FPS、GPU 耗時、記憶體、快取與編解碼狀態。預讀預設開啟，監視器預設關閉。（commit 847675c）",
+      "date": "2027-01-01T04:25:38Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.9.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.10.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
