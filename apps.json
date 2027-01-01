@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.10.1",
+          "buildVersion": "82",
+          "date": "2027-01-01T05:36:55Z",
+          "localizedDescription": "時間軸工具列改用無框圖示與文字，新增「分割」按鈕，「MB」改為「動態模糊」。變速與超分統一從檢查器開啟。 時間軸依匯入順序分別顯示「影片 1」「音訊 1」等名稱，保留自訂名稱、分割片段後綴及原始檔名。軌道、波形、關鍵幀位置與操作手勢維持原樣。（Xcode 27.3 Apple Silicon，build 82，commit 72160d5，發布 Run 53095414420）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.10.1/MotionFX-unsigned.ipa",
+          "size": 23306411,
+          "sha256": "7eaecc50ff606ca6e5d232bcd35aa72cfd1b5556ccd52400245e543245d3d783",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.10.0",
           "buildVersion": "81",
           "date": "2027-01-01T04:25:38Z",
@@ -311,13 +321,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.10.0 已發布",
-      "identifier": "motionfx-2.10.0-847675c",
-      "caption": "在首頁「設定」的「影片與效能」選擇系統自動、硬體優先或軟體優先。H.264 和 HEVC 無法使用指定模式時會回到系統處理。 新增播放預讀與效能監視器，可查看 FPS、GPU 耗時、記憶體、快取與編解碼狀態。預讀預設開啟，監視器預設關閉。（commit 847675c）",
-      "date": "2027-01-01T04:25:38Z",
+      "title": "MotionFX v2.10.1 已發布",
+      "identifier": "motionfx-2.10.1-72160d5",
+      "caption": "時間軸工具列改用無框圖示與文字，新增「分割」按鈕，「MB」改為「動態模糊」。變速與超分統一從檢查器開啟。 時間軸依匯入順序分別顯示「影片 1」「音訊 1」等名稱，保留自訂名稱、分割片段後綴及原始檔名。軌道、波形、關鍵幀位置與操作手勢維持原樣。（commit 72160d5）",
+      "date": "2027-01-01T05:36:55Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.10.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.10.1",
       "appID": "com.motionfx.editor",
       "notify": true
     }
