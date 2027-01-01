@@ -1,13 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2027-01-01 12:21 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.9.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2027-01-01 12:26 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.10.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
-- [MotionFX v2.9.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.9.0)（build 80，iOS / iPadOS 26.0 起），程式碼 `0001ee3`，發布標籤 `94cc3e4`。新增 19 款轉場與 3 款圖層特效，改善預覽效能與 GPU 同步。
-- 本機 Xcode 27.3、SwiftPM 109/109 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/53005755517)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/53005911205)成功。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.9.0/MotionFX-unsigned.ipa) 共 23,221,773 bytes，SHA-256 為 `8fecd063e9366e759206f8851631a9901739718022f1b841c701dd8a90233256`。
-- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`9d7d10d`，保留 27 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [MotionFX v2.10.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.10.0)（build 81，iOS / iPadOS 26.0 起），程式碼 `847675c`，發布標籤 `a501289`。新增六款特效、插件對照搜尋、編解碼偏好、預讀及效能監視器，修正特效收合。
+- 本機 Xcode 27.3、SwiftPM 113/113 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/53088117150)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/53088155403)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.10.0/MotionFX-unsigned.ipa) 共 23,305,675 bytes，SHA-256 為 `da013f0e7d73cd84b3e56e984677883f4aecc9bd115d551410250836f7994a0a`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`9a488ed`，保留 28 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [前版 v2.9.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.9.0)（build 80）新增 19 款轉場與 3 款圖層特效。
 - [前版 v2.8.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.8.0)（build 79）可收合的特效分類與分組搜尋。
 - [前版 v2.7.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.7.0)（build 78）四款原生轉場及雙圖層進度控制。
 - [前版 v2.6.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.6.0)（build 77）文字錨點、變速曲線與預覽時間軸。
@@ -59,6 +60,10 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2027-01-01 12:26 (UTC+8) — Codex（本機 Xcode 27.3）
+- 本次依明確指示發布 v2.10.0 build 81。cfffcc4 → 847675c（程式碼、VERSION、project.yml、CHANGELOG.md）→ a501289（.github/local-ipa.json）。未恢復自動發布。
+- 本機 113 項測試、Release 建置及靜態檢查通過。GitHub Latest IPA 下載後與本機逐位元組一致，BariStore 來源 9a488ed 確認版本、build 和大小。待 M4 iPad 驗證實際播放表現。
 
 #### 2027-01-01 12:21 (UTC+8) — Codex（本機 Xcode 27.3）
 - HEAD cfffcc4，承接前兩筆未提交變更，未推送、未發布。線上仍 v2.9.0，等待 Joey 明確指示才發布。
