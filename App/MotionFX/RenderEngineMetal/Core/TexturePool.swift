@@ -9,6 +9,10 @@ import os
 /// 供跨 actor（MediaDecodeActor / ExportBakeActor / RenderActor）安全傳遞唯讀或獨佔寫入 MTLTexture 之封裝。
 public struct SendableTextureBox: @unchecked Sendable {
     public let texture: any MTLTexture
+    // NV12 stores luma in texture and interleaved CbCr here. The frame owns both CV bindings.
+    var chroma: (any MTLTexture)?
+    var yuvCoefficients = SIMD4<Float>.zero
+    var decoderStatus: String?
     // Per-render auxiliary inputs, keyed by effect instance. Never mutate cached boxes.
     var auxiliary: [UUID: [SendableTextureBox]] = [:]
 

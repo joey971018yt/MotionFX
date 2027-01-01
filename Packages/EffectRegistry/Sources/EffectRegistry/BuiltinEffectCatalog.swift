@@ -674,6 +674,27 @@ public enum BuiltinEffectCatalog {
     private static let blend = scalar("blend", "效果混合", 100, 0...100, "%")
     private static let seed = scalar("seed", "隨機種子", 7, 0...9999)
     private static let creativeEffects: [EffectDescriptor] = [
+        EffectDescriptor(id: "distort.kaleidoscope", category: .distort, displayName: "萬花筒",
+            searchAliases: ["CC Kaleida", "Kaleidoscope", "鏡面拼花"],
+            parameters: [center, scalar("segments", "扇區數", 6, 2...24), scalar("angle", "旋轉", 0, -720...720, "°"),
+                         scalar("zoom", "圖案縮放", 100, 10...400, "%"), edgeMode, blend]),
+        EffectDescriptor(id: "distort.mirror", category: .distort, displayName: "鏡像反射",
+            searchAliases: ["Mirror", "對稱"], parameters: [center, scalar("angle", "反射角度", 0, -360...360, "°"), edgeMode, blend]),
+        EffectDescriptor(id: "distort.vortex", category: .distort, displayName: "漩渦扭轉",
+            searchAliases: ["S_WarpVortex", "Twirl", "旋渦"],
+            parameters: [center, scalar("angle", "扭轉角度", 180, -1440...1440, "°"),
+                         scalar("radius", "半徑", 65, 1...200, "%"), edgeMode, blend]),
+        EffectDescriptor(id: "stylize.emboss", category: .stylize, displayName: "浮雕",
+            searchAliases: ["S_Emboss", "Relief"], parameters: [scalar("angle", "光源方向", 135, -360...360, "°"),
+                scalar("width", "浮雕寬度", 2, 0.5...30, "px"), scalar("strength", "深度", 2, 0...10), blend]),
+        EffectDescriptor(id: "stylize.posterize", category: .stylize, displayName: "色階分離",
+            searchAliases: ["BCC Posterize", "色調分離", "海報化"],
+            parameters: [scalar("levels", "每通道色階", 5, 2...64), blend]),
+        EffectDescriptor(id: "stylize.glow_edges", category: .stylize, displayName: "霓虹描邊",
+            searchAliases: ["S_GlowEdges", "Neon", "發光邊緣"], parameters: [
+                color("tint", "光色", RGBA(r: 0.18, g: 0.82, b: 1)),
+                scalar("width", "描邊寬度", 2, 0.5...20, "px"), scalar("strength", "亮度", 2, 0...10),
+                scalar("original", "保留原圖", 20, 0...100, "%"), blend]),
         EffectDescriptor(
             id: "distort.wave_warp", category: .distort, displayName: "波形變形",
             searchAliases: ["Wave Warp", "波浪", "水波"], milestone: "M5",

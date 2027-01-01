@@ -15,6 +15,7 @@ public actor RenderActor {
     private let library: any MTLLibrary
     private let texturePool: TexturePool
     // Frame-local working set, excluding media, cached masks and drawable.
+    private(set) var previewGPUSeconds = 0.0
     private(set) var lastWorkingTextureBytes = 0
     private let kernelRegistry: MetalEffectKernelRegistry
     private let fsr1Upscaler: FSR1Upscaler?
@@ -96,6 +97,7 @@ public actor RenderActor {
         lutTextures: [String: SendableTextureBox] = [:],
         lutDomains: [String: LUTDomain] = [:],
         showTransparency: Bool = false,
+        playing: Bool = false,
         sample: CanvasSampleRequest? = nil
     ) async throws {
         let destTex = destination.texture
@@ -128,7 +130,10 @@ public actor RenderActor {
             lutTextures: lutTextures,
             lutDomains: lutDomains
         )
-        if !snapshot.isExporting { ctx.sampleRequest = sample }
+        if !snapshot.isExporting {
+            ctx.sampleRequest = sample
+            ctx.interactivePlayback = playing && sample == nil
+        }
         var transientMaskTextures: [SendableTextureBox] = []
 
         let canvas = try renderComposition(
@@ -220,16 +225,17 @@ public actor RenderActor {
         }
         // The viewport holds its in-flight flag until the GPU has actually finished.
         // Suspend the caller without blocking the main thread or the render actor.
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+        let gpuSeconds = try await withCheckedThrowingContinuation { (done: CheckedContinuation<Double, Error>) in
             commandBuffer.addCompletedHandler { buffer in
                 if buffer.status == .completed {
-                    done.resume()
+                    done.resume(returning: max(0, buffer.gpuEndTime - buffer.gpuStartTime))
                 } else {
                     done.resume(throwing: buffer.error ?? UpscalerError.pipelineUnavailable("Metal command buffer"))
                 }
             }
             commandBuffer.commit()
         }
+        if !snapshot.isExporting { previewGPUSeconds = gpuSeconds }
     }
 
     public func purgeCaches() {
@@ -359,8 +365,9 @@ public actor RenderActor {
                 logicalWidth = max(1, childComp.width)
                 logicalHeight = max(1, childComp.height)
             } else {
-                guard let provided = sourceTextures[layer.id]?.texture else { continue }
-                rawSource = provided
+                guard let source = sourceTextures[layer.id] else { continue }
+                let provided = source.texture
+                rawSource = try kernelRegistry.linearSource(source,scale: min(1,scale),context: &context)
                 // Baked and live interpolation textures can have different dimensions
                 // from the source. Keep geometry in the selection overlay's coordinates.
                 if case let .video(assetID, _) = layer.payload,
@@ -376,7 +383,7 @@ public actor RenderActor {
             var processed = try applyEffectStack(
                 layer, at: localTime, input: rawSource, width: logicalWidth, height: logicalHeight,
                 scale: scale, context: &context, retained: &transientMaskTextures,
-                auxiliary: sourceTextures[layer.id]?.auxiliary ?? [:]
+                nativeYUV: sourceTextures[layer.id]?.chroma != nil, auxiliary: sourceTextures[layer.id]?.auxiliary ?? [:]
             )
 
             if let maskTex = try maskTexture(layer.masks, width: logicalWidth, height: logicalHeight,
@@ -439,7 +446,7 @@ public actor RenderActor {
         _ layer: Layer, at localTime: RationalTime, input: any MTLTexture,
         width: Int, height: Int, scale: Double,
         context: inout RenderContext, retained: inout [SendableTextureBox],
-        transitionSource: (any MTLTexture)? = nil, auxiliary: [UUID: [SendableTextureBox]] = [:]
+        transitionSource: (any MTLTexture)? = nil, nativeYUV: Bool = false, auxiliary: [UUID: [SendableTextureBox]] = [:]
     ) throws -> any MTLTexture {
         let stackMark = context.borrowedTextures.count
         var current = input
@@ -448,12 +455,12 @@ public actor RenderActor {
         let rawMedia = layer.type == .video || layer.type == .image
         let shrink = rawMedia && transitionSource == nil && !context.isExporting && scale < 1 &&
             layer.effects.contains { $0.isEnabled && $0.effectOpacity.evaluate(at: localTime) > 0 }
-        if shrink {
+        if shrink && !nativeYUV {
             current = try context.borrowTexture(width: max(1, Int((Double(input.width)*scale).rounded())),
                                                 height: max(1, Int((Double(input.height)*scale).rounded())))
             try kernelRegistry.encodeIdentityResample(context: context, input: input, output: current)
         }
-        let scaled = shrink || layer.type == .adjustment || layer.type == .precomp || transitionSource != nil
+        let scaled = nativeYUV || shrink || layer.type == .adjustment || layer.type == .precomp || transitionSource != nil
         let pixelScale = scaled && !context.isExporting ? scale : 1
         let frameStep = RationalTime.fromSeconds(1.0 / max(context.fps, 1.0))
         let prevTime = localTime - frameStep
@@ -477,7 +484,22 @@ public actor RenderActor {
                 continue
             }
             let evaluated = Self.scaledParams(EffectRegistry.shared.evaluate(instance: fx, at: localTime), pixelScale)
-            let prevEvaluated = Self.scaledParams(EffectRegistry.shared.evaluate(instance: fx, at: prevTime), pixelScale)
+            if context.interactivePlayback && fx.effectID == "fx.color_wheels",
+               evaluated.double("saturation") == 1,
+               ["lift", "gamma", "gain"].allSatisfy({ evaluated.values[$0] == .vec3(.zero) }) {
+                continue
+            }
+            // The visible endpoint of a single-layer transition is the unchanged input.
+            if fx.effectID.hasPrefix("transition.") {
+                let mode = evaluated.string("mode")
+                let progress = evaluated.double("progress")
+                if (mode == "進場" && progress >= 100) || (mode == "出場" && progress <= 0) { continue }
+            }
+            // Only motion-dependent kernels consume a second evaluation.
+            let needsHistory = fx.effectID == "distort.transform" || fx.effectID == "fx.motion_curve_blur"
+                || fx.effectID.hasPrefix("transition.")
+            let prevEvaluated = needsHistory
+                ? Self.scaledParams(EffectRegistry.shared.evaluate(instance: fx, at: prevTime), pixelScale) : nil
             let next = try context.borrowTexture(width: current.width, height: current.height)
             let handled = try kernelRegistry.applyEffect(
                 context: &context,

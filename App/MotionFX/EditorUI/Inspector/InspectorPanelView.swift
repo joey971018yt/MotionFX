@@ -1567,13 +1567,16 @@ private struct InspectorEffectsTabView: View {
     @State private var effectSearchQuery: String = ""
     @State private var selectedCategory: EffectCategory?
     @State private var showEffectPicker: Bool = false
-    @State private var expandedEffectIDs: Set<UUID> = []
+    @State private var stackExpansion = EffectStackExpansion()
 
     @State private var catalogExpansion = EffectCatalogExpansion()
+    @State private var pluginMode = false
+    @State private var pluginExpansion = EffectGroupExpansion<EffectFamily>()
 
     private var categorySelection: Binding<EffectCategory?> {
         Binding(get: { selectedCategory }, set: { category in
             selectedCategory = category
+            pluginMode = false
             showEffectPicker = true
         })
     }
@@ -1584,6 +1587,9 @@ private struct InspectorEffectsTabView: View {
                 return EffectInstance(effectID: $0.id).canAttachSource(to: store.selectedLayer)
             }
             return $0.category != .transition || store.selectedLayer?.canTransition == true
+        }
+        if pluginMode {
+            return base.filter { !EffectRegistry.shared.references(for: $0.id).isEmpty }
         }
         guard let category = selectedCategory else { return base }
         return base.filter { $0.category == category }
@@ -1598,7 +1604,7 @@ private struct InspectorEffectsTabView: View {
             HStack {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("搜尋特效 / 別名 (如 blurmo, glow, 4k)", text: $effectSearchQuery)
+                TextField("搜尋特效、BCC、S_Shake、藍寶石", text: $effectSearchQuery)
                     .textFieldStyle(.plain)
                     .font(.subheadline)
                     .autocorrectionDisabled()
@@ -1617,13 +1623,28 @@ private struct InspectorEffectsTabView: View {
             .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
             .onChange(of: effectSearchQuery) { _, query in
                 catalogExpansion.searchChanged(query)
+                pluginExpansion.searchChanged(query)
                 if !query.isEmpty { showEffectPicker = true }
             }
 
             // 分類篩選膠囊
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    InspectorCategoryChip(selectedCategory: categorySelection, title: "全部", category: nil)
+                    InspectorCategoryChip(selectedCategory: categorySelection, title: "全部", category: nil,
+                                          inactive: pluginMode)
+                    Button {
+                        pluginMode = true
+                        selectedCategory = nil
+                        showEffectPicker = true
+                    } label: {
+                        Text("AE 插件對照")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(Studio.accent.opacity(pluginMode ? 0.35 : 0.12),
+                                        in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(pluginMode ? .isSelected : [])
                     ForEach(EffectCategory.allCases, id: \.self) { cat in
                         InspectorCategoryChip(selectedCategory: categorySelection, title: inspectorCategoryLabel(cat), category: cat)
                     }
@@ -1664,7 +1685,8 @@ private struct InspectorEffectsTabView: View {
                         .padding(.vertical, 12)
                     } else {
                         InspectorEffectCatalog(results: results, grouped: selectedCategory == nil,
-                                               expansion: $catalogExpansion) { desc in
+                                               expansion: $catalogExpansion, pluginMode: pluginMode,
+                                               pluginExpansion: $pluginExpansion, query: effectSearchQuery) { desc in
                             store.addEffect(effectID: desc.id)
                             effectSearchQuery = ""
                             showEffectPicker = false
@@ -1695,7 +1717,7 @@ private struct InspectorEffectsTabView: View {
                     .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
             } else {
                 ForEach(layer.effects) { effect in
-                    InspectorEffectStackCard(store: store, layer: layer, effect: effect, expandedEffectIDs: $expandedEffectIDs)
+                    InspectorEffectStackCard(store: store, layer: layer, effect: effect, stackExpansion: $stackExpansion)
                 }
             }
         }
@@ -1711,21 +1733,13 @@ private struct InspectorEffectsTabView: View {
         }
         .onChange(of: store.selectedEffectID) { _, newID in
             if let newID {
-                expandedEffectIDs.insert(newID)
+                stackExpansion.open(newID)
             }
         }
     }
 
     private func syncExpandedEffects() {
-        if let layer = store.selectedLayer {
-            if let fxID = store.selectedEffectID ?? layer.effects.first?.id {
-                expandedEffectIDs = [fxID]
-            } else {
-                expandedEffectIDs = []
-            }
-        } else {
-            expandedEffectIDs = []
-        }
+        stackExpansion.reset(effects: store.selectedLayer?.effects ?? [], selected: store.selectedEffectID)
     }
 }
 
@@ -1734,13 +1748,12 @@ private struct InspectorEffectStackCard: View {
     let store: EditorStore
     let layer: Layer
     let effect: EffectInstance
-    @Binding var expandedEffectIDs: Set<UUID>
+    @Binding var stackExpansion: EffectStackExpansion
 
     var body: some View {
     let descriptor = EffectRegistry.shared.descriptor(for: effect.effectID)
-    let isExpanded = expandedEffectIDs.contains(effect.id)
-        || store.selectedEffectID == effect.id
-        || layer.effects.count == 1
+    // Selection opens the card once in onChange. A manual collapse always wins.
+    let isExpanded = stackExpansion.isExpanded(effect.id)
     let animatedParamCount = effect.parameters.values.filter { !$0.keyframes.isEmpty }.count
     let stackIndex = layer.effects.firstIndex(where: { $0.id == effect.id }) ?? 0
     let canMoveUp = stackIndex > 0 && !layer.effects[stackIndex-1].usesSourceFrames && !effect.usesSourceFrames
@@ -1779,14 +1792,14 @@ private struct InspectorEffectStackCard: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                toggleEffectExpanded(effect.id, layerEffectsCount: layer.effects.count)
+                toggleEffectExpanded(effect.id)
             }
 
             Spacer(minLength: 2)
 
             // 直接刪除特效按鈕（醒目紅色垃圾桶，支援 Undo 復原）
             Button {
-                expandedEffectIDs.remove(effect.id)
+                stackExpansion.close(effect.id)
                 store.removeEffect(layerID: layer.id, effectID: effect.id)
             } label: {
                 Image(systemName: "trash")
@@ -1836,7 +1849,7 @@ private struct InspectorEffectStackCard: View {
                 Divider()
 
                 Button(role: .destructive) {
-                    expandedEffectIDs.remove(effect.id)
+                    stackExpansion.close(effect.id)
                     store.removeEffect(layerID: layer.id, effectID: effect.id)
                 } label: {
                     Label("刪除特效", systemImage: "trash")
@@ -1859,12 +1872,12 @@ private struct InspectorEffectStackCard: View {
             .accessibilityLabel("更多特效操作")
 
             Button {
-                toggleEffectExpanded(effect.id, layerEffectsCount: layer.effects.count)
+                toggleEffectExpanded(effect.id)
             } label: {
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.secondary)
-                    .frame(width: 28, height: 30)
+                    .frame(width: 40, height: 40)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1911,17 +1924,12 @@ private struct InspectorEffectStackCard: View {
     )
     }
 
-    private func toggleEffectExpanded(_ effectID: UUID, layerEffectsCount: Int) {
-        if expandedEffectIDs.contains(effectID) {
-            expandedEffectIDs.remove(effectID)
-            if store.selectedEffectID == effectID {
-                store.selectedEffectID = nil
-            }
-        } else {
-            expandedEffectIDs.insert(effectID)
+    private func toggleEffectExpanded(_ effectID: UUID) {
+        if stackExpansion.toggle(effectID) {
             store.selectedEffectID = effectID
+        } else if store.selectedEffectID == effectID {
+            store.selectedEffectID = nil
         }
-        _ = layerEffectsCount
     }
 }
 
@@ -3209,35 +3217,41 @@ private struct InspectorEffectCatalog: View {
     let results: [EffectDescriptor]
     let grouped: Bool
     @Binding var expansion: EffectCatalogExpansion
+    let pluginMode: Bool
+    @Binding var pluginExpansion: EffectGroupExpansion<EffectFamily>
+    let query: String
     let add: (EffectDescriptor) -> Void
+
+    private var pluginGroups: [EffectFamily: [EffectDescriptor]] {
+        var groups: [EffectFamily: [EffectDescriptor]] = [:]
+        for item in results {
+            for ref in EffectRegistry.shared.references(for: item.id, query: query) {
+                groups[ref.family, default: []].append(item)
+            }
+        }
+        return groups
+    }
 
     var body: some View {
         LazyVStack(spacing: 6) {
-            if grouped {
+            if pluginMode {
+                Text("依常用插件名稱查找相近的 MotionFX 原生效果。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                let groups = pluginGroups
+                ForEach(EffectFamily.allCases, id: \.self) { family in
+                    if let items = groups[family] {
+                        section(family.rawValue, items, family: family, open: pluginExpansion.isExpanded(family)) {
+                            pluginExpansion.toggle(family)
+                        }
+                    }
+                }
+            } else if grouped {
                 let sections = Dictionary(grouping: results, by: \.category)
                 ForEach(EffectCategory.allCases, id: \.self) { category in
                     if let items = sections[category] {
-                        let open = expansion.isExpanded(category)
-                        Button {
-                            withAnimation(.snappy(duration: 0.18)) { expansion.toggle(category) }
-                        } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.bold()).rotationEffect(.degrees(open ? 90 : 0))
-                                    .foregroundStyle(open ? Studio.accent : Studio.secondary)
-                                Text(inspectorCategoryLabel(category)).font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Text("\(items.count) 項").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 12).frame(minHeight: 44)
-                            .background(open ? Studio.accent.opacity(0.14) : Color.white.opacity(0.06),
-                                        in: RoundedRectangle(cornerRadius: 8))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(open ? "已展開" : "已收合")
-                        if open {
-                            ForEach(items) { row($0).padding(.leading, 14) }
+                        section(inspectorCategoryLabel(category), items, open: expansion.isExpanded(category)) {
+                            expansion.toggle(category)
                         }
                     }
                 }
@@ -3247,18 +3261,48 @@ private struct InspectorEffectCatalog: View {
         }
     }
 
-    private func row(_ desc: EffectDescriptor) -> some View {
-        Button { add(desc) } label: {
+    @ViewBuilder
+    private func section(_ title: String, _ items: [EffectDescriptor], family: EffectFamily? = nil,
+                         open: Bool, toggle: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.18)) { toggle() }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold()).rotationEffect(.degrees(open ? 90 : 0))
+                    .foregroundStyle(open ? Studio.accent : Studio.secondary)
+                Text(title).font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(items.count) 項").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12).frame(minHeight: 44)
+            .background(open ? Studio.accent.opacity(0.14) : Color.white.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "已展開" : "已收合")
+        if open {
+            ForEach(items) { row($0, family: family).padding(.leading, 14) }
+        }
+    }
+
+    private func row(_ desc: EffectDescriptor, family: EffectFamily? = nil) -> some View {
+        let refs = EffectRegistry.shared.references(for: desc.id, query: query)
+        let reference = refs.first { family == nil || $0.family == family }
+        let subtitle = reference.map { family == nil ? "\($0.family.rawValue) · \($0.name)" : $0.name }
+        return Button { add(desc) } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(desc.displayName)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.white)
                         .lineLimit(1)
-                    Text(desc.id)
-                        .font(.system(size: 10, design: .monospaced))
+                    Text(subtitle ?? desc.id)
+                        .font(.caption2)
                         .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
@@ -3281,9 +3325,10 @@ private struct InspectorCategoryChip: View {
     @Binding var selectedCategory: EffectCategory?
     let title: String
     let category: EffectCategory?
+    var inactive = false
 
     var body: some View {
-        let isSelected = selectedCategory == category
+        let isSelected = !inactive && selectedCategory == category
         Button {
             selectedCategory = category
         } label: {

@@ -1119,14 +1119,12 @@ public actor ExportBakeActor {
         videoSettings: [String: Any],
         width: Int,
         height: Int
-    ) throws -> (AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor) {
+    ) throws -> (AVAssetWriterInput, VideoSink) {
         let colors = videoSettings[AVVideoColorPropertiesKey] as? [String: String]
         let hdr = colors?[AVVideoTransferFunctionKey] == AVVideoTransferFunction_ITU_R_2100_HLG
         guard writer.canApply(outputSettings: videoSettings, forMediaType: .video) else {
             throw ExportError.invalidConfiguration("此裝置不支援所選影片格式或尺寸。")
         }
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
-        videoInput.expectsMediaDataInRealTime = false
 
         let pixelBufferAttributes: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA,
@@ -1136,10 +1134,8 @@ public actor ExportBakeActor {
             kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
         ]
 
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-            assetWriterInput: videoInput,
-            sourcePixelBufferAttributes: pixelBufferAttributes
-        )
+        let adaptor = VideoSink(settings: videoSettings, attributes: pixelBufferAttributes)
+        let videoInput = adaptor.input
 
         guard writer.canAdd(videoInput) else {
             throw ExportError.invalidConfiguration("AVAssetWriter 不接受指定的視訊編碼設定。")
@@ -1149,7 +1145,7 @@ public actor ExportBakeActor {
     }
 
     private static func dequeuePixelBuffer(
-        from adaptor: AVAssetWriterInputPixelBufferAdaptor
+        from adaptor: VideoSink
     ) throws -> CVPixelBuffer {
         guard let pool = adaptor.pixelBufferPool else {
             throw ExportError.pixelBufferPoolUnavailable

@@ -30,6 +30,27 @@ private struct RIFERecommendationCard: View {
 public struct ProjectLobbyView: View {
     @Bindable private var store: EditorStore
 
+    @AppStorage(VideoAcceleration.key) private var acceleration = VideoAcceleration.automatic.rawValue
+    @AppStorage(VideoAcceleration.monitorKey) private var monitor = false
+    @AppStorage(VideoAcceleration.prefetchKey) private var readAhead = true
+
+    private var performanceSettings: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("影片與效能", systemImage: "speedometer").font(.headline)
+            Picker("影片編解碼", selection: $acceleration) {
+                ForEach(VideoAcceleration.allCases, id: \.rawValue) { mode in
+                    Text(mode.title).tag(mode.rawValue)
+                }
+            }.pickerStyle(.segmented)
+            Text("適用於 H.264 與 HEVC。裝置或格式不支援指定模式時改由系統處理。軟體編解碼可能增加耗電與發熱。")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("播放時預讀下一幀", isOn: $readAhead)
+            Toggle("顯示效能監視器", isOn: $monitor)
+            Text("顯示播放 FPS、GPU 耗時、記憶體及編解碼狀態。系統自動模式無法確認實際引擎。")
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding().background(.white.opacity(0.06),in: RoundedRectangle(cornerRadius: 12)).padding()
+    }
+
     enum LobbySection: String, CaseIterable, Identifiable {
         case projects = "全部專案"
         case presets = "範本預設"
@@ -139,10 +160,12 @@ public struct ProjectLobbyView: View {
             .sheet(isPresented: $showingModelSheet) {
                 NavigationStack {
                     ScrollView {
+                        performanceSettings
+                        Text("RIFE 模型管理").font(.headline).frame(maxWidth: .infinity,alignment: .leading).padding(.horizontal)
                         rifeModelManagementContent
                     }
                     .background(Studio.base)
-                    .navigationTitle("RIFE 模型管理")
+                    .navigationTitle("設定")
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("完成") { showingModelSheet = false }

@@ -7,11 +7,129 @@ public enum EffectValidationError: Error, Sendable, Equatable {
     case typeMismatch(effectID: String, parameterKey: String, expected: ParameterType)
 }
 
+/// Search references only. Projects always store the native effect ID.
+public enum EffectFamily: String, CaseIterable, Sendable {
+    case continuum = "BCC · Continuum"
+    case sapphire = "Sapphire · 藍寶石"
+    case ae = "After Effects 內建"
+    case revision = "RE:Vision Effects"
+    case magic = "Magic Bullet"
+    case universe = "Universe"
+    case glow = "Deep Glow"
+    case impact = "Film Impact"
+
+    fileprivate var terms: [String] {
+        switch self {
+        case .continuum: ["bcc", "continuum", "borisfx", "borisfxcontinuum", "boriscontinuumcomplete"]
+        case .sapphire: ["sapphire", "藍寶石", "蓝宝石", "borisfx", "borisfxsapphire"]
+        case .ae: ["ae", "aftereffects", "ae內建"]
+        case .revision: ["revision", "revisioneffects"]
+        case .magic: ["magicbullet", "redgiant"]
+        case .universe: ["universe", "redgiant", "uni"]
+        case .glow: ["deepglow"]
+        case .impact: ["filmimpact", "fi"]
+        }
+    }
+}
+
+public struct EffectReference: Sendable {
+    public let family: EffectFamily
+    public let name: String
+    fileprivate let keys: [String]
+
+    fileprivate static func normalize(_ text: String) -> String {
+        text.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    fileprivate init(_ family: EffectFamily, _ name: String, _ desc: EffectDescriptor) {
+        self.family = family
+        self.name = name
+        let title = Self.normalize(name)
+        var short = title
+        if family == .sapphire && name.hasPrefix("S_") { short.removeFirst() }
+        if family == .continuum && title.hasPrefix("bcc") { short.removeFirst(3) }
+        if family == .universe && title.hasPrefix("universe") { short.removeFirst(8) }
+        // Match a family followed by the native title or a localized nickname,
+        // without assigning another family's English plugin names to this group.
+        let localized = desc.searchAliases.filter { alias in
+            alias.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+        }
+        var names = [short, title, Self.normalize(desc.displayName)] + localized.map(Self.normalize)
+        if family == .sapphire {
+            for alias in desc.searchAliases where alias.hasPrefix("S_") {
+                let key = Self.normalize(alias)
+                names += [key, String(key.dropFirst())]
+            }
+        }
+        let variants = Set(names)
+        var terms = [title, short] + family.terms
+        for prefix in family.terms {
+            terms += variants.map { prefix + $0 }
+        }
+        keys = terms
+    }
+
+    fileprivate func score(_ key: String) -> Int {
+        guard !key.isEmpty else { return 0 }
+        if keys.contains(key) { return 94 }
+        if key.count > 1 && keys.contains(where: { $0.hasPrefix(key) }) { return 74 }
+        if key.count > 2 && keys.prefix(2).contains(where: { $0.contains(key) }) { return 59 }
+        return 0
+    }
+
+    // Curated visual counterparts, not a claim of preset or parameter compatibility.
+    private static let names: [EffectFamily: [String: String]] = [
+        .continuum: [
+            "stylize.posterize": "BCC Posterize",
+            "fx.micro_contrast_sharpen": "BCC Unsharp Mask", "fx.color_wheels": "BCC 3 Way Color Grade",
+            "blur.gaussian": "BCC Gaussian Blur", "blur.directional": "BCC Directional Blur",
+            "distort.spherize": "BCC Bulge", "distort.wave_warp": "BCC Wave",
+            "fx.light_sweep": "BCC Light Sweep", "fx.deep_bloom": "BCC Glow",
+            "fx.pro_diffusion": "BCC+ Diffusion", "blur.zoom_radial": "BCC Z-Blur"
+        ],
+        .sapphire: [
+            "distort.vortex": "S_WarpVortex", "stylize.emboss": "S_Emboss", "stylize.glow_edges": "S_GlowEdges",
+            "fx.motion_curve_blur": "S_BlurMoCurves", "fx.multi_octave_shake": "S_Shake",
+            "fx.chromatic_warp": "S_WarpChroma", "fx.prism_glow": "S_Glow / S_UltraGlow",
+            "fx.exposure_flicker": "S_Flicker", "fx.star_glint": "S_Glint",
+            "fx.volumetric_rays": "S_Rays", "fx.crt_scanlines": "S_ScanLines"
+        ],
+        .ae: [
+            "distort.kaleidoscope": "CC Kaleida", "distort.mirror": "Mirror", "distort.vortex": "Twirl",
+            "stylize.emboss": "Emboss", "stylize.posterize": "Posterize",
+            "distort.turbulent_displace": "Turbulent Displace", "distort.motion_tile": "Motion Tile",
+            "distort.optics_compensation": "Optics Compensation", "distort.transform": "Transform",
+            "blur.gaussian": "Gaussian Blur", "blur.directional": "Directional Blur",
+            "blur.zoom_radial": "CC Radial Fast Blur", "blur.unsharp_mask": "Unsharp Mask",
+            "color.exposure": "Exposure", "color.hsl": "Hue/Saturation", "color.levels": "Levels",
+            "color.tint": "Tint", "color.tritone": "Tritone", "stylize.invert": "Invert",
+            "generate.fill": "Fill", "distort.wave_warp": "Wave Warp", "distort.spherize": "Bulge",
+            "stylize.mosaic": "Mosaic", "stylize.find_edges": "Find Edges", "stylize.threshold": "Threshold",
+            "key.chroma": "Keylight", "key.color_mask": "Color Range", "key.luma": "Luma Key",
+            "fx.echo": "Echo", "fx.light_sweep": "CC Light Sweep", "fx.text_animator": "Text Animator"
+        ],
+        .revision: ["fx.pixel_motion_blur": "ReelSmart Motion Blur (RSMB)", "time.optical_flow_retime": "Twixtor"],
+        .magic: ["fx.color_wheels": "Magic Bullet Looks", "fx.film_halation": "Halation"],
+        .universe: ["fx.digital_glitch": "Universe Glitch", "fx.vhs_tape": "Universe VHS"],
+        .glow: ["fx.deep_bloom": "Deep Glow"]
+    ]
+
+    fileprivate static func references(_ desc: EffectDescriptor) -> [Self] {
+        EffectFamily.allCases.compactMap { family in
+            if family == .impact, desc.searchAliases.contains("Film Impact"), let name = desc.searchAliases.first {
+                return Self(family, name, desc)
+            }
+            return names[family]?[desc.id].map { Self(family, $0, desc) }
+        }
+    }
+}
+
 /// 插件式特效註冊表（Sendable，支援 ID 查詢、別名搜尋與實例驗證）。
 public struct EffectRegistry: Sendable {
     public static let shared = EffectRegistry(descriptors: BuiltinEffectCatalog.all)
 
     public let allDescriptors: [EffectDescriptor]
+    private let referencesByID: [String: [EffectReference]]
     private let descriptorsByID: [String: EffectDescriptor]
 
     public init(descriptors: [EffectDescriptor]) {
@@ -22,6 +140,15 @@ public struct EffectRegistry: Sendable {
             map[descriptor.id] = descriptor
         }
         self.descriptorsByID = map
+        self.referencesByID = map.mapValues(EffectReference.references)
+    }
+
+    public func references(for id: String, query: String = "") -> [EffectReference] {
+        let refs = referencesByID[id] ?? []
+        let key = EffectReference.normalize(query)
+        if key.isEmpty { return refs }
+        let matches = refs.filter { $0.score(key) > 0 }
+        return matches.isEmpty ? refs : matches
     }
 
     public func descriptor(for id: String) -> EffectDescriptor? {
@@ -37,8 +164,9 @@ public struct EffectRegistry: Sendable {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return allDescriptors }
 
+        let key = EffectReference.normalize(trimmed)
         let scored: [(descriptor: EffectDescriptor, score: Int)] = allDescriptors.compactMap { desc in
-            var bestScore = 0
+            var bestScore = referencesByID[desc.id]?.map { $0.score(key) }.max() ?? 0
             let name = desc.displayName.lowercased()
             let id = desc.id.lowercased()
 
@@ -122,10 +250,35 @@ public struct EffectRegistry: Sendable {
     }
 }
 
+/// The stack opens the selected item initially, then follows explicit taps even for a single effect.
+public struct EffectStackExpansion {
+    private var opened = Set<UUID>()
+    public init() {}
+
+    public mutating func reset(effects: [EffectInstance], selected: UUID?) {
+        opened.removeAll()
+        if let selected, effects.contains(where: { $0.id == selected }) {
+            opened.insert(selected)
+        } else if let first = effects.first {
+            opened.insert(first.id)
+        }
+    }
+
+    public func isExpanded(_ id: UUID) -> Bool { opened.contains(id) }
+    public mutating func open(_ id: UUID) { opened.insert(id) }
+    public mutating func close(_ id: UUID) { opened.remove(id) }
+    public mutating func toggle(_ id: UUID) -> Bool {
+        opened.formSymmetricDifference([id])
+        return opened.contains(id)
+    }
+}
+
 /// Search temporarily opens matching sections without overwriting manual expansion.
-public struct EffectCatalogExpansion {
-    private var expanded = Set<EffectCategory>()
-    private var collapsedMatches = Set<EffectCategory>()
+public typealias EffectCatalogExpansion = EffectGroupExpansion<EffectCategory>
+
+public struct EffectGroupExpansion<Group: Hashable> {
+    private var expanded = Set<Group>()
+    private var collapsedMatches = Set<Group>()
     private var searching = false
 
     public init() {}
@@ -135,11 +288,11 @@ public struct EffectCatalogExpansion {
         collapsedMatches.removeAll()
     }
 
-    public func isExpanded(_ category: EffectCategory) -> Bool {
+    public func isExpanded(_ category: Group) -> Bool {
         searching ? !collapsedMatches.contains(category) : expanded.contains(category)
     }
 
-    public mutating func toggle(_ category: EffectCategory) {
+    public mutating func toggle(_ category: Group) {
         if searching { collapsedMatches.formSymmetricDifference([category]) }
         else { expanded.formSymmetricDifference([category]) }
     }

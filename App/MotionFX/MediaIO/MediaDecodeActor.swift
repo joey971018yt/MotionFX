@@ -1,4 +1,8 @@
 import Foundation
+import CoreImage
+#if os(iOS)
+import os
+#endif
 import CurveMath
 import EditorCore
 import PresetArchive
@@ -105,6 +109,9 @@ public actor MediaDecodeActor {
     private final class CachedFrame {
         let key: FrameCacheKey
         /// 必須保留 CVMetalTexture 強參考，否則底層 IOSurface 紋理可能提前失效。
+        var chromaBinding: CVMetalTexture?
+        var coefficients = SIMD4<Float>.zero
+        var decoderStatus = "系統自動"
         let cvTexture: CVMetalTexture
         let pixelBuffer: CVPixelBuffer
         let texture: any MTLTexture
@@ -129,6 +136,10 @@ public actor MediaDecodeActor {
         let url: URL
         let asset: AVURLAsset
         var hdr = false
+        var nativeFormat: CMFormatDescription?
+        var decoder: PreferredDecoder?
+        var systemFallback = false
+        var preferBGRA = false
         var videoTrack: AVAssetTrack?
         var videoBounds: ClosedRange<Double>?
         var durationSeconds: Double?
@@ -163,6 +174,9 @@ public actor MediaDecodeActor {
     private let maxCachedFrames: Int
     private let maxCachedBytes: Int64
 
+    private var mode = VideoAcceleration.current
+    private var prefetch: [UUID: Task<Void,Never>] = [:]
+    private var lastRequest: [UUID: Double] = [:]
     private var previewBusy = false
     private var previewBudget = PreviewBudget()
     private var frameCache: [FrameCacheKey: CachedFrame] = [:]
@@ -276,7 +290,9 @@ public actor MediaDecodeActor {
                 let virtualID = Self.virtualBakedAssetID(assetID: assetID, cacheKey: key)
                 rawToBakedAssetIDs[assetID, default: []].insert(virtualID)
                 do {
-                    return try await decodeTexture(assetID: virtualID, url: cachedURL, at: bakedTime)
+                    let result = try await decodeTexture(assetID: virtualID, url: cachedURL, at: bakedTime)
+                    if let playbackFPS { scheduleReadAhead(virtualID, url: cachedURL, time: bakedTime, fps: playbackFPS) }
+                    return result
                 } catch MediaDecodeError.cancelled {
                     throw MediaDecodeError.cancelled
                 } catch is CancellationError {
@@ -314,7 +330,40 @@ public actor MediaDecodeActor {
         }
         try ensureActive(assetID: assetID, token: token)
         let sourceTime = RationalTime.fromSeconds(sample.nearestSourceTime(fps: sourceFPS))
-        return try await decodeTexture(assetID: assetID, url: url, at: sourceTime)
+        let result = try await decodeTexture(assetID: assetID, url: url, at: sourceTime)
+        if let playbackFPS, !layer.effects.contains(where: { $0.isEnabled && $0.effectID == "fx.echo" }) {
+            let nextTime = compositionTime + .fromSeconds(1 / max(1, playbackFPS))
+            if layer.isActive(at: nextTime) {
+                let next = TimeRemapResolver.sampleRequest(for: layer, at: nextTime, sourceFPS: sourceFPS,
+                    sourceDuration: resolvedDuration).nearestSourceTime(fps: sourceFPS)
+                scheduleReadAhead(assetID, url: url, time: sourceTime, fps: sourceFPS, next: next)
+            }
+        }
+        return result
+    }
+
+    func stopReadAhead() {
+        for job in prefetch.values { job.cancel() }
+        prefetch.removeAll()
+        lastRequest.removeAll()
+    }
+
+    private func scheduleReadAhead(_ id: UUID, url: URL, time: RationalTime, fps: Double, next: Double? = nil) {
+        prefetch.removeValue(forKey: id)?.cancel()
+        let previous = lastRequest.updateValue(time.seconds, forKey: id)
+        let target = next ?? time.seconds + 1/max(1,fps)
+        guard let previous, abs(previous-time.seconds) < 0.2, target.isFinite, target >= 0,
+              abs(target-time.seconds) < 0.15, abs(target-time.seconds) > 0.001,
+              (UserDefaults.standard.object(forKey: VideoAcceleration.prefetchKey) as? Bool) != false,
+              ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue,
+              frameCache[FrameCacheKey(assetID: id,bucket: Self.quantize(seconds: target))] == nil else { return }
+        #if os(iOS)
+        guard os_proc_available_memory() > 400 * 1024 * 1024 else { return }
+        #endif
+        prefetch[id] = Task(priority: .utility) { [weak self] in
+            guard !Task.isCancelled else { return }
+            _ = try? await self?.decodeTexture(assetID: id,url: url,at: .fromSeconds(target))
+        }
     }
 
     /// At most one prediction in flight. The playback deadline releases the
@@ -374,7 +423,13 @@ public actor MediaDecodeActor {
     ) async throws -> SendableTextureBox {
         let cachedFrame = try await fetchOrDecodeFrame(assetID: assetID, url: url, at: time)
         // A cache eviction or memory warning can occur between decode and GPU completion.
-        return SendableTextureBox(cachedFrame.texture, retaining: cachedFrame)
+        var box = SendableTextureBox(cachedFrame.texture, retaining: cachedFrame)
+        if let uv = cachedFrame.chromaBinding {
+            box.chroma = CVMetalTextureGetTexture(uv)
+            box.yuvCoefficients = cachedFrame.coefficients
+        }
+        box.decoderStatus = cachedFrame.decoderStatus
+        return box
     }
 
     /// 解碼指定時間點的 `CVPixelBuffer`（共用心臟 LRU 快取，供 RIFE / FrameBlend 補幀使用）。
@@ -384,17 +439,33 @@ public actor MediaDecodeActor {
         at time: RationalTime
     ) async throws -> SendablePixelBufferBox {
         let cachedFrame = try await fetchOrDecodeFrame(assetID: assetID, url: url, at: time)
+        if cachedFrame.chromaBinding != nil {
+            return SendablePixelBufferBox(try Self.bgra(cachedFrame.pixelBuffer))
+        }
         return SendablePixelBufferBox(cachedFrame.pixelBuffer)
+    }
+
+    private static func bgra(_ pixel: CVPixelBuffer) throws -> CVPixelBuffer {
+        let dest = try HDRFrames.allocate(CVPixelBufferGetWidth(pixel), CVPixelBufferGetHeight(pixel), proxy: true)
+        let image = CIImage(cvPixelBuffer: pixel)
+        HDRFrames.context.render(image, to: dest, bounds: image.extent, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        return dest
     }
 
     /// 取消指定素材（含其衍生預烘焙快取）所有尚未完成的解碼請求。
     public func cancelPending(for assetID: UUID) {
+        prefetch.removeValue(forKey: assetID)?.cancel()
+        lastRequest[assetID] = nil
+        assets[assetID]?.decoder = nil
         generations[assetID, default: 0] &+= 1
         if let session = readers.removeValue(forKey: assetID) {
             session.cancel()
         }
         if let virtualIDs = rawToBakedAssetIDs[assetID] {
             for virtualID in virtualIDs {
+                prefetch.removeValue(forKey: virtualID)?.cancel()
+                lastRequest[virtualID] = nil
+                assets[virtualID]?.decoder = nil
                 generations[virtualID, default: 0] &+= 1
                 if let session = readers.removeValue(forKey: virtualID) {
                     session.cancel()
@@ -416,6 +487,8 @@ public actor MediaDecodeActor {
 
     // Do not cancel readers shared with an active export on a preview memory warning.
     public func trimFrameCache() {
+        stopReadAhead()
+        for entry in assets.values { entry.decoder = nil }
         frameCache.removeAll()
         lruOrder.removeAll()
         cachedBytes = 0
@@ -432,6 +505,8 @@ public actor MediaDecodeActor {
         let token = generations[assetID, default: 0]
         try ensureActive(assetID: assetID, token: token)
 
+        let setting = VideoAcceleration.current
+        if mode != setting { purgeCaches(); mode = setting }
         let entry = assetEntry(for: assetID, url: url)
         let track = try await loadVideoTrack(for: entry, assetID: assetID, token: token)
         let durationSeconds = try await loadDurationSeconds(for: entry, assetID: assetID, token: token)
@@ -451,21 +526,46 @@ public actor MediaDecodeActor {
             return hit
         }
 
-        let sampleBuffer = try nextSampleBuffer(
-            assetID: assetID,
-            asset: entry.asset,
-            track: track,
-            targetSeconds: safeTargetSeconds,
-            durationSeconds: durationSeconds
-        )
-        try ensureActive(assetID: assetID, token: token)
-
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-            throw MediaDecodeError.frameNotFound(seconds: safeTargetSeconds)
+        var decoded: CVPixelBuffer?
+        var status = mode == .automatic ? "系統自動" : "系統回退"
+        if mode != .automatic, !entry.systemFallback, let format = entry.nativeFormat {
+            if let old = entry.decoder, safeTargetSeconds <= old.last + 0.001 || safeTargetSeconds - old.last > Self.maxSequentialJumpSeconds {
+                entry.decoder = nil
+            }
+            if entry.decoder == nil {
+                entry.decoder = PreferredDecoder(asset: entry.asset, track: track, format: format,
+                    start: safeTargetSeconds, mode: mode, pixelFormat: Self.pixelFormat(entry))
+            }
+            decoded = entry.decoder?.frame(at: safeTargetSeconds)
+            try ensureActive(assetID: assetID, token: token)
+            if decoded != nil { status = entry.decoder?.status ?? "未回報" }
+            else { entry.decoder = nil; entry.systemFallback = true }
         }
-
+        func systemFrame() throws -> CVPixelBuffer {
+            let sample = try nextSampleBuffer(assetID: assetID, asset: entry.asset, track: track,
+                targetSeconds: safeTargetSeconds, durationSeconds: durationSeconds)
+            guard let image = CMSampleBufferGetImageBuffer(sample) else {
+                throw MediaDecodeError.frameNotFound(seconds: safeTargetSeconds)
+            }
+            return image
+        }
+        if decoded == nil {
+            do { decoded = try systemFrame() }
+            catch where !entry.hdr && !entry.preferBGRA && entry.nativeFormat != nil {
+                entry.preferBGRA = true
+                readers.removeValue(forKey: assetID)?.cancel()
+                decoded = try systemFrame()
+            }
+        }
+        try ensureActive(assetID: assetID, token: token)
+        guard let pixelBuffer = decoded else { throw MediaDecodeError.frameNotFound(seconds: safeTargetSeconds) }
         let working = entry.hdr ? try HDRFrames.convert(pixelBuffer) : pixelBuffer
-        let cachedFrame = try makeZeroCopyTexture(from: working, key: key)
+        let cachedFrame: CachedFrame
+        do { cachedFrame = try makeZeroCopyTexture(from: working, key: key) }
+        catch where CVPixelBufferGetPlaneCount(working) == 2 {
+            cachedFrame = try makeZeroCopyTexture(from: Self.bgra(working), key: key)
+        }
+        cachedFrame.decoderStatus = status
         storeInCache(cachedFrame)
         return cachedFrame
     }
@@ -497,6 +597,10 @@ public actor MediaDecodeActor {
         }
         try ensureActive(assetID: assetID, token: token)
         if let formats = try? await first.load(.formatDescriptions) {
+            if formats.count == 1, let format = formats.first,
+               [kCMVideoCodecType_H264, kCMVideoCodecType_HEVC].contains(CMFormatDescriptionGetMediaSubType(format)) {
+                entry.nativeFormat = format
+            }
             entry.hdr = formats.contains { format in
                 let value = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
                 return value == kCVImageBufferTransferFunction_ITU_R_2100_HLG as String ||
@@ -633,6 +737,12 @@ public actor MediaDecodeActor {
         throw MediaDecodeError.readerCreationFailed(errMsg)
     }
 
+    private static func pixelFormat(_ entry: AssetEntry) -> OSType {
+        if entry.hdr { return kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange }
+        return entry.nativeFormat != nil && !entry.preferBGRA
+            ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA
+    }
+
     private func createReaderSession(
         asset: AVURLAsset,
         track: AVAssetTrack,
@@ -655,9 +765,9 @@ public actor MediaDecodeActor {
             reader.timeRange = CMTimeRange(start: startTime, duration: .positiveInfinity)
         }
 
-        let hdr = assets.values.contains { $0.asset === asset && $0.hdr }
+        let format = assets.values.first { $0.asset === asset }.map(Self.pixelFormat) ?? kCVPixelFormatType_32BGRA
         let outputSettings: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: format,
             kCVPixelBufferMetalCompatibilityKey as String: true,
             kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
         ]
@@ -685,6 +795,30 @@ public actor MediaDecodeActor {
         }
 
         let pixelFormatType = CVPixelBufferGetPixelFormatType(pixelBuffer)
+        if pixelFormatType == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+            pixelFormatType == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange {
+            func plane(_ index: Int, _ format: MTLPixelFormat) throws -> CVMetalTexture {
+                var result: CVMetalTexture?
+                guard CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, pixelBuffer, nil, format,
+                    CVPixelBufferGetWidthOfPlane(pixelBuffer,index), CVPixelBufferGetHeightOfPlane(pixelBuffer,index),
+                    index, &result) == kCVReturnSuccess, let result, CVMetalTextureGetTexture(result) != nil else {
+                    throw MediaDecodeError.textureConversionFailed
+                }
+                return result
+            }
+            let y = try plane(0,.r8Unorm), uv = try plane(1,.rg8Unorm)
+            guard let texture = CVMetalTextureGetTexture(y) else { throw MediaDecodeError.textureConversionFailed }
+            let frame = CachedFrame(key: key,cvTexture: y,pixelBuffer: pixelBuffer,texture: texture,
+                                    byteSize: Int64(CVPixelBufferGetDataSize(pixelBuffer)))
+            frame.chromaBinding = uv
+            let matrix = CVBufferCopyAttachment(pixelBuffer,kCVImageBufferYCbCrMatrixKey,nil) as? String
+            let sd = matrix == kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String || (matrix == nil && height <= 576)
+            let wide = matrix == kCVImageBufferYCbCrMatrix_ITU_R_2020 as String
+            frame.coefficients = SIMD4(sd ? 0.299 : (wide ? 0.2627 : 0.2126),
+                                       sd ? 0.114 : (wide ? 0.0593 : 0.0722),
+                                       pixelFormatType == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ? 1 : 0, 0)
+            return frame
+        }
         let metalFormat: MTLPixelFormat
         let bytesPerPixel: Int64
         switch pixelFormatType {
@@ -739,6 +873,14 @@ public actor MediaDecodeActor {
             }
         }
 
+        // Avoid holding an entire decoder pool of IOSurfaces during playback.
+        if entry.chromaBinding != nil {
+            let keys = lruOrder.filter { $0.assetID == entry.key.assetID }
+            for key in keys.dropLast(7) {
+                if let removed = frameCache.removeValue(forKey: key) { cachedBytes -= removed.byteSize }
+                lruOrder.removeAll { $0 == key }
+            }
+        }
         frameCache[entry.key] = entry
         lruOrder.append(entry.key)
         cachedBytes += entry.byteSize

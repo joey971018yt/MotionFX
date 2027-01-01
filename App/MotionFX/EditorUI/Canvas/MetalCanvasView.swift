@@ -83,6 +83,7 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
             context.coordinator.pendingReset = true
         }
         if context.coordinator.playing != playing {
+            if !playing { Task { [mediaDecoder] in await mediaDecoder?.stopReadAhead() } }
             context.coordinator.playing = playing
             context.coordinator.pendingReset = true
         }
@@ -309,6 +310,10 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                     return
                 }
                 do {
+                    let monitor = UserDefaults.standard.bool(forKey: VideoAcceleration.monitorKey)
+                    if monitor, let drawable = target.presentationDrawable {
+                        drawable.addPresentedHandler { MediaMetrics.shared.presented($0.presentedTime) }
+                    }
                     try await actor.render(
                         snapshot: frameSnapshot,
                         sourceTextures: sourceTextures,
@@ -318,8 +323,13 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
                         colorSpace: colorSpace,
                         allCompositions: frameCompositions,
                         lutTextures: lutTextures,
-                        lutDomains: lutDomains, showTransparency: showChecker, sample: sampleRequest
+                        lutDomains: lutDomains, showTransparency: showChecker, playing: playing, sample: sampleRequest
                     )
+                    if monitor {
+                        let gpu = await actor.previewGPUSeconds
+                        let cached = await decoder?.currentCachedByteSize ?? 0
+                        MediaMetrics.shared.rendered(gpu, sources: sourceTextures, cached: cached)
+                    }
                     guard self?.surfaceRevision == revision else { return }
                     self?.pausedRetries = 0
                     self?.lastRenderedSnapshot = frameSnapshot
@@ -443,10 +453,27 @@ private struct MetalViewportRepresentable: UIViewRepresentable {
 }
 #endif
 
+private struct PreviewPerformanceHUD: View {
+    let playing: Bool
+    @State private var report = ""
+    var body: some View {
+        Text(report).font(.caption2.monospacedDigit()).foregroundStyle(.white)
+            .padding(8).background(.black.opacity(0.76),in: RoundedRectangle(cornerRadius: 8))
+            .allowsHitTesting(false)
+            .task(id: playing) {
+                while !Task.isCancelled {
+                    report = MediaMetrics.shared.report(now: CACurrentMediaTime(), playing: playing)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+    }
+}
+
 /// Metal 預覽畫布：每幀透過 MediaDecodeActor 與 LayerTextureGenerator 產生真實圖層紋理送入 RenderActor，支援雙指縮放／平移與 Before/After 分割對比。
 public struct MetalCanvasView: View {
     @Bindable private var store: EditorStore
 
+    @AppStorage(VideoAcceleration.monitorKey) private var monitor = false
     @State private var zoomScale: CGFloat = 1.0
     @State private var lastZoomScale: CGFloat = 1.0
     @State private var panOffset: CGSize = .zero
@@ -596,6 +623,9 @@ public struct MetalCanvasView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
+            .overlay(alignment: .bottomLeading) {
+                if monitor { PreviewPerformanceHUD(playing: store.isPlaying).padding(10) }
+            }
             .onChange(of: store.playheadTime) { _, newValue in
                 lastSeekTime = newValue
             }

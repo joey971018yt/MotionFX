@@ -1527,6 +1527,9 @@ private struct ExportSheetView: View {
 
                 if store.isExporting {
                     Section("匯出進度") {
+                        if UserDefaults.standard.bool(forKey: VideoAcceleration.monitorKey) {
+                            Text("影片編碼 · " + MediaMetrics.shared.encoder).font(.caption.monospacedDigit())
+                        }
                         ProgressView(value: store.exportProgress)
                             .tint(Studio.accent)
                         HStack {

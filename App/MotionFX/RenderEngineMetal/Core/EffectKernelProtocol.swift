@@ -20,6 +20,7 @@ public struct RenderContext {
     public let motionVectors: (any MTLTexture)?
     public let lutTextures: [String: SendableTextureBox]
     public let lutDomains: [String: LUTDomain]
+    var interactivePlayback = false
     var sampleRequest: CanvasSampleRequest?
     var samplePatch: SendableTextureBox?
     public var borrowedTextures: [any MTLTexture] = []
@@ -148,7 +149,11 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         switch effectID {
         case "fx.echo":
             guard !history.isEmpty else { return false }
-            var samples = history.prefix(4).map { $0.texture }
+            var samples: [any MTLTexture] = []
+            for box in history.prefix(4) {
+                let ratio = Double(input.width)/Double(box.texture.width)
+                samples.append(try linearSource(box,scale: ratio,context: &context))
+            }
             var args = SIMD2<Float>(Float(samples.count), Float(min(100, max(0,params.double("decay")))/100))
             while samples.count < 4 { samples.append(input) }
             try dispatchCompute(name: "echo_kernel", context: context, textures: [input] + samples + [output],
@@ -306,6 +311,26 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         let edge = Self.wrapModeCode(params.string("edgeMode"))
 
         switch effectID {
+        case "distort.kaleidoscope", "distort.mirror", "distort.vortex":
+            struct Fold {
+                var center: SIMD2<Float>
+                var angle, scale, sectors, mix: Float
+                var mode, edge: Int32
+            }
+            let kind: Int32 = effectID == "distort.kaleidoscope" ? 0 : (effectID == "distort.mirror" ? 1 : 2)
+            return try run("polar_fold_kernel", Fold(center: center(), angle: radians("angle"),
+                scale: percent(kind == 2 ? "radius" : "zoom"), sectors: value("segments").rounded(),
+                mix: percent("blend"), mode: kind, edge: edge))
+        case "stylize.emboss", "stylize.posterize", "stylize.glow_edges":
+            struct Ink {
+                var tint: SIMD4<Float>
+                var angle, width, strength, levels, original, mix: Float
+                var mode: Int32
+            }
+            let kind: Int32 = effectID == "stylize.emboss" ? 0 : (effectID == "stylize.posterize" ? 1 : 2)
+            return try run("graphic_ink_kernel", Ink(tint: color("tint"), angle: radians("angle"),
+                width: value("width"), strength: value("strength"), levels: value("levels").rounded(),
+                original: percent("original"), mix: percent("blend"), mode: kind))
         case "distort.wave_warp":
             struct Wave {
                 var height, wavelength, direction, cycles, pinning: Float
@@ -413,10 +438,12 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
                 var tint: SIMD4<Float>
                 var center: SIMD2<Float>
                 var threshold, length, brightness, falloff: Float
+                var taps: Int32
             }
             return try run("volumetric_rays_kernel", Rays(
                 tint: color("tint"), center: center(), threshold: value("threshold"),
-                length: percent("length"), brightness: value("brightness"), falloff: value("falloff")))
+                length: percent("length"), brightness: value("brightness"), falloff: value("falloff"),
+                taps: context.interactivePlayback ? 16 : 32))
         case "fx.crt_scanlines":
             struct Scanlines {
                 var spacing, thickness, sharpness, phase, opacity: Float
@@ -499,6 +526,16 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
     }
 
     /// 以雙線性縮放拷貝／格式轉換紋理（重用 `effect_transform_kernel` 單位變換）。
+    func linearSource(_ box: SendableTextureBox, scale: Double, context: inout RenderContext) throws -> any MTLTexture {
+        guard let chroma = box.chroma else { return box.texture }
+        let dest = try context.borrowTexture(width: max(1,Int((Double(box.texture.width)*scale).rounded())),
+                                             height: max(1,Int((Double(box.texture.height)*scale).rounded())))
+        var coefficients = box.yuvCoefficients
+        try dispatchCompute(name: "nv12_linear_kernel",context: context,textures: [box.texture,chroma,dest],
+                            bytes: &coefficients,length: MemoryLayout<SIMD4<Float>>.stride)
+        return dest
+    }
+
     public func encodeIdentityResample(
         context: RenderContext,
         input: any MTLTexture,

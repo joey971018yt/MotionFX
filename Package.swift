@@ -29,7 +29,7 @@ let package = Package(
             name: "MediaImport",
             dependencies: ["CurveMath", "EditorCore", "EffectRegistry", "PresetArchive"],
             path: "App/MotionFX/MediaIO",
-            exclude: ["AudioWaveformAnalyzer.swift", "MediaDecodeActor.swift", "VideoExporter.swift"]
+            exclude: ["AudioWaveformAnalyzer.swift", "MediaDecodeActor.swift", "VideoExporter.swift", "VideoAcceleration.swift"]
         ),
         .testTarget(
             name: "MediaImportTests",

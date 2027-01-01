@@ -210,6 +210,7 @@ struct Rays {
     float4 tint;
     float2 center;
     float threshold, length, brightness, falloff;
+    int taps;
 };
 
 kernel void volumetric_rays_kernel(
@@ -219,19 +220,26 @@ kernel void volumetric_rays_kernel(
 ) {
     float2 uv = (float2(gid) + 0.5f) / float2(dst.get_width(), dst.get_height());
     float4 c = float4(src.sample(creativeSampler, uv));
+    if (p.length == 0 || p.brightness == 0 || p.tint.a == 0 || c.a == 0) {
+        dst.write(half4(c), gid);
+        return;
+    }
     float2 ray = (p.center - uv) * p.length;
     // Subpixel jitter breaks up radial bands and stays fixed while scrubbing.
     float jitter = hash31(float3(float2(gid), 3.0f));
-    float decay = exp(-p.falloff / 32.0f);
+    float step = 1.f / float(p.taps);
+    float decay = exp(-p.falloff * step);
+    // Pair adjacent full-quality weights so playback doesn't change total light energy.
+    float gain = p.brightness * p.tint.a * p.length * 0.125f;
+    if (p.taps == 16) gain *= 1.f + exp(-p.falloff / 32.f);
     float weight = 1.0f;
     float3 light = 0.0f;
-    for (int i = 0; i < 32; ++i) {
-        float t = (float(i) + jitter) / 32.0f;
+    for (int i = 0; i < p.taps; ++i) {
+        float t = (float(i) + jitter) * step;
         float4 tap = float4(src.sample(creativeSampler, uv + ray * t));
         light += brightPass(tap, p.threshold) * weight;
         weight *= decay;
     }
-    float gain = p.brightness * p.tint.a * p.length * (4.0f / 32.0f);
     dst.write(half4(float4(c.rgb + light * p.tint.rgb * gain * c.a, c.a)), gid);
 }
 
@@ -339,4 +347,85 @@ kernel void film_scatter_kernel(
         diffuse += p.shadowLift * (1.0f - saturate(luminance(diffuse)));
         dst.write(graded(c, diffuse, p.strength), gid);
     }
+}
+
+struct PolarFold {
+    float2 center;
+    float angle, scale, sectors, blend;
+    int mode, edge;
+};
+
+kernel void polar_fold_kernel(texture2d<half, access::sample> src [[texture(0)]],
+                              texture2d<half, access::write> dst [[texture(1)]],
+                              constant PolarFold &p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    float2 size = float2(dst.get_width(), dst.get_height());
+    float2 uv = (float2(gid)+0.5f) / size;
+    float2 v = (uv-p.center)*size;
+    float radius = length(v);
+    if (p.mode == 0 && radius > 0.f) {
+        float sector = 2.f*M_PI_F/p.sectors;
+        float angle = atan2(v.y,v.x)-p.angle;
+        angle = abs(angle-sector*round(angle/sector))+p.angle;
+        v = float2(cos(angle),sin(angle))*radius/p.scale;
+    } else if (p.mode == 1) {
+        float2 normal = float2(cos(p.angle),sin(p.angle));
+        v -= 2.f*max(dot(v,normal),0.f)*normal;
+    } else if (p.mode == 2) {
+        float falloff = 1.f-smoothstep(0.f,min(size.x,size.y)*p.scale,radius);
+        float angle = -p.angle*falloff;
+        float2 cs = float2(cos(angle),sin(angle));
+        v = float2(cs.x*v.x-cs.y*v.y, dot(cs.yx,v));
+    }
+    half4 result = sampleWithWrap(src, creativeSampler, p.center+v/size, p.edge);
+    if (p.blend < 1.f) result = mix(src.sample(creativeSampler, uv), result, half(p.blend));
+    dst.write(result,gid);
+}
+
+struct GraphicInk {
+    float4 tint;
+    float angle, width, strength, levels, original, blend;
+    int mode;
+};
+
+kernel void graphic_ink_kernel(texture2d<half, access::sample> src [[texture(0)]],
+                               texture2d<half, access::write> dst [[texture(1)]],
+                               constant GraphicInk &p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    float2 size = float2(dst.get_width(),dst.get_height());
+    float2 uv = (float2(gid)+0.5f)/size;
+    float4 c = float4(src.sample(creativeSampler,uv));
+    float3 rgb = straightRGB(c);
+    if (p.mode == 0) {
+        float2 offset = float2(cos(p.angle), sin(p.angle))*p.width/size;
+        float3 diff = float3(src.sample(creativeSampler,uv+offset).rgb)-float3(src.sample(creativeSampler,uv-offset).rgb);
+        rgb = float3(saturate(0.214f + luminance(diff)*p.strength));
+    } else if (p.mode == 1) {
+        float steps = p.levels-1.f;
+        rgb = srgbToLinear(round(linearToSrgb(saturate(rgb))*steps)/steps) + max(rgb-1.f,0.f);
+    } else {
+        float edge = 0.f;
+        for (int i=0; i<2; ++i) {
+            float2 d = p.width*float(1+i*2)/size;
+            float4 dx = float4(src.sample(creativeSampler,uv+float2(d.x,0))) - float4(src.sample(creativeSampler,uv-float2(d.x,0)));
+            float4 dy = float4(src.sample(creativeSampler,uv+float2(0,d.y))) - float4(src.sample(creativeSampler,uv-float2(0,d.y)));
+            edge += sqrt(dot(dx,dx)+dot(dy,dy))*(i==0 ? 0.8f : 0.2f);
+        }
+        rgb = rgb*p.original + p.tint.rgb*(p.tint.a*p.strength*edge);
+    }
+    dst.write(graded(c,rgb,p.blend),gid);
+}
+
+// Decode and rescale both NV12 planes in one pass. Match the BGRA sRGB input contract.
+kernel void nv12_linear_kernel(texture2d<float,access::sample> yPlane [[texture(0)]],
+                               texture2d<float,access::sample> cbcr [[texture(1)]],
+                               texture2d<half,access::write> out [[texture(2)]],
+                               constant float4 &p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    float2 uv = (float2(gid)+0.5f)/float2(out.get_width(),out.get_height());
+    float y = yPlane.sample(creativeSampler,uv).r*255.f;
+    float2 c = cbcr.sample(creativeSampler,uv).rg*255.f-128.f;
+    y = p.z > 0.f ? y/255.f : (y-16.f)/219.f;
+    c /= p.z > 0.f ? 255.f : 224.f;
+    float r = y+2.f*(1.f-p.x)*c.y;
+    float b = y+2.f*(1.f-p.y)*c.x;
+    float g = (y-p.x*r-p.y*b)/(1.f-p.x-p.y);
+    out.write(half4(half3(srgbToLinear(saturate(float3(r,g,b)))),1.h),gid);
 }

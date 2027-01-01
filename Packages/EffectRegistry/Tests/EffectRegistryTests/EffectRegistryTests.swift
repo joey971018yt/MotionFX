@@ -24,6 +24,55 @@ final class EffectRegistryTests: XCTestCase {
         }
     }
 
+    func testSingleAndMultipleStackCardsCanCollapse() {
+        let roll = EffectInstance(effectID: "transition.film_roll")
+        let second = EffectInstance(effectID: "transition.film_roll")
+        var state = EffectStackExpansion()
+        state.reset(effects: [roll], selected: roll.id)
+        XCTAssertTrue(state.isExpanded(roll.id))
+        XCTAssertFalse(state.toggle(roll.id))
+        XCTAssertFalse(state.isExpanded(roll.id))
+        XCTAssertTrue(state.toggle(roll.id))
+        state.open(second.id)
+        XCTAssertFalse(state.toggle(roll.id))
+        XCTAssertTrue(state.isExpanded(second.id))
+        state.reset(effects: [roll], selected: second.id)
+        XCTAssertTrue(state.isExpanded(roll.id))
+        XCTAssertFalse(state.isExpanded(second.id))
+    }
+
+    func testPluginFamiliesAndSearch() throws {
+        let reg = EffectRegistry.shared
+        for (query,id) in [
+            ("S_GlowEdges","stylize.glow_edges"), ("S_WarpVortex","distort.vortex"),
+            ("BCC Posterize","stylize.posterize"), ("S_Emboss","stylize.emboss"),
+            ("AE Mirror","distort.mirror"), ("CC Kaleida","distort.kaleidoscope"),
+            ("BCC Unsharp Mask","fx.micro_contrast_sharpen"), ("bccunsharp","fx.micro_contrast_sharpen"),
+            ("BCC+ Diffusion","fx.pro_diffusion"), ("BCC 3 Way Color Grade","fx.color_wheels"),
+            ("S Blur Mo Curves","fx.motion_curve_blur"), ("藍寶石震動","fx.multi_octave_shake"),
+            ("sapphire ultra glow","fx.prism_glow"), ("S_Rays","fx.volumetric_rays"),
+            ("AE Motion Tile","distort.motion_tile"), ("uni.glitch","fx.digital_glitch"),
+            ("RE:Vision Twixtor","time.optical_flow_retime"), ("FI Film Roll","transition.film_roll")
+        ] {
+            XCTAssertEqual(reg.search(query: query).first?.id, id, query)
+        }
+        for family in EffectFamily.allCases {
+            let results = reg.allDescriptors.filter { desc in reg.references(for: desc.id).contains { $0.family == family } }
+            XCTAssertFalse(results.isEmpty, family.rawValue)
+        }
+        XCTAssertEqual(reg.search(query: "BCC").count, 11)
+        XCTAssertEqual(Set(reg.search(query: "Sapphire").map(\.id)), Set(reg.search(query: "藍寶石").map(\.id)))
+        XCTAssertEqual(reg.references(for: "fx.light_sweep",query: "BCC").map(\.family), [.continuum])
+        XCTAssertEqual(reg.references(for: "fx.light_sweep",query: "Film Impact").map(\.family), [.impact])
+        var groups = EffectGroupExpansion<EffectFamily>()
+        groups.toggle(.continuum)
+        groups.searchChanged("S_Shake")
+        XCTAssertTrue(groups.isExpanded(.sapphire))
+        groups.searchChanged("")
+        XCTAssertTrue(groups.isExpanded(.continuum))
+        XCTAssertFalse(groups.isExpanded(.sapphire))
+    }
+
     func testCatalogExpansionRestoresManualGroupsAfterSearch() {
         var groups = EffectCatalogExpansion()
         XCTAssertFalse(EffectCategory.allCases.contains(where: groups.isExpanded))
@@ -151,7 +200,7 @@ final class EffectRegistryTests: XCTestCase {
 
     func testExpandedEffectParametersDefaultsAndLegacyEvaluation() {
         let registry = EffectRegistry.shared
-        XCTAssertEqual(BuiltinEffectCatalog.all.count, 72)
+        XCTAssertEqual(BuiltinEffectCatalog.all.count, 78)
 
         let expectedParams: [String: [String]] = [
             "distort.turbulent_displace": ["aspectRatio", "randomSeed"],

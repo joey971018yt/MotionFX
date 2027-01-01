@@ -1,6 +1,6 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2027-01-01 01:11 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.9.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2027-01-01 12:21 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.9.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
@@ -59,6 +59,23 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2027-01-01 12:21 (UTC+8) — Codex（本機 Xcode 27.3）
+- HEAD cfffcc4，承接前兩筆未提交變更，未推送、未發布。線上仍 v2.9.0，等待 Joey 明確指示才發布。
+- 大廳設定「影片與效能」新增系統自動（預設）、硬體優先、軟體優先。新增檔案 MediaIO/VideoAcceleration.swift 須一併提交。MediaDecodeActor、VideoExporter 將 H.264／HEVC 指定模式接到 VideoToolbox，略過空時間標記，無法建立指定管線時使用 AVFoundation。自動與未回報狀態不推斷實際引擎。
+- SDR 以 NV12 雙平面送 Metal 轉線性色彩，每素材最多快取 8 幀 NV12，補幀按需轉 BGRA，HDR 保留原流程。預讀預設開啟，依時間映射預測下一幀，暫停／取消時停止。監視器預設關閉，顯示呈現 FPS、GPU 時間、記憶體、快取與編解碼狀態。
+- 本機 SwiftPM 113/113、iOS Release 無簽名建置、靜態檢查（76/78、53 kernels）通過。Mac 測試含預讀開關、三種模式、兩種輸出編碼與跳轉。硬體優先觀察到硬體編解碼，軟體優先未回報引擎。待 M4 iPad 實測 60fps 多特效、色彩、長片與溫度。
+
+#### 2027-01-01 12:11 (UTC+8) — Codex（本機 Xcode 27.3）
+- 基準與 HEAD cfffcc4。承接未提交的收合與插件對照修改，未推送、未發布，線上仍 v2.9.0。等明確要求再發布。
+- BuiltinEffectCatalog、EffectRegistry、EffectKernelProtocol、CreativeEffects.metal 新增萬花筒、鏡像反射、漩渦扭轉、浮雕、色階分離、霓虹描邊。共 78 項，支援插件對照、關鍵幀與混合。
+- MetalCanvasView 傳入播放狀態，RenderActor 播放時跳過中性色輪，體積光線改 16 次取樣並校正亮度，暫停、取色、匯出保留 32 次。略過單層轉場不改變輸入的端點，僅運動相關效果求前幀參數。
+- 本機 SwiftPM 111/111、iOS Release 無簽名建置與靜態檢查通過。MOTIONFX_BENCHMARK=1 swift test --filter testFourEffectPreviewPlaybackAndPause 可重測。交替測試預設湍流置換、三向色輪、微對比銳化、體積光線，停格精度與播放精度各 20 次。完整預覽單幀中位數 1080p 4.90 / 3.95 ms，2560×1440 9.05 / 7.16 ms。Mac 合成圖測試未含解碼、螢幕呈現，待實機檢查光束細節、播放及鎖屏恢復。
+
+#### 2027-01-01 09:21 (UTC+8) — Codex（本機 Xcode 27.3）
+- 基準與 HEAD 均為 cfffcc4。本機未提交、未推送、未發布，線上 v2.9.0 build 80。後續僅在使用者明確要求時發布。
+- InspectorPanelView 與 EffectRegistry 將特效堆疊的展開狀態獨立管理，修正只剩一款特效時強制展開（錄影為膠卷滾動）。特效目錄加入「AE 插件對照」，依 BCC、Sapphire、AE 內建、RE:Vision、Magic Bullet、Universe、Deep Glow、Film Impact 分組，顯示相近效果名稱。維持原生 ID，無第三方插件執行或預設檔相容功能。
+- 接續修正「藍寶石震動」組合別名索引。EffectRegistryTests 涵蓋單項及多項收合、插件分組與搜尋。SwiftPM 111/111 通過，本機 iOS Release 無簽名編譯與 git diff --check 通過。待 iPad 實機確認觸控操作、窄面板顯示。
 
 #### 2027-01-01 01:11 (UTC+8) — Codex（本機 Xcode 27.3）
 - 依本次明確指示發布 v2.9.0 build 80。從 7fd7eaa 至 0001ee3（原始碼）與 94cc3e4（發布清單）。僅本次發布，未恢復自動發布。
@@ -382,7 +399,7 @@
 ## 4. 核心架構與不可破壞之約定
 
 1. **色彩管線**：
-   - 影片解碼輸入紋理保持 `.bgra8Unorm_srgb`（`MediaDecodeActor.swift`、`VideoExporter.swift`），內部於線性 FP16 合成。
+   - SDR H.264／HEVC 可用 NV12 雙平面轉線性，SDR BGRA 路徑保持 `.bgra8Unorm_srgb`（`MediaDecodeActor.swift`、`VideoExporter.swift`），內部於線性 FP16 合成。
    - `Compositor.metal` 的 `output_transform_kernel` 必須維持 `access::sample` 雙線性 UV 縮放與 HDR-only `softCompressHDR`（**禁止對 SDR `[0, 1]` 跑 ACES tone map**）。
    - `RenderActor.clearTexture` 必須維持 `srgbToLinear` 預乘。
    - `VideoExporter` 輸出給 `AVAssetWriter` 的 `CVPixelBuffer` 必須維持 `.bgra8Unorm`（不可改 sRGB，否則會雙重 gamma）。

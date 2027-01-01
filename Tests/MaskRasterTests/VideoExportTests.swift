@@ -29,6 +29,79 @@ final class VideoExportTests: XCTestCase {
         return try XCTUnwrap(ExportBakeActor(renderActor: renderer, device: device))
     }
 
+    func testPlaybackReadAhead() async throws {
+        let key = VideoAcceleration.prefetchKey
+        let prefs = UserDefaults.standard
+        let prior = prefs.object(forKey: key)
+        defer { prefs.set(prior, forKey: key) }
+        let input = try XCTUnwrap(Bundle.module.url(forResource: "audio-tail", withExtension: "mp4", subdirectory: "Fixtures"))
+        let id = UUID()
+        let duration = RationalTime.fromSeconds(15)
+        let layer = Layer(name: "Playback", type: .video, outPoint: duration,
+                          payload: .video(assetID: id, sourceDuration: duration))
+        for enabled in [false, true] {
+            prefs.set(enabled, forKey: key)
+            let decoder = try XCTUnwrap(MediaDecodeActor())
+            let fps = try await decoder.videoMetadata(assetID: id, url: input).fps
+            for frame in 4...5 {
+                _ = try await decoder.decodeTexture(for: layer, assetID: id, url: input,
+                    at: .fromSeconds(Double(frame)/fps), sourceDuration: duration, playbackFPS: fps)
+            }
+            for _ in 0..<50 {
+                if await decoder.currentCachedFrameCount >= 3 { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let count = await decoder.currentCachedFrameCount
+            if ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue {
+                XCTAssertEqual(count, enabled ? 3 : 2)
+            }
+            await decoder.stopReadAhead()
+        }
+    }
+
+    func testAccelerationAndNativeVideo() async throws {
+        let prefs = UserDefaults.standard
+        let key = VideoAcceleration.key
+        let prior = prefs.object(forKey: key)
+        defer { prefs.set(prior, forKey: key) }
+        let input = try XCTUnwrap(Bundle.module.url(forResource: "audio-tail",withExtension: "mp4",subdirectory: "Fixtures"))
+        let id = UUID()
+        let decoder = try XCTUnwrap(MediaDecodeActor())
+        for mode in VideoAcceleration.allCases {
+            prefs.set(mode.rawValue, forKey: key)
+            let frame = try await decoder.decodeTexture(assetID: id,url: input,at: .zero)
+            XCTAssertEqual(frame.texture.pixelFormat,.r8Unorm)
+            XCTAssertEqual(frame.chroma?.pixelFormat,.rg8Unorm)
+            let pixel = try await decoder.decodePixelBuffer(assetID: id,url: input,at: .zero)
+            XCTAssertEqual(CVPixelBufferGetPixelFormatType(pixel.pixelBuffer),kCVPixelFormatType_32BGRA)
+            let actor = try exporter()
+            let duration = RationalTime.fromSeconds(0.5)
+            let layer = Layer(name: "NV12",type: .video,outPoint: duration,
+                              payload: .video(assetID: id,sourceDuration: .fromSeconds(15)))
+            let comp = Composition(width: 256,height: 256,fps: 24,duration: duration,layers: [layer])
+            for codec in [VideoCodecPreset.h264, .hevc] {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".mp4")
+                defer { try? FileManager.default.removeItem(at: url) }
+                let settings = ExportSettings(width: 256,height: 256,fps: 24,codec: codec)
+                let stream = await actor.export(composition: comp,assetsByID: [:],assetURLs: [id: input],settings: settings,outputURL: url)
+                for await _ in stream {}
+                if mode == .automatic {
+                    XCTAssertEqual(frame.decoderStatus, "系統自動")
+                    XCTAssertEqual(MediaMetrics.shared.encoder, "系統自動")
+                } else {
+                    XCTAssertNotEqual(frame.decoderStatus, "系統自動")
+                    XCTAssertNotEqual(MediaMetrics.shared.encoder, "系統自動")
+                }
+                if let failure = await actor.recentError { throw failure }
+                let asset = AVURLAsset(url: url)
+                let time = try await asset.load(.duration)
+                XCTAssertEqual(time.seconds,0.5,accuracy: 0.01)
+                let output = try await decoder.decodeTexture(assetID: UUID(),url: url,at: .fromSeconds(0.25))
+                XCTAssertNotNil(output.chroma)
+            }
+        }
+    }
+
     func testVideoSurfaceSurvivesDecoderEviction() async throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "audio-tail", withExtension: "mp4", subdirectory: "Fixtures"))
         let decoder = try XCTUnwrap(MediaDecodeActor())
@@ -55,7 +128,7 @@ final class VideoExportTests: XCTestCase {
         XCTAssertEqual(pixel[3], 255)
     }
 
-    func testPausedFourEffectPreview() async throws {
+    func testFourEffectPreviewPlaybackAndPause() async throws {
         let renderer = try renderer()
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         for (w,h) in [(1920,1080),(2560,1440)] {
@@ -74,20 +147,29 @@ final class VideoExportTests: XCTestCase {
                              "fx.volumetric_rays"].map { EffectInstance(effectID: $0) }
             let comp = Composition(width: w,height: h,fps: 60,layers: [layer])
             for scale in [1.0,0.5] {
-                var previous: [UInt32] = []
+                var previous = [[UInt32]](repeating: [],count: 2)
                 let shot = CompositionSnapshot(composition: comp,assetsByID: [:],evaluationTime: .fromSeconds(0.5),
                                                previewScale: scale,isExporting: false)
-                for _ in 0..<3 {
+                var timings = [[Double]](repeating: [],count: 2)
+                let benchmark = ProcessInfo.processInfo.environment["MOTIONFX_BENCHMARK"] == "1"
+                for i in 0..<(benchmark ? 46 : 6) {
+                    let mode = i % 2
+                    let start = CFAbsoluteTimeGetCurrent()
                     try await renderer.render(snapshot: shot,sourceTextures: [layer.id:SendableTextureBox(source)],
-                                              destination: SendableTextureBox(dest))
+                                              destination: SendableTextureBox(dest), playing: mode == 1)
+                    if benchmark && i >= 6 { timings[mode].append((CFAbsoluteTimeGetCurrent()-start)*1000) }
                     var row = [UInt32](repeating: 0,count: w)
                     dest.getBytes(&row,bytesPerRow: w*4,from: MTLRegionMake2D(0,h/2, w,1),mipmapLevel: 0)
                     XCTAssertGreaterThan(Set(row).count, 2)
-                    if !previous.isEmpty { XCTAssertTrue(row == previous) }
-                    previous = row
+                    if !previous[mode].isEmpty { XCTAssertTrue(row == previous[mode]) }
+                    previous[mode] = row
                 }
                 let bytes = await renderer.lastWorkingTextureBytes
-                print("Four effects: \(w)x\(h) scale=\(scale) scratch=\(bytes)")
+                if benchmark {
+                    print("Four effects: medianMs=\(timings.map { $0.sorted()[10] }) \(w)x\(h) scale=\(scale) scratch=\(bytes)")
+                }
+                // Jittered light rays should differ between the two sampling budgets.
+                XCTAssertFalse(previous[0] == previous[1])
             }
         }
     }
@@ -153,6 +235,22 @@ final class VideoExportTests: XCTestCase {
         let sources = [a.id: try pattern(false), b.id: try pattern(true)]
         let dest = try XCTUnwrap(device.makeTexture(descriptor: desc))
         var frames = Set<Data>()
+        for id in ["", "distort.kaleidoscope", "distort.mirror", "distort.vortex",
+                   "stylize.emboss", "stylize.posterize", "stylize.glow_edges"] {
+            b.effects = id.isEmpty ? [] : [EffectInstance(effectID: id)]
+            let comp = Composition(width: w, height: h, layers: [b])
+            let shot = CompositionSnapshot(composition: comp, assetsByID: [:], evaluationTime: .zero, isExporting: true)
+            try await renderer.render(snapshot: shot, sourceTextures: sources, destination: SendableTextureBox(dest))
+            var bytes = [UInt8](repeating: 0, count: w*h*4)
+            dest.getBytes(&bytes, bytesPerRow: w*4, from: region, mipmapLevel: 0)
+            XCTAssertTrue(frames.insert(Data(bytes)).inserted, "Duplicate output for " + id)
+            if id == "stylize.posterize" {
+                XCTAssertEqual(Set(bytes).count, 5, "Five levels on this full-range test image")
+            } else {
+                XCTAssertGreaterThan(Set(bytes).count, 8, id)
+            }
+        }
+        frames.removeAll()
         for kind in ["dissolve", "whip", "lens", "leak", "burn", "glitch", "flash", "liquid", "pixel", "wipe", "iris",
                      "camera", "stretch", "split", "film_roll", "cube", "flip", "roll", "phosphor", "ray"] {
             b.effects = [EffectInstance(effectID: "transition." + kind, parameters: [
