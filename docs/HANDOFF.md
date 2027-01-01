@@ -1,6 +1,6 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2027-01-01 12:26 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.10.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2027-01-01 12:39 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.10.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
@@ -60,6 +60,12 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2027-01-01 12:39 (UTC+8) — Codex（本機 Xcode 27.3）
+- 基準與 HEAD e97d981，未提交、未推送、未發布。線上仍為 v2.10.0。使用者只要改時間軸工具列與影音名稱，保持軌道呈現。
+- TimelineView.swift 的工具改用無框圖示與分隔線，增加分割，變速與超分沿用檢查器，動態模糊使用全名。未更改片段、波形、關鍵幀佈局或手勢。
+- ProjectModels.swift 新增 TimelineMediaNames，時間軸依專案素材順序分別編號影片與音訊，保留自訂名稱和分割後綴，不改寫專案與檔名。
+- EditorCoreTests 新增命名測試。本機 SwiftPM 114/114、iOS Release 無簽名建置、git diff --check 通過。待 iPad 實機確認不同寬度的工具列觸控體驗。
 
 #### 2027-01-01 12:26 (UTC+8) — Codex（本機 Xcode 27.3）
 - 本次依明確指示發布 v2.10.0 build 81。cfffcc4 → 847675c（程式碼、VERSION、project.yml、CHANGELOG.md）→ a501289（.github/local-ipa.json）。未恢復自動發布。

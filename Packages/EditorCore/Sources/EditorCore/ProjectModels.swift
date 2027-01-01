@@ -294,6 +294,48 @@ public struct SavedCurvePreset: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Number by import order, independently of layer order, without modifying project data.
+public struct TimelineMediaNames: Sendable {
+    private var names: [UUID: (source: String, label: String)] = [:]
+
+    public init(assets: [AssetReference]) {
+        var videos = 0
+        var audio = 0
+        for asset in assets {
+            let label: String
+            switch asset.kind {
+            case .video:
+                videos += 1
+                label = "影片 \(videos)"
+            case .audio:
+                audio += 1
+                label = "音訊 \(audio)"
+            default: continue
+            }
+            let source = (asset.originalFilename as NSString).deletingPathExtension
+            names[asset.id] = (source, label)
+        }
+    }
+
+    public func displayName(for layer: Layer) -> String {
+        let id: UUID
+        let fallback: String
+        switch layer.payload {
+        case .video(let assetID, _): id = assetID; fallback = "影片圖層"
+        case .audio(let assetID, _): id = assetID; fallback = "音訊軌"
+        default: return layer.name
+        }
+        guard let entry = names[id] else { return layer.name }
+        let original = entry.source.isEmpty ? fallback : entry.source
+        guard layer.name.hasPrefix(original) else { return layer.name }
+        // Document.splitLayer appends this suffix on each split. Preserve custom names.
+        let suffix = layer.name.dropFirst(original.count)
+        var rest = suffix
+        while rest.hasPrefix(" (2)") { rest = rest.dropFirst(4) }
+        return rest.isEmpty ? entry.label + suffix : layer.name
+    }
+}
+
 public struct Composition: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public var name: String

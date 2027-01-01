@@ -18,6 +18,7 @@ public struct TimelineView: View {
         case trailing
     }
 
+    @State private var names = TimelineMediaNames(assets: [])
     @State private var pixelsPerSecond: CGFloat = 96
     @State private var draggingLayerID: UUID?
     @State private var dragOriginInPoint: Double = 0
@@ -85,6 +86,9 @@ public struct TimelineView: View {
             }
             Divider().overlay(Color.white.opacity(0.08))
             timelineBody
+                .onChange(of: store.project.assets, initial: true) { _, assets in
+                    names = TimelineMediaNames(assets: assets)
+                }
         }
         .background(Studio.base)
         .foregroundStyle(.white)
@@ -138,10 +142,10 @@ public struct TimelineView: View {
                     VStack(spacing: 0) {
                         ForEach(store.activeComposition.layers) { layer in
                             if store.isTimelineMultiSelectMode {
-                                TimelineChoice(store: store, layer: layer)
+                                TimelineChoice(store: store, name: names.displayName(for: layer), layer: layer)
                                     .frame(width: headerWidth, height: trackHeight)
                             } else {
-                                layerHeaderCell(layer)
+                                layerHeaderCell(layer, name: names.displayName(for: layer))
                             }
                             Divider().overlay(Color.white.opacity(0.06))
                         }
@@ -189,7 +193,7 @@ public struct TimelineView: View {
 
                             ForEach(store.activeComposition.layers) { layer in
                                 if store.isTimelineMultiSelectMode {
-                                    TimelineChoice(store: store, layer: layer)
+                                    TimelineChoice(store: store, name: names.displayName(for: layer), layer: layer)
                                         .frame(width: max(26, CGFloat(layer.outputSpan) * pixelsPerSecond), height: trackHeight)
                                         .offset(x: CGFloat(layer.inPoint.seconds) * pixelsPerSecond)
                                         .frame(width: contentWidth, alignment: .leading)
@@ -203,6 +207,7 @@ public struct TimelineView: View {
                                         ? store.selectedTimelineKeyframeMembers
                                         : []
                                     TimelineTrackRowView(
+                                        name: names.displayName(for: layer),
                                         layer: layer,
                                         isSelected: store.selectedLayerID == layer.id,
                                         isDragging: isDragging,
@@ -311,7 +316,7 @@ public struct TimelineView: View {
         }
     }
 
-    private func layerHeaderCell(_ layer: Layer) -> some View {
+    private func layerHeaderCell(_ layer: Layer, name: String) -> some View {
         let isSelected = store.selectedLayerID == layer.id
         return HStack(spacing: 6) {
             Image(systemName: iconName(for: layer.type))
@@ -319,7 +324,7 @@ public struct TimelineView: View {
                 .foregroundStyle(isSelected ? Studio.accent : Color.secondary)
                 .frame(width: 14)
 
-            Text(layer.name)
+            Text(name)
                 .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
                 .lineLimit(1)
                 .foregroundStyle(layer.isEnabled ? Color.white : Color.secondary)
@@ -798,10 +803,7 @@ private struct TimelineDurationButton: View {
                 .replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
             editing = true
         } label: {
-            Label("合成長度", systemImage: "arrow.left.and.right")
-                .font(.system(size: 11, weight: .semibold))
-                .padding(.horizontal, 8).frame(height: 26)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+            TimelineToolLabel(title: "合成長度", icon: "timer")
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -945,39 +947,53 @@ private struct TimelineFixedActions: View {
 
     var body: some View {
         if let layer = store.selectedLayer, layer.supportsReverse {
-            StudioToolButton(title: "倒放", icon: "backward.fill", active: layer.isReversed) {
-                store.toggleReverseLayer(layerID: layer.id)
-            }
+            Button { store.toggleReverseLayer(layerID: layer.id) } label: {
+                TimelineToolLabel(title: "", icon: "backward.fill", isActive: layer.isReversed)
+            }.buttonStyle(.plain).help("倒放").accessibilityLabel("倒放")
         }
-        StudioToolButton(title: "選取", icon: "checkmark.circle") { store.enterTimelineMultiSelectMode() }
-        StudioToolButton(title: "磁吸", icon: "scope", active: store.isTimelineSnapEnabled) {
+        Button { store.enterTimelineMultiSelectMode() } label: {
+            TimelineToolLabel(title: "", icon: "checkmark.circle")
+        }.buttonStyle(.plain).help("多選").accessibilityLabel("多選")
+        Button {
             store.isTimelineSnapEnabled.toggle()
             haptic()
-        }
+        } label: {
+            TimelineToolLabel(title: "", icon: "scope", isActive: store.isTimelineSnapEnabled)
+        }.buttonStyle(.plain).help("磁吸").accessibilityLabel("磁吸")
     }
 }
 
-@MainActor
-private struct TimelineSpeedActions: View {
-    let store: EditorStore
-    let layer: Layer
+private struct TimelineToolLabel: View {
+    let title: String
+    let icon: String
+    var isActive = false
+    var tint: Color = Studio.accent
 
     var body: some View {
-        if layer.type == .precomp {
-            Button { store.enterCompound(layer) } label: {
-                Label("進入編輯", systemImage: "rectangle.stack").font(.caption2.bold())
-            }.buttonStyle(.bordered).controlSize(.small)
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 12, weight: .medium))
+            if !title.isEmpty {
+                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+            }
         }
-        Button { store.openInspector(tab: .speed) } label: {
-            Label("變速", systemImage: "speedometer").font(.caption2.bold())
-                .foregroundStyle(.mint).padding(6).background(.mint.opacity(0.13), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
-        }.buttonStyle(.plain)
+        .foregroundStyle(isActive ? tint : Color.white.opacity(0.86))
+        .padding(.horizontal, 4)
+        .frame(minWidth: 28, minHeight: 26)
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+}
+
+private struct TimelineToolDivider: View {
+    var body: some View {
+        Divider().frame(height: 15).padding(.horizontal, 2)
     }
 }
 
 @MainActor
 private struct TimelineChoice: View {
     let store: EditorStore
+    let name: String
     let layer: Layer
 
     var body: some View {
@@ -986,7 +1002,7 @@ private struct TimelineChoice: View {
             HStack(spacing: 4) {
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(checked ? Studio.accent : Color.secondary)
-                Text(layer.name).font(.caption2).lineLimit(1)
+                Text(name).font(.caption2).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 4).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1004,12 +1020,12 @@ private struct TimelineSelectionBar: View {
     var body: some View {
         HStack {
             Text("已選 \(store.selectedLayerIDs.count) 個").foregroundStyle(Studio.accent)
-                .padding(6).background(Studio.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
+                .padding(6)
             Spacer(minLength: 0)
             Button { store.createCompoundClipFromSelection() } label: {
                 Label("建立複合片段", systemImage: "rectangle.stack.badge.plus")
-            }.buttonStyle(.borderedProminent).disabled(!store.canCreateCompoundClip)
-            Button("取消") { store.exitTimelineMultiSelectMode() }.buttonStyle(.bordered)
+            }.buttonStyle(.plain).foregroundStyle(Studio.accent).disabled(!store.canCreateCompoundClip)
+            Button("取消") { store.exitTimelineMultiSelectMode() }.buttonStyle(.plain).padding(.horizontal, 6)
         }.font(.caption.bold()).padding(6)
         if !store.canCreateCompoundClip {
             Text("請選取至少兩個素材").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 4)
@@ -1044,7 +1060,6 @@ private struct TimelineZoomControl: View {
                 Image(systemName: "minus.magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
                     .frame(width: 28, height: 26)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1062,7 +1077,6 @@ private struct TimelineZoomControl: View {
                 Image(systemName: "plus.magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
                     .frame(width: 28, height: 26)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1087,9 +1101,17 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 TimelineDurationButton(store: store)
-                if layer.supportsSpeed {
-                    TimelineSpeedActions(store: store, layer: layer)
+                TimelineToolDivider()
+                if layer.type == .precomp {
+                    Button { store.enterCompound(layer) } label: {
+                        TimelineToolLabel(title: "進入編輯", icon: "rectangle.stack")
+                    }.buttonStyle(.plain)
                 }
+                Button { store.splitSelectedLayer() } label: {
+                    TimelineToolLabel(title: "分割", icon: "scissors")
+                }
+                .buttonStyle(.plain)
+                .disabled(store.playheadTime <= layer.inPoint || store.playheadTime >= layer.outPoint)
                 if layer.type == .audio {
                     audioQuickActions(for: layer)
                 } else {
@@ -1110,22 +1132,21 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
         Button {
             store.toggleLayerEnabled(layerID: layer.id)
         } label: {
-            quickBarPill(
+            TimelineToolLabel(
                 title: layer.isEnabled ? "靜音" : "啟用",
                 icon: layer.isEnabled ? "speaker.slash" : "speaker.wave.2.fill",
-                tint: layer.isEnabled ? .white.opacity(0.88) : .orange,
                 isActive: !layer.isEnabled
             )
         }
         .buttonStyle(.plain)
 
+        TimelineToolDivider()
         Button {
             store.detectBeatsForAudioLayer(layerID: layer.id)
         } label: {
-            quickBarPill(
+            TimelineToolLabel(
                 title: "自動偵測節拍點",
                 icon: "waveform",
-                tint: Studio.accent,
                 isActive: store.isAnalyzingAudio || hasAutoBeatsForLayer
             )
         }
@@ -1135,26 +1156,25 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
         Button {
             store.clearAutoBeatMarkers(forLayerID: layer.id)
         } label: {
-            quickBarPill(
+            TimelineToolLabel(
                 title: "清除節拍點",
-                icon: "bookmark.slash",
-                tint: .orange,
-                isActive: hasAutoBeatsForLayer
+                icon: "bookmark.slash"
             )
         }
         .buttonStyle(.plain)
 
-        Button(role: .destructive) {
+        TimelineToolDivider()
+        Button {
             store.deleteLayer(id: layer.id)
         } label: {
-            quickBarPill(title: "刪除", icon: "trash", tint: .red, isActive: true)
+            TimelineToolLabel(title: "", icon: "trash")
+                .accessibilityLabel("刪除圖層").help("刪除圖層")
         }
         .buttonStyle(.plain)
     }
 
     @ViewBuilder
     private func nonAudioQuickActions(for layer: Layer) -> some View {
-        let supportsCropAndUpscale = (layer.type == .video || layer.type == .image)
         let supportsVisualFlipAndMB = (
             layer.type == .video ||
             layer.type == .image ||
@@ -1164,26 +1184,29 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
             layer.type == .precomp
         )
 
-        if supportsCropAndUpscale {
-            cropAndUpscaleQuickActions(for: layer)
+        if layer.type == .video || layer.type == .image {
+            Button { store.openInspector(tab: .properties) } label: {
+                TimelineToolLabel(title: "裁切", icon: "crop", isActive: !layer.transform.crop.isZero)
+            }.buttonStyle(.plain)
         }
+        TimelineToolDivider()
+        timelineKeyframeQuickControls(for: layer)
 
         Button {
             store.activeSheet = .graphEditor
         } label: {
-            quickBarPill(title: "曲線", icon: "point.topleft.down.to.point.bottomright.curvepath", tint: Studio.accent, isActive: false)
+            TimelineToolLabel(title: "曲線", icon: "point.topleft.down.to.point.bottomright.curvepath")
         }
         .buttonStyle(.plain)
 
-        timelineKeyframeQuickControls(for: layer)
-
+        TimelineToolDivider()
         if supportsVisualFlipAndMB {
             Menu {
                 Button {
                     store.toggleFlipHorizontal(layerID: layer.id)
                 } label: {
                     Label(
-                        layer.transform.flipHorizontal ? "取消水平反轉" : "水平反轉",
+                        layer.transform.flipHorizontal ? "取消水平翻轉" : "水平翻轉",
                         systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right"
                     )
                 }
@@ -1191,15 +1214,14 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                     store.toggleFlipVertical(layerID: layer.id)
                 } label: {
                     Label(
-                        layer.transform.flipVertical ? "取消垂直反轉" : "垂直反轉",
+                        layer.transform.flipVertical ? "取消垂直翻轉" : "垂直翻轉",
                         systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down"
                     )
                 }
             } label: {
-                quickBarPill(
-                    title: "反轉",
+                TimelineToolLabel(
+                    title: "翻轉",
                     icon: "arrow.left.and.right.righttriangle.left.righttriangle.right",
-                    tint: .teal,
                     isActive: layer.transform.flipHorizontal || layer.transform.flipVertical
                 )
             }
@@ -1207,7 +1229,7 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
             Button {
                 store.updateMotionBlur(layerID: layer.id, enabled: !layer.isMotionBlurEnabled)
             } label: {
-                quickBarPill(title: "MB", icon: "wind", tint: .orange, isActive: layer.isMotionBlurEnabled)
+                TimelineToolLabel(title: "動態模糊", icon: "wind", isActive: layer.isMotionBlurEnabled)
             }
             .buttonStyle(.plain)
         }
@@ -1215,58 +1237,22 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
         Button {
             store.toggleLayerEnabled(layerID: layer.id)
         } label: {
-            quickBarPill(
+            TimelineToolLabel(
                 title: layer.isEnabled ? "顯示" : "隱藏",
                 icon: layer.isEnabled ? "eye" : "eye.slash",
-                tint: layer.isEnabled ? .white.opacity(0.88) : .orange,
                 isActive: !layer.isEnabled
             )
         }
         .buttonStyle(.plain)
 
-        Button(role: .destructive) {
+        TimelineToolDivider()
+        Button {
             store.deleteLayer(id: layer.id)
         } label: {
-            quickBarPill(title: "刪除", icon: "trash", tint: .red, isActive: true)
+            TimelineToolLabel(title: "", icon: "trash")
+                .accessibilityLabel("刪除圖層").help("刪除圖層")
         }
         .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func cropAndUpscaleQuickActions(for layer: Layer) -> some View {
-        Button {
-            store.openInspector(tab: .properties)
-        } label: {
-            quickBarPill(title: "裁切", icon: "crop", tint: .yellow, isActive: !layer.transform.crop.isZero)
-        }
-        .buttonStyle(.plain)
-
-        Menu {
-            ForEach(UpscalerEngineType.allCases, id: \.self) { engine in
-                Button {
-                    store.upscalerConfig.engine = engine
-                } label: {
-                    if store.upscalerConfig.engine == engine {
-                        Label(upscalerMenuLabel(engine), systemImage: "checkmark")
-                    } else {
-                        Text(upscalerMenuLabel(engine))
-                    }
-                }
-            }
-            Divider()
-            Button {
-                store.openInspector(tab: .upscaler)
-            } label: {
-                Label("開啟超分面板…", systemImage: "slider.horizontal.3")
-            }
-        } label: {
-            quickBarPill(
-                title: "超分",
-                icon: "sparkles.tv",
-                tint: store.upscalerConfig.engine != .none ? Studio.accent : .white.opacity(0.88),
-                isActive: store.upscalerConfig.engine != .none
-            )
-        }
     }
 
     @ViewBuilder
@@ -1287,8 +1273,6 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.9))
                     .frame(width: 22, height: 24)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
-                    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Color.white.opacity(0.12), lineWidth: 0.75))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1300,11 +1284,9 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                     store.deleteSelectedTimelineKeyframes()
                     onLightHaptic()
                 } label: {
-                    quickBarPill(
+                    TimelineToolLabel(
                         title: "刪除關鍵幀",
-                        icon: "diamond.fill",
-                        tint: .red,
-                        isActive: true
+                        icon: "diamond.fill", isActive: true, tint: Studio.keyframe
                     )
                 }
                 .buttonStyle(.plain)
@@ -1315,11 +1297,9 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                     store.toggleKeyframeAtPlayhead(layerID: layer.id, target: store.activeGraphTarget)
                     onLightHaptic()
                 } label: {
-                    quickBarPill(
+                    TimelineToolLabel(
                         title: "刪除關鍵幀",
-                        icon: "diamond.fill",
-                        tint: .yellow,
-                        isActive: true
+                        icon: "diamond.fill", isActive: true, tint: Studio.keyframe
                     )
                 }
                 .buttonStyle(.plain)
@@ -1330,11 +1310,9 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                     store.toggleKeyframeAtPlayhead(layerID: layer.id, target: store.activeGraphTarget)
                     onLightHaptic()
                 } label: {
-                    quickBarPill(
-                        title: "＋關鍵幀",
-                        icon: "diamond",
-                        tint: Studio.accent,
-                        isActive: true
+                    TimelineToolLabel(
+                        title: "關鍵幀",
+                        icon: "diamond"
                     )
                 }
                 .buttonStyle(.plain)
@@ -1350,8 +1328,6 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.9))
                     .frame(width: 22, height: 24)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
-                    .overlay(RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(Color.white.opacity(0.12), lineWidth: 0.75))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1360,32 +1336,6 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
         }
     }
 
-    private func quickBarPill(title: String, icon: String, tint: Color, isActive: Bool) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-            Text(title)
-                .font(.system(size: 10, weight: .semibold))
-                .lineLimit(1)
-        }
-        .foregroundStyle(isActive ? tint : Color.white.opacity(0.88))
-        .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(isActive ? tint.opacity(0.20) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Studio.radiusControl))
-        .overlay(
-            RoundedRectangle(cornerRadius: Studio.radiusControl).stroke(isActive ? tint.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.75)
-        )
-    }
-
-
-    private func upscalerMenuLabel(_ engine: UpscalerEngineType) -> String {
-        switch engine {
-        case .none: return "關閉"
-        case .amdFSR1: return "AMD FSR 1.0"
-        case .metalFXSpatial: return "MetalFX Spatial"
-        case .metalFXTemporal: return "MetalFX Temporal"
-        }
-    }
 }
 // MARK: - 子元件：時間尺規
 
@@ -1451,6 +1401,7 @@ private struct TimelineRulerView: View {
 // MARK: - 子元件：單一圖層軌道
 
 private struct TimelineTrackRowView: View {
+    let name: String
     let layer: Layer
     let isSelected: Bool
     let isDragging: Bool
@@ -1533,7 +1484,7 @@ private struct TimelineTrackRowView: View {
 
                 // 片段名稱與插值徽章
                 HStack(spacing: 5) {
-                    Text(layer.name)
+                    Text(name)
                         .font(.system(size: 10, weight: .semibold))
                         .lineLimit(1)
                         .foregroundStyle(.white.opacity(layer.isEnabled ? 0.92 : 0.45))

@@ -3,6 +3,26 @@ import XCTest
 import CurveMath
 
 final class EditorCoreTests: XCTestCase {
+    func testTimelineMediaNamesPreserveOriginalAndCustomNames() {
+        let first = AssetReference(kind: .video, originalFilename: "IMG_4321.mov", relativePath: "v1")
+        let audio = AssetReference(kind: .audio, originalFilename: "Track.one.m4a", relativePath: "a")
+        let second = AssetReference(kind: .video, originalFilename: "IMG_4321.mov", relativePath: "v2")
+        let names = TimelineMediaNames(assets: [first, audio, second])
+        let duration = RationalTime.fromSeconds(5)
+        var video = Layer(name: "IMG_4321", type: .video, outPoint: duration,
+                          payload: .video(assetID: second.id, sourceDuration: duration))
+        let sound = Layer(name: "Track.one", type: .audio, outPoint: duration,
+                          payload: .audio(assetID: audio.id, volumeDB: 0))
+        XCTAssertEqual(names.displayName(for: video), "影片 2")
+        XCTAssertEqual(names.displayName(for: sound), "音訊 1")
+        XCTAssertEqual(video.name, "IMG_4321")
+        video.name += " (2)"
+        XCTAssertEqual(names.displayName(for: video), "影片 2 (2)")
+        video.name = "IMG_4321 訪談"
+        XCTAssertEqual(names.displayName(for: video), video.name)
+        XCTAssertEqual(TimelineMediaNames(assets: []).displayName(for: sound), "Track.one")
+    }
+
     func testInstantSubtitleAndLiveEdits() throws {
         let comp = Composition(width: 1920, height: 1080, duration: .fromSeconds(10))
         var layer = Layer.subtitle(in: comp, at: .fromSeconds(2))
