@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.11.0",
+          "buildVersion": "83",
+          "date": "2027-01-01T06:06:50Z",
+          "localizedDescription": "在特效的「⋯」選單拷貝參數，再到同專案的其他片段貼為新特效，或覆寫指定的同款特效。關鍵幀依片段入點對齊，覆寫時保留目標的遮罩與開關。 主時間軸的關鍵幀磁吸範圍從 14 pt 縮小至 6 pt。縮放上限提高至每秒 1,200 pt，60 fps 時每幀可相隔 20 pt。（Xcode 27.3 Apple Silicon，build 83，commit d98ac04，發布 Run 53098393152）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.11.0/MotionFX-unsigned.ipa",
+          "size": 23349212,
+          "sha256": "e5a60c1ad28d26e9b42a1f5f754937daa76459b7fdad543d0c4a359a994fb9ab",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.10.1",
           "buildVersion": "82",
           "date": "2027-01-01T05:36:55Z",
@@ -321,13 +331,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.10.1 已發布",
-      "identifier": "motionfx-2.10.1-72160d5",
-      "caption": "時間軸工具列改用無框圖示與文字，新增「分割」按鈕，「MB」改為「動態模糊」。變速與超分統一從檢查器開啟。 時間軸依匯入順序分別顯示「影片 1」「音訊 1」等名稱，保留自訂名稱、分割片段後綴及原始檔名。軌道、波形、關鍵幀位置與操作手勢維持原樣。（commit 72160d5）",
-      "date": "2027-01-01T05:36:55Z",
+      "title": "MotionFX v2.11.0 已發布",
+      "identifier": "motionfx-2.11.0-d98ac04",
+      "caption": "在特效的「⋯」選單拷貝參數，再到同專案的其他片段貼為新特效，或覆寫指定的同款特效。關鍵幀依片段入點對齊，覆寫時保留目標的遮罩與開關。 主時間軸的關鍵幀磁吸範圍從 14 pt 縮小至 6 pt。縮放上限提高至每秒 1,200 pt，60 fps 時每幀可相隔 20 pt。（commit d98ac04）",
+      "date": "2027-01-01T06:06:50Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.10.1",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.11.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
