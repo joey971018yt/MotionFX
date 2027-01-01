@@ -19,6 +19,8 @@ public struct TimelineView: View {
     }
 
     @State private var names = TimelineMediaNames(assets: [])
+    @State private var scrollPosition = ScrollPosition()
+    @State private var visibleOrigin: CGFloat = 0
     @State private var pixelsPerSecond: CGFloat = 96
     @State private var draggingLayerID: UUID?
     @State private var dragOriginInPoint: Double = 0
@@ -57,11 +59,15 @@ public struct TimelineView: View {
     private var timelineWidth: CGFloat {
         // Keep out-of-range clips reachable when the composition is shortened.
         let lastOut = store.activeComposition.layers.map { $0.outPoint.seconds }.max() ?? 0
-        return max(420, CGFloat(max(compositionDuration, lastOut)) * pixelsPerSecond + max(120, pixelsPerSecond * 2.0))
+        return max(420, CGFloat(max(compositionDuration, lastOut)) * pixelsPerSecond + min(520, max(120, pixelsPerSecond * 2.0)))
     }
 
     private var sortedBeats: [BeatMarker] {
         store.project.beatMarkers.sorted { $0.time < $1.time }
+    }
+
+    private var keyframeThreshold: Double {
+        TimelineScale.keyframeRadius(at: pixelsPerSecond)
     }
 
     private var snapThresholdSeconds: Double {
@@ -170,7 +176,8 @@ public struct TimelineView: View {
                     ZStack(alignment: .topLeading) {
                         VStack(spacing: 0) {
                             TimelineRulerView(
-                                duration: Double(contentWidth / pixelsPerSecond),
+                                contentWidth: contentWidth,
+                                fps: store.activeComposition.fps,
                                 pixelsPerSecond: pixelsPerSecond,
                                 beats: sortedBeats,
                                 height: rulerHeight
@@ -311,6 +318,18 @@ public struct TimelineView: View {
                     }
                     .frame(width: trackCanvasWidth, height: trackCanvasHeight, alignment: .topLeading)
                     .coordinateSpace(name: "timelineTracks")
+                }
+                .scrollPosition($scrollPosition)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    max(0, geometry.visibleRect.minX)
+                } action: { _, x in
+                    visibleOrigin = x
+                }
+                .onChange(of: pixelsPerSecond) { old, new in
+                    let width = scrollGeo.size.width
+                    let x = TimelineScale.offset(after: new, from: old, origin: visibleOrigin,
+                                                 width: width, playhead: store.playheadTime.seconds)
+                    scrollPosition.scrollTo(x: min(x, max(0, trackCanvasWidth - width)))
                 }
             }
         }
@@ -462,7 +481,7 @@ public struct TimelineView: View {
             let result = TimelineSnapEngine.snap(
                 rawTime: rawCompTime,
                 targets: targets,
-                threshold: snapThresholdSeconds,
+                threshold: keyframeThreshold,
                 minTime: 0.0,
                 maxTime: nil
             )
@@ -542,6 +561,7 @@ public struct TimelineView: View {
                 duration: duration,
                 targets: targets,
                 threshold: snapThresholdSeconds,
+                keyframeThreshold: keyframeThreshold,
                 minInTime: 0.0
             )
             snappedIn = result.snappedInTime
@@ -625,6 +645,7 @@ public struct TimelineView: View {
                     rawTime: rawIn,
                     targets: snapTargets,
                     threshold: snapThresholdSeconds,
+                    keyframeThreshold: keyframeThreshold,
                     minTime: minIn,
                     maxTime: maxIn
                 )
@@ -645,6 +666,7 @@ public struct TimelineView: View {
                     rawTime: rawOut,
                     targets: snapTargets,
                     threshold: snapThresholdSeconds,
+                    keyframeThreshold: keyframeThreshold,
                     minTime: minOut,
                     maxTime: maxOut
                 )
@@ -743,6 +765,7 @@ public struct TimelineView: View {
                         rawTime: rawSeconds,
                         targets: targets,
                         threshold: snapThresholdSeconds,
+                        keyframeThreshold: keyframeThreshold,
                         minTime: 0.0,
                         maxTime: compositionDuration
                     )
@@ -840,7 +863,7 @@ private struct TimelineEndHandle: View {
         return TimelineSnapEngine.compositionEnd(
             rawTime: comp.duration.seconds + Double(translation / pixelsPerSecond),
             fps: comp.fps, targets: store.isTimelineSnapEnabled ? store.timelineSnapTargets() : [],
-            threshold: threshold)
+            threshold: threshold, keyframeThreshold: TimelineScale.keyframeRadius(at: pixelsPerSecond))
     }
 
     var body: some View {
@@ -1055,7 +1078,7 @@ private struct TimelineZoomControl: View {
     var body: some View {
         HStack(spacing: 6) {
             Button {
-                pixelsPerSecond = max(28, pixelsPerSecond * 0.8)
+                pixelsPerSecond = max(TimelineScale.range.lowerBound, pixelsPerSecond * 0.8)
             } label: {
                 Image(systemName: "minus.magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
@@ -1065,14 +1088,17 @@ private struct TimelineZoomControl: View {
             .buttonStyle(.plain)
             .accessibilityLabel("縮小時間軸")
 
-            StudioMicroSlider(value: Binding(get: { Double(pixelsPerSecond) }, set: { pixelsPerSecond = CGFloat($0) }), in: 28...260)
+            StudioMicroSlider(value: Binding(
+                get: { TimelineScale.position(for: pixelsPerSecond) },
+                set: { pixelsPerSecond = TimelineScale.zoom(at: $0) }
+            ), in: 0...1)
                 .frame(minWidth: compact ? 36 : 116, idealWidth: 156, maxWidth: 180)
                 .controlSize(.small)
                 .tint(Studio.accent)
                 .accessibilityLabel("時間軸縮放")
 
             Button {
-                pixelsPerSecond = min(260, pixelsPerSecond * 1.25)
+                pixelsPerSecond = min(TimelineScale.range.upperBound, pixelsPerSecond * 1.25)
             } label: {
                 Image(systemName: "plus.magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
@@ -1339,54 +1365,81 @@ private struct TimelineSelectedLayerQuickActionsBar: View {
 }
 // MARK: - 子元件：時間尺規
 
+/// Keep long timelines from allocating one full-width drawing surface at high zoom.
+private struct TimelineCanvas: View {
+    let width: CGFloat
+    let height: CGFloat
+    let draw: (inout GraphicsContext, CGSize, Range<CGFloat>) -> Void
+
+    var body: some View {
+        let tile: CGFloat = 1024
+        LazyHStack(spacing: 0) {
+            ForEach(0..<Int(ceil(width / tile)), id: \.self) { index in
+                let x = CGFloat(index) * tile
+                Canvas { context, size in
+                    context.translateBy(x: -x, y: 0)
+                    draw(&context, CGSize(width: width, height: height), x..<(x + size.width))
+                }
+                .frame(width: min(tile, max(0, width - x)), height: height)
+            }
+        }
+        .frame(width: width, height: height, alignment: .leading)
+    }
+}
+
 private struct TimelineRulerView: View {
-    let duration: Double
+    let contentWidth: CGFloat
+    let fps: Double
     let pixelsPerSecond: CGFloat
     let beats: [BeatMarker]
     let height: CGFloat
 
     var body: some View {
-        Canvas { context, size in
+        TimelineCanvas(width: contentWidth, height: height) { context, size, visible in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color.black.opacity(0.32)))
 
             let majorStep: Double
-            if pixelsPerSecond >= 140 {
+            let frameTicks = pixelsPerSecond > 260 && fps.isFinite && fps >= 1 && pixelsPerSecond / fps >= 5
+            let minorCount = frameTicks ? max(1, Int(ceil(64 * fps / pixelsPerSecond))) : 4
+            if frameTicks {
+                majorStep = Double(minorCount) / fps
+            } else if pixelsPerSecond >= 140 {
                 majorStep = 0.5
             } else if pixelsPerSecond >= 70 {
                 majorStep = 1.0
             } else {
                 majorStep = 2.0
             }
-            let minorCount = 4
-
-            var t = 0.0
-            while t <= duration + 0.001 {
+            let stepWidth = majorStep * pixelsPerSecond
+            let first = max(0, Int(visible.lowerBound / stepWidth) - 1)
+            let last = Int(visible.upperBound / stepWidth) + 1
+            for index in first...last {
+                let t = Double(index) * majorStep
                 let x = CGFloat(t) * pixelsPerSecond
                 var tick = Path()
                 tick.move(to: CGPoint(x: x, y: size.height - 10))
                 tick.addLine(to: CGPoint(x: x, y: size.height))
                 context.stroke(tick, with: .color(.white.opacity(0.45)), lineWidth: 1)
 
-                let label = Text(String(format: "%.1fs", t))
+                let label = Text(String(format: frameTicks ? "%.2fs" : "%.1fs", t))
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundColor(.white.opacity(0.65))
-                context.draw(label, at: CGPoint(x: x + 16, y: 8))
+                context.draw(label, at: CGPoint(x: x + 4, y: 8), anchor: .leading)
 
                 for sub in 1..<minorCount {
                     let st = t + majorStep * Double(sub) / Double(minorCount)
-                    if st > duration { break }
                     let sx = CGFloat(st) * pixelsPerSecond
                     var subTick = Path()
                     subTick.move(to: CGPoint(x: sx, y: size.height - 5))
                     subTick.addLine(to: CGPoint(x: sx, y: size.height))
                     context.stroke(subTick, with: .color(.white.opacity(0.18)), lineWidth: 1)
                 }
-                t += majorStep
             }
 
             // 節拍三角形標記點
             for beat in beats {
                 let bx = CGFloat(beat.time.seconds) * pixelsPerSecond
+                guard bx >= visible.lowerBound - 5, bx <= visible.upperBound + 5 else { continue }
                 var triangle = Path()
                 triangle.move(to: CGPoint(x: bx - 4.5, y: size.height - 11))
                 triangle.addLine(to: CGPoint(x: bx + 4.5, y: size.height - 11))
@@ -1759,7 +1812,7 @@ private struct TimelineWaveformStrip: View {
     let height: CGFloat
 
     var body: some View {
-        Canvas { context, size in
+        TimelineCanvas(width: contentWidth, height: height) { context, size, visible in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color.teal.opacity(0.06)))
             let midY = size.height * 0.5
             let clampedIn = max(0.0, audioInPoint)
@@ -1783,7 +1836,9 @@ private struct TimelineWaveformStrip: View {
                     let count = peaks.count
                     let step = spanWidth / CGFloat(max(1, count))
                     let barWidth = max(1.5, min(4.0, step * 0.72))
-                    for i in 0..<count {
+                    let first = max(0, Int((visible.lowerBound - startX - barWidth) / step))
+                    let end = min(count, Int((visible.upperBound - startX) / step) + 1)
+                    for i in first..<max(first, end) {
                         let amp = CGFloat(max(0.04, min(1.0, Double(peaks[i]))))
                         let barHeight = amp * (size.height - 8)
                         let x = startX + CGFloat(i) * step
@@ -1800,6 +1855,7 @@ private struct TimelineWaveformStrip: View {
 
             for beat in beats {
                 let bx = CGFloat(beat.time.seconds) * pixelsPerSecond
+                guard bx >= visible.lowerBound - 5, bx <= visible.upperBound + 5 else { continue }
                 var line = Path()
                 line.move(to: CGPoint(x: bx, y: 0))
                 line.addLine(to: CGPoint(x: bx, y: size.height))

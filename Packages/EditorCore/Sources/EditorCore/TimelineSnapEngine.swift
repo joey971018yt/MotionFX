@@ -63,15 +63,41 @@ public struct TimelineClipMoveSnapResult: Sendable, Equatable {
     }
 }
 
+/// Screen distances in points. Keep the slider proportional across the full zoom range.
+public enum TimelineScale {
+    public static let range = 28.0...1200.0
+
+    public static func zoom(at fraction: Double) -> Double {
+        range.lowerBound * pow(range.upperBound / range.lowerBound, min(1, max(0, fraction)))
+    }
+
+    public static func position(for zoom: Double) -> Double {
+        log(min(range.upperBound, max(range.lowerBound, zoom)) / range.lowerBound)
+            / log(range.upperBound / range.lowerBound)
+    }
+
+    public static func keyframeRadius(at zoom: Double) -> Double {
+        6 / max(1, zoom)
+    }
+
+    /// Keep the visible playhead stationary. If offscreen, keep the viewport center instead.
+    public static func offset(after zoom: Double, from old: Double, origin: Double,
+                              width: Double, playhead: Double) -> Double {
+        let x = playhead * old - origin
+        let pivot = (0...max(0, width)).contains(x) ? x : width / 2
+        return max(0, (origin + pivot) * zoom / max(1, old) - pivot)
+    }
+}
+
 /// 時間軸全域磁吸引擎（純 Swift、無 UI 框架依賴，支援單點磁吸與片段雙邊磁吸）。
 public enum TimelineSnapEngine {
     public static let durationRange = 1.0...600.0
 
     /// Drag in frame increments but preserve exact timing when snapping to existing edits.
     public static func compositionEnd(rawTime: Double, fps: Double, targets: [TimelineSnapTarget],
-                                      threshold: Double) -> Double {
+                                      threshold: Double, keyframeThreshold: Double? = nil) -> Double {
         let result = snap(rawTime: rawTime, targets: targets.filter { $0.kind != .compositionEnd },
-                          threshold: threshold, minTime: durationRange.lowerBound, maxTime: durationRange.upperBound)
+                          threshold: threshold, keyframeThreshold: keyframeThreshold, minTime: durationRange.lowerBound, maxTime: durationRange.upperBound)
         if result.didSnap { return result.snappedTime }
         let rate = fps.isFinite && fps > 0 ? fps : 30
         let seconds = (result.snappedTime * rate).rounded() / rate
@@ -83,6 +109,7 @@ public enum TimelineSnapEngine {
         rawTime: Double,
         targets: [TimelineSnapTarget],
         threshold: Double,
+        keyframeThreshold: Double? = nil,
         minTime: Double = 0.0,
         maxTime: Double? = nil
     ) -> TimelineSnapResult {
@@ -112,7 +139,8 @@ public enum TimelineSnapEngine {
                 continue
             }
             let dist = abs(target.time - clamped)
-            guard dist <= threshold else { continue }
+            let radius = target.kind == .keyframe ? min(threshold, keyframeThreshold ?? threshold) : threshold
+            guard dist <= radius else { continue }
             if bestTarget == nil || dist < bestDist {
                 bestDist = dist
                 bestTarget = target
@@ -132,6 +160,7 @@ public enum TimelineSnapEngine {
         duration: Double,
         targets: [TimelineSnapTarget],
         threshold: Double,
+        keyframeThreshold: Double? = nil,
         minInTime: Double = 0.0
     ) -> TimelineClipMoveSnapResult {
         let lowerBound = minInTime.isFinite ? minInTime : 0.0
@@ -161,7 +190,8 @@ public enum TimelineSnapEngine {
             candidateIn: Double,
             dist: Double
         ) {
-            guard dist <= threshold else { return }
+            let radius = target.kind == .keyframe ? min(threshold, keyframeThreshold ?? threshold) : threshold
+            guard dist <= radius else { return }
             let isBetter: Bool
             if bestTarget == nil {
                 isBetter = true

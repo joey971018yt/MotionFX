@@ -1704,9 +1704,15 @@ private struct InspectorEffectsTabView: View {
 
         // 已套用特效堆疊
         VStack(alignment: .leading, spacing: 8) {
-            Text("特效堆疊 (\(layer.effects.count))")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("特效堆疊 (\(layer.effects.count))")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if let copy = store.copiedEffect {
+                    InspectorEffectPasteButton(store: store, layer: layer, copy: copy)
+                }
+            }
 
             if layer.effects.isEmpty {
                 Text("尚未套用特效，請使用上方搜尋或點擊「新增特效...」")
@@ -1716,7 +1722,7 @@ private struct InspectorEffectsTabView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
             } else {
-                ForEach(layer.effects) { effect in
+                ForEach(layer.inspectorEffects) { effect in
                     InspectorEffectStackCard(store: store, layer: layer, effect: effect, stackExpansion: $stackExpansion)
                 }
             }
@@ -1739,7 +1745,39 @@ private struct InspectorEffectsTabView: View {
     }
 
     private func syncExpandedEffects() {
-        stackExpansion.reset(effects: store.selectedLayer?.effects ?? [], selected: store.selectedEffectID)
+        stackExpansion.reset(effects: store.selectedLayer.map { Array($0.inspectorEffects) } ?? [], selected: store.selectedEffectID)
+    }
+}
+
+@MainActor
+private struct InspectorEffectPasteButton: View {
+    let store: EditorStore
+    let layer: Layer
+    let copy: EffectParameterCopy
+
+    var body: some View {
+        let name = EffectRegistry.shared.descriptor(for: copy.effectID)?.displayName ?? copy.displayName ?? "特效"
+        let matches = layer.inspectorEffects.filter { $0.effectID == copy.effectID }
+        let canAdd = copy.canPaste(on: layer)
+        Menu {
+            Button {
+                store.pasteEffectParameters(layerID: layer.id)
+            } label: {
+                Label("貼為新特效", systemImage: "plus")
+            }.disabled(!canAdd)
+            ForEach(Array(matches.enumerated()), id: \.element.id) { index, effect in
+                Button {
+                    store.pasteEffectParameters(layerID: layer.id, replacing: effect.id)
+                } label: {
+                    let suffix = matches.count == 1 ? "" : "（由上數第\(index + 1)個）"
+                    Label("覆寫\(name)參數\(suffix)", systemImage: "doc.on.clipboard")
+                }.disabled(!copy.canPaste(on: layer, replacing: effect.id))
+            }
+        } label: {
+            Label("貼上・\(name)", systemImage: "doc.on.clipboard")
+                .font(.caption.weight(.medium)).lineLimit(1)
+        }
+        .disabled(!canAdd && !matches.contains { copy.canPaste(on: layer, replacing: $0.id) })
     }
 }
 
@@ -1756,8 +1794,8 @@ private struct InspectorEffectStackCard: View {
     let isExpanded = stackExpansion.isExpanded(effect.id)
     let animatedParamCount = effect.parameters.values.filter { !$0.keyframes.isEmpty }.count
     let stackIndex = layer.effects.firstIndex(where: { $0.id == effect.id }) ?? 0
-    let canMoveUp = stackIndex > 0 && !layer.effects[stackIndex-1].usesSourceFrames && !effect.usesSourceFrames
-    let canMoveDown = stackIndex < layer.effects.count - 1 && !effect.usesSourceFrames
+    let canMoveUp = layer.canMovePanel(at: stackIndex, .up)
+    let canMoveDown = layer.canMovePanel(at: stackIndex, .down)
 
     return VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 6) {
@@ -1821,23 +1859,38 @@ private struct InspectorEffectStackCard: View {
 
             Menu {
                 Button {
-                    store.moveEffect(layerID: layer.id, effectID: effect.id, offset: -1)
+                    store.moveEffect(layerID: layer.id, effectID: effect.id, offset: Layer.PanelMove.up.renderOffset)
                 } label: {
                     Label("上移順序", systemImage: "arrow.up")
                 }
                 .disabled(!canMoveUp)
 
                 Button {
-                    store.moveEffect(layerID: layer.id, effectID: effect.id, offset: 1)
+                    store.moveEffect(layerID: layer.id, effectID: effect.id, offset: Layer.PanelMove.down.renderOffset)
                 } label: {
                     Label("下移順序", systemImage: "arrow.down")
                 }
                 .disabled(!canMoveDown)
 
+                Divider()
+                Button {
+                    store.copyEffectParameters(layerID: layer.id, effectID: effect.id)
+                } label: {
+                    Label("拷貝特效參數", systemImage: "doc.on.doc")
+                }
+                if let copy = store.copiedEffect, copy.canPaste(on: layer, replacing: effect.id) {
+                    Button {
+                        store.pasteEffectParameters(layerID: layer.id, replacing: effect.id)
+                        stackExpansion.open(effect.id)
+                    } label: {
+                        Label("貼上特效參數", systemImage: "doc.on.clipboard")
+                    }
+                }
+                Divider()
                 Button {
                     store.duplicateEffect(layerID: layer.id, effectID: effect.id)
                 } label: {
-                    Label("複製特效", systemImage: "plus.square.on.square")
+                    Label("在此圖層建立副本", systemImage: "plus.square.on.square")
                 }.disabled(effect.usesSourceFrames)
 
                 Button {

@@ -1189,6 +1189,39 @@ final class EditorCoreTests: XCTestCase {
         XCTAssertNil(decodedLegacyProject.beatMarkers[1].sourceLayerID)
     }
 
+    func testTimelineKeyframeRadiusDoesNotChangeOtherTargets() {
+        let key = TimelineSnapTarget(time: 2, kind: .keyframe)
+        for zoom in [28.0, 96, 260, 1200] {
+            let radius = TimelineScale.keyframeRadius(at: zoom)
+            let normal = 14 / zoom
+            let near = 2 + 5 / zoom
+            let far = 2 + 8 / zoom
+            let edge = TimelineSnapTarget(time: 2 - 2 / zoom, kind: .clipIn)
+            XCTAssertTrue(TimelineSnapEngine.snap(rawTime: near, targets: [key],
+                threshold: normal, keyframeThreshold: radius).didSnap)
+            XCTAssertFalse(TimelineSnapEngine.snap(rawTime: far, targets: [key],
+                threshold: normal, keyframeThreshold: radius).didSnap)
+            XCTAssertFalse(TimelineSnapEngine.snap(rawTime: far, targets: [key], threshold: radius).didSnap)
+            XCTAssertEqual(TimelineSnapEngine.snap(rawTime: far, targets: [key, edge],
+                threshold: normal, keyframeThreshold: radius).matchedTarget, edge)
+            XCTAssertFalse(TimelineSnapEngine.snapClipMove(rawInTime: far - 1, duration: 1,
+                targets: [key], threshold: normal, keyframeThreshold: radius).didSnap)
+            XCTAssertEqual(TimelineSnapEngine.snapClipMove(rawInTime: near - 1, duration: 1,
+                targets: [key], threshold: normal, keyframeThreshold: radius).matchedEdge, .trailing)
+        }
+    }
+
+    func testTimelineZoomScaleAndStationaryPlayhead() {
+        for zoom in [28.0, 96, 260, 600, 1200] {
+            XCTAssertEqual(TimelineScale.zoom(at: TimelineScale.position(for: zoom)), zoom, accuracy: 1e-8)
+        }
+        XCTAssertEqual(TimelineScale.zoom(at: 1) / 60, 20, accuracy: 1e-8)
+        let offset = TimelineScale.offset(after: 1200, from: 100, origin: 500, width: 800, playhead: 7)
+        XCTAssertEqual(7 * 1200 - offset, 200)
+        XCTAssertEqual(TimelineScale.offset(after: 200, from: 100, origin: 500, width: 800, playhead: 1), 1400)
+        XCTAssertEqual(TimelineScale.offset(after: 28, from: 100, origin: 0, width: 800, playhead: 3), 0)
+    }
+
     func testTimelineSnapEnginePointAndClipMoveSnapping() {
         let allTargets: [TimelineSnapTarget] = [
             TimelineSnapTarget(time: 0.0, kind: .origin),

@@ -288,6 +288,7 @@ public final class EditorStore {
         guard let id = selectedLayerID else { return nil }
         return activeComposition.layers.first { $0.id == id }
     }
+    public private(set) var copiedEffect: EffectParameterCopy?
     public var selectedEffectID: UUID?
     /// 預覽解析度倍率：預設 `0.5`，支援 `1.0` / `0.5` / `0.25`。
     public var previewScale: Double
@@ -534,7 +535,7 @@ public final class EditorStore {
         self.playheadTime = .zero
         self.isPlaying = false
         self.selectedLayerID = activeProject.compositions.first?.layers.first?.id
-        self.selectedEffectID = activeProject.compositions.first?.layers.first?.effects.first?.id
+        self.selectedEffectID = activeProject.compositions.first?.layers.first?.effects.last?.id
         self.previewScale = 0.5
         self.upscalerConfig = activeProject.globalExportSettings.upscaler
         self.inspectorTab = .properties
@@ -552,7 +553,7 @@ public final class EditorStore {
         self.isSuppressingAutoSave = false
         restoreNavigation()
         selectedLayerID = activeComposition.layers.first?.id
-        selectedEffectID = selectedLayer?.effects.first?.id
+        selectedEffectID = selectedLayer?.effects.last?.id
 
         Task { @MainActor [weak self] in
             await self?.bootstrap()
@@ -755,7 +756,7 @@ public final class EditorStore {
         document.addLayer(layer)
         documentRevision &+= 1
         selectedLayerID = layer.id
-        selectedEffectID = layer.effects.first?.id
+        selectedEffectID = layer.effects.last?.id
         syncCurrentProjectInLobby()
         scheduleAutoSave()
     }
@@ -933,7 +934,7 @@ public final class EditorStore {
             } else {
                 let nextIdx = min(removedIdx, remaining.count - 1)
                 selectedLayerID = remaining[nextIdx].id
-                selectedEffectID = remaining[nextIdx].effects.first?.id
+                selectedEffectID = remaining[nextIdx].effects.last?.id
             }
         }
 
@@ -2590,7 +2591,7 @@ public final class EditorStore {
         self.documentRevision &+= 1
         if let createdLayer {
             self.selectedLayerID = createdLayer.id
-            self.selectedEffectID = createdLayer.effects.first?.id
+            self.selectedEffectID = createdLayer.effects.last?.id
         }
         self.syncCurrentProjectInLobby()
         self.scheduleAutoSave()
@@ -2882,7 +2883,7 @@ public final class EditorStore {
             proj.compositions[cIdx].layers[lIdx].effects.removeAll { $0.id == effectID }
         }
         if selectedEffectID == effectID {
-            selectedEffectID = selectedLayer?.effects.first?.id
+            selectedEffectID = selectedLayer?.effects.last?.id
         }
         if case .effectParameter(let targetFX, _, _) = activeGraphTarget, targetFX == effectID {
             activeGraphTarget = .transform(.positionY)
@@ -2899,6 +2900,27 @@ public final class EditorStore {
             }
         }
         documentRevision &+= 1
+        syncCurrentProjectInLobby()
+        scheduleAutoSave()
+    }
+
+    func copyEffectParameters(layerID: UUID, effectID: UUID) {
+        guard let layer = selectedLayer, layer.id == layerID,
+              let effect = layer.effects.first(where: { $0.id == effectID }) else { return }
+        copiedEffect = EffectParameterCopy(effect: effect, layer: layer)
+    }
+
+    func pasteEffectParameters(layerID: UUID, replacing id: UUID? = nil) {
+        guard let copiedEffect, var layer = selectedLayer, layer.id == layerID,
+              let pastedID = copiedEffect.paste(on: &layer, replacing: id) else { return }
+        document.mutate(label: id == nil ? "貼上特效" : "貼上特效參數") { proj in
+            guard let c = Self.activeCompositionIndex(in: proj),
+                  let l = proj.compositions[c].layers.firstIndex(where: { $0.id == layerID }) else { return }
+            proj.compositions[c].layers[l].effects = layer.effects
+        }
+        documentRevision &+= 1
+        if id != nil { clearSelectedTimelineKeyframes() }
+        selectedEffectID = pastedID
         syncCurrentProjectInLobby()
         scheduleAutoSave()
     }
@@ -5165,6 +5187,7 @@ public final class EditorStore {
     // MARK: - Private Helpers
 
     private func loadDocumentSilently(_ target: Project) {
+        copiedEffect = nil
         isSuppressingAutoSave = true
         isTransformSliderEditing = false
         isEffectSliderEditing = false
@@ -5183,7 +5206,7 @@ public final class EditorStore {
         playheadTime = .zero
         upscalerConfig = target.globalExportSettings.upscaler
         selectedLayerID = activeComposition.layers.first?.id
-        selectedEffectID = activeComposition.layers.first?.effects.first?.id
+        selectedEffectID = activeComposition.layers.first?.effects.last?.id
         isSuppressingAutoSave = false
     }
 
@@ -5376,7 +5399,7 @@ public final class EditorStore {
         }
         if let eff = selectedEffectID,
            selectedLayer?.effects.contains(where: { $0.id == eff }) != true {
-            selectedEffectID = selectedLayer?.effects.first?.id
+            selectedEffectID = selectedLayer?.effects.last?.id
         }
         if let kfLayerID = selectedTimelineKeyframeLayerID {
             if let layer = layers.first(where: { $0.id == kfLayerID }) {

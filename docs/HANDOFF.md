@@ -1,6 +1,6 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2027-01-01 13:37 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.10.1**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2027-01-01 14:04 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.10.1**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
@@ -61,6 +61,18 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2027-01-01 14:04 (UTC+8) — Codex（本機 Xcode 27.3）
+- 基準及 HEAD 29a6a27，承接前次特效面板與參數拷貝修改，均未提交、未發布。線上仍 v2.10.1。發布須另有明確指示。
+- TimelineView.swift、TimelineSnapEngine.swift 將主時間軸拖曳關鍵幀與吸附至關鍵幀的半徑由 14 pt 改 6 pt，其他磁吸目標維持 14 pt。曲線編輯器不變。
+- 主時間軸縮放每秒 28–1200 pt，預設仍為 96，滑桿採對數映射。縮放時錨定可見播放頭或視窗中心，放大後尺規顯示逐幀刻度，尺規及波形分塊繪製。
+- EditorCoreTests.swift 補磁吸、縮放與錨點測試。SwiftPM 120/120、本機 iOS Release 無簽名建置與 git diff --check 通過。待 iPad 驗證長片捲動、縮放定位和手指拖曳感受。
+
+#### 2027-01-01 14:01 (UTC+8) — Codex（本機 Xcode 27.3）
+- 基準與 HEAD 29a6a27，未提交、未推送、未發布。線上仍 v2.10.1，僅在明確要求後發布。
+- InspectorPanelView.swift 由上而下反向顯示特效，調整上移、下移和預設選取。保留原有渲染順序，逐字動畫與時間殘影固定於來源端。
+- EditorStore.swift 與新增的 EditorCore/EffectParameterCopy.swift 支援同專案跨片段拷貝、貼為新特效或指定同款覆寫。複製參數、曲線及特效不透明度，依入點平移關鍵幀，保留目標遮罩與開關。切換文件時清除剪貼內容。
+- 新增 EffectParameterCopyTests.swift。SwiftPM 118/118、本機 iOS Release 無簽名建置、git diff --check 通過。待 iPad 實機操作選單與檢查同款特效辨識。
 
 #### 2027-01-01 13:37 (UTC+8) — Codex（本機 Xcode 27.3）
 - 依本次明確指示發布 v2.10.1 build 82，e97d981 → 72160d5（時間軸工具列、影音顯示名稱、測試、VERSION、project.yml、CHANGELOG.md）→ aa1a33b（.github/local-ipa.json）。未恢復自動發布。
