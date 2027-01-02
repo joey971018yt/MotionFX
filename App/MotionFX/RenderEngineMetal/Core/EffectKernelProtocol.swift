@@ -254,6 +254,9 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
         case "fx.deep_bloom", "fx.prism_glow":
             try encodeDeepBloom(context: &context, params: params, input: input, output: output)
             return true
+        case "fx.optical_glow":
+            try encodeOpticalGlow(context: &context, params: params, input: input, output: output)
+            return true
         case "fx.exposure_flicker":
             try encodeExposureFlicker(context: &context, params: params, input: input, output: output)
             return true
@@ -477,6 +480,334 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
                 strength: film ? value("strength") * percent("blend") : percent("strength"),
                 threshold: film ? value("threshold") : -1,
                 shadowLift: film ? 0 : value("shadowLift"), warmth: film ? 0 : value("warmth")))
+        case "fx.chromatic_displacement":
+            struct ChromaticDisp {
+                var center: SIMD2<Float>
+                var displacement, spread, softness, angle, blend: Float
+                var mapSource, samples, edge: Int32
+            }
+            let mapCode: Int32 = switch params.string("mapSource") {
+            case "radial": 1
+            case "edges": 2
+            default: 0
+            }
+            return try run("chromatic_displacement_kernel", ChromaticDisp(
+                center: center(),
+                displacement: value("displacement"),
+                spread: percent("spread"),
+                softness: value("softness"),
+                angle: radians("angle"),
+                blend: percent("blend"),
+                mapSource: mapCode,
+                samples: Int32(value("samples").rounded()),
+                edge: edge
+            ))
+        case "fx.lens_flare":
+            struct LensFlare {
+                var tint: SIMD4<Float>
+                var streakTint: SIMD4<Float>
+                var source: SIMD2<Float>
+                var brightness, scale, streak, ghosts, halo, angle, blend: Float
+                var blades: Int32
+            }
+            let rawSource = params.values["source"]?.vec2Value ?? Vec2(x: 0.32, y: 0.28)
+            let sx = rawSource.x.isFinite ? rawSource.x : 0.32
+            let sy = rawSource.y.isFinite ? rawSource.y : 0.28
+            let bladeCode: Int32 = switch params.string("blades") {
+            case "8": 8
+            case "circle": 0
+            default: 6
+            }
+            return try run("real_lens_flare_kernel", LensFlare(
+                tint: color("tint"),
+                streakTint: color("streakTint"),
+                source: SIMD2(Float(sx), Float(sy)),
+                brightness: value("brightness"),
+                scale: percent("scale"),
+                streak: percent("streak"),
+                ghosts: percent("ghosts"),
+                halo: percent("halo"),
+                angle: radians("angle"),
+                blend: percent("blend"),
+                blades: bladeCode
+            ))
+        case "fx.planar_reflection":
+            struct Reflection {
+                var tint: SIMD4<Float>
+                var floorY, gap, opacity, falloff, blur, ripple, rippleFreq, time, blend: Float
+                var _pad0, _pad1, _pad2: Int32
+            }
+            return try run("planar_reflection_kernel", Reflection(
+                tint: color("tint"),
+                floorY: percent("floorY"),
+                gap: value("gap"),
+                opacity: percent("opacity"),
+                falloff: percent("falloff"),
+                blur: value("blur"),
+                ripple: value("ripple"),
+                rippleFreq: value("rippleFreq"),
+                time: time,
+                blend: percent("blend"),
+                _pad0: 0, _pad1: 0, _pad2: 0
+            ))
+        case "fx.drop_shadow_3d":
+            struct Shadow {
+                var color: SIMD4<Float>
+                var angle, distance, softness, skew, scaleY, opacity: Float
+                var shadowOnly, _pad: Int32
+            }
+            return try run("perspective_shadow_kernel", Shadow(
+                color: color("color"),
+                angle: radians("angle"),
+                distance: value("distance"),
+                softness: value("softness"),
+                skew: radians("skew"),
+                scaleY: percent("scaleY"),
+                opacity: percent("opacity"),
+                shadowOnly: params.bool("shadowOnly") ? 1 : 0,
+                _pad: 0
+            ))
+        case "fx.heat_distortion":
+            struct Heat {
+                var intensity, scale, speed, angle, heatBlur, shimmer, seed, time, blend: Float
+                var edge: Int32
+            }
+            return try run("heat_distortion_kernel", Heat(
+                intensity: value("intensity"),
+                scale: value("scale"),
+                speed: value("speed"),
+                angle: radians("angle"),
+                heatBlur: value("heatBlur"),
+                shimmer: percent("shimmer"),
+                seed: value("seed"),
+                time: time,
+                blend: percent("blend"),
+                edge: edge
+            ))
+        case "fx.cinema_mojo":
+            struct Mojo {
+                var mojo, skinProtect, warmth, tint, punch, fade, bleach, blend: Float
+            }
+            return try run("cinema_mojo_kernel", Mojo(
+                mojo: percent("mojo"),
+                skinProtect: percent("skinProtect"),
+                warmth: percent("warmth"),
+                tint: percent("tint"),
+                punch: percent("punch"),
+                fade: percent("fade"),
+                bleach: percent("bleach"),
+                blend: percent("blend")
+            ))
+        case "fx.film_emulation":
+            struct Film {
+                var strength, contrast, fade, warmth, grain, grainSize, vignette, seed, time, blend: Float
+                var stock: Int32
+            }
+            let stockCode: Int32 = switch params.string("stock") {
+            case "fuji3510": 1
+            case "portra": 2
+            case "bleach": 3
+            case "bw_tri_x": 4
+            default: 0
+            }
+            return try run("film_emulation_kernel", Film(
+                strength: percent("strength"),
+                contrast: percent("contrast"),
+                fade: percent("fade"),
+                warmth: percent("warmth"),
+                grain: percent("grain"),
+                grainSize: value("grainSize"),
+                vignette: percent("vignette"),
+                seed: value("seed"),
+                time: time,
+                blend: percent("blend"),
+                stock: stockCode
+            ))
+        case "fx.skin_retouch":
+            struct Skin {
+                var smooth, radius, detailPreserve, skinHue, skinRange, evenness, warmth, blend: Float
+                var showMask: Int32
+            }
+            return try run("skin_retouch_kernel", Skin(
+                smooth: percent("smooth"),
+                radius: value("radius"),
+                detailPreserve: percent("detailPreserve"),
+                skinHue: radians("skinHue"),
+                skinRange: percent("skinRange"),
+                evenness: percent("evenness"),
+                warmth: percent("warmth"),
+                blend: percent("blend"),
+                showMask: params.bool("showMask") ? 1 : 0
+            ))
+        case "fx.film_renoiser":
+            struct Renoiser {
+                var amount, size, shadowGrain, midtoneGrain, highlightGrain, colorAmount, sharpen, seed, time, blend: Float
+            }
+            return try run("film_renoiser_kernel", Renoiser(
+                amount: percent("amount"),
+                size: value("size"),
+                shadowGrain: percent("shadowGrain"),
+                midtoneGrain: percent("midtoneGrain"),
+                highlightGrain: percent("highlightGrain"),
+                colorAmount: percent("colorAmount"),
+                sharpen: percent("sharpen"),
+                seed: value("seed"),
+                time: time,
+                blend: percent("blend")
+            ))
+        case "fx.colorista_grade":
+            struct Colorista {
+                var shadowColor, midtoneColor, highlightColor: SIMD4<Float>
+                var zoneStrength, temperature, tint, pop, saturation, highlightRoll, blend: Float
+                var _pad: Int32
+            }
+            return try run("colorista_grade_kernel", Colorista(
+                shadowColor: color("shadowColor"),
+                midtoneColor: color("midtoneColor"),
+                highlightColor: color("highlightColor"),
+                zoneStrength: percent("zoneStrength"),
+                temperature: percent("temperature"),
+                tint: percent("tint"),
+                pop: percent("pop"),
+                saturation: percent("saturation"),
+                highlightRoll: percent("highlightRoll"),
+                blend: percent("blend"),
+                _pad: 0
+            ))
+        case "fx.vintage_misfire":
+            struct Misfire {
+                var scratches, dust, flicker, gateWeave, fading, vignette, frame, seed, blend: Float
+            }
+            return try run("vintage_misfire_kernel", Misfire(
+                scratches: percent("scratches"),
+                dust: percent("dust"),
+                flicker: percent("flicker"),
+                gateWeave: value("gateWeave"),
+                fading: percent("fading"),
+                vignette: percent("vignette"),
+                frame: floor(time * value("frameRate")),
+                seed: value("seed"),
+                blend: percent("blend")
+            ))
+        case "fx.uni_ecto":
+            struct Ecto {
+                var innerColor, outerColor: SIMD4<Float>
+                var glow, radius, turbulence, speed, originalMix, seed, time, blend: Float
+                var sourceMode, _pad0, _pad1, _pad2: Int32
+            }
+            let srcMode: Int32 = switch params.string("sourceMode") {
+            case "alpha": 1
+            case "luma": 2
+            default: 0
+            }
+            return try run("uni_ecto_kernel", Ecto(
+                innerColor: color("innerColor"),
+                outerColor: color("outerColor"),
+                glow: value("glow"),
+                radius: value("radius"),
+                turbulence: percent("turbulence"),
+                speed: value("speed"),
+                originalMix: percent("originalMix"),
+                seed: value("seed"),
+                time: time,
+                blend: percent("blend"),
+                sourceMode: srcMode,
+                _pad0: 0, _pad1: 0, _pad2: 0
+            ))
+        case "fx.uni_holomatrix":
+            struct Holomatrix {
+                var tint: SIMD4<Float>
+                var colorize, scanlines, lineDensity, glitch, flicker, ghosting, speed, seed, time, blend: Float
+                var _pad0, _pad1: Int32
+            }
+            return try run("uni_holomatrix_kernel", Holomatrix(
+                tint: color("tint"),
+                colorize: percent("colorize"),
+                scanlines: percent("scanlines"),
+                lineDensity: value("lineDensity"),
+                glitch: percent("glitch"),
+                flicker: percent("flicker"),
+                ghosting: value("ghosting"),
+                speed: value("speed"),
+                seed: value("seed"),
+                time: time,
+                blend: percent("blend"),
+                _pad0: 0, _pad1: 0
+            ))
+        case "fx.uni_retrograde":
+            struct Retrograde {
+                var colorAge, grain, edgeBlur, frameBorder, jitter, lightLeak, seed, time, blend: Float
+                var format: Int32
+            }
+            let fmt: Int32 = switch params.string("format") {
+            case "8mm": 1
+            case "16mm": 2
+            default: 0
+            }
+            return try run("uni_retrograde_kernel", Retrograde(
+                colorAge: percent("colorAge"),
+                grain: percent("grain"),
+                edgeBlur: percent("edgeBlur"),
+                frameBorder: percent("frameBorder"),
+                jitter: value("jitter"),
+                lightLeak: percent("lightLeak"),
+                seed: value("seed"),
+                time: time,
+                blend: percent("blend"),
+                format: fmt
+            ))
+        case "fx.uni_prism_displacement":
+            struct PrismDisp {
+                var center: SIMD2<Float>
+                var facets, refraction, dispersion, angle, softness, blend: Float
+                var style, edge: Int32
+            }
+            let styleCode: Int32 = switch params.string("style") {
+            case "radial": 1
+            case "diamond": 2
+            default: 0
+            }
+            return try run("uni_prism_displacement_kernel", PrismDisp(
+                center: center(),
+                facets: value("facets"),
+                refraction: value("refraction"),
+                dispersion: percent("dispersion"),
+                angle: radians("angle"),
+                softness: percent("softness"),
+                blend: percent("blend"),
+                style: styleCode,
+                edge: edge
+            ))
+        case "fx.uni_chromatic_aberration":
+            struct ChromaAb {
+                var center: SIMD2<Float>
+                var amount, falloff, twist, edgeBlur, redShift, blueShift, blend: Float
+                var edge: Int32
+            }
+            return try run("uni_chromatic_aberration_kernel", ChromaAb(
+                center: center(),
+                amount: percent("amount"),
+                falloff: percent("falloff"),
+                twist: percent("twist"),
+                edgeBlur: value("edgeBlur"),
+                redShift: value("redShift"),
+                blueShift: value("blueShift"),
+                blend: percent("blend"),
+                edge: edge
+            ))
+        case "fx.uni_finisher":
+            struct Finisher {
+                var denoise, detail, radius, clarity, vibrance, shadowRecover, blend: Float
+            }
+            return try run("uni_finisher_kernel", Finisher(
+                denoise: percent("denoise"),
+                detail: percent("detail"),
+                radius: value("radius"),
+                clarity: percent("clarity"),
+                vibrance: percent("vibrance"),
+                shadowRecover: percent("shadowRecover"),
+                blend: percent("blend")
+            ))
         default:
             return false
         }
@@ -1275,6 +1606,109 @@ public final class MetalEffectKernelRegistry: @unchecked Sendable {
             name: "deep_bloom_composite_kernel",
             context: context,
             textures: [input, mipTextures[0], output],
+            bytes: &comp,
+            length: MemoryLayout<CompositeParams>.stride
+        )
+    }
+
+    private func encodeOpticalGlow(
+        context: inout RenderContext,
+        params: EvaluatedEffectParams,
+        input: any MTLTexture,
+        output: any MTLTexture
+    ) throws {
+        struct PrefilterParams {
+            var threshold: Float
+            var softness: Float
+            var vibrance: Float
+            var alphaGlow: Int32
+        }
+        struct FilterParams { var radius: Float; var aspectRatio: Float; var levelWeight: Float }
+        struct CompositeParams {
+            var innerTint: SIMD4<Float>
+            var outerTint: SIMD4<Float>
+            var amount: Float
+            var originalMix: Float
+            var ditherSeed: Float
+            var blendMode: Int32
+        }
+
+        let levels = context.isExporting ? 6 : 5
+        var mipTextures: [any MTLTexture] = []
+        var w = max(1, input.width / 2)
+        var h = max(1, input.height / 2)
+        for _ in 0..<levels {
+            mipTextures.append(try context.borrowTexture(width: w, height: h))
+            w = max(1, w / 2)
+            h = max(1, h / 2)
+        }
+
+        var pre = PrefilterParams(
+            threshold: Float(params.double("threshold", default: 0.55)),
+            softness: Float(params.double("softness", default: 0.25)),
+            vibrance: Float(min(max(params.double("vibrance", default: 50.0) / 100.0, 0.0), 1.0)),
+            alphaGlow: params.bool("alphaGlow") ? 1 : 0
+        )
+        try dispatchCompute(
+            name: "optical_glow_prefilter_kernel",
+            context: context,
+            textures: [input, mipTextures[0]],
+            bytes: &pre,
+            length: MemoryLayout<PrefilterParams>.stride
+        )
+
+        let size = Float(min(max(params.double("size", default: 1.0), 0.05), 4.0))
+        let anamorphic = Float(min(max(params.double("anamorphic", default: 1.0), 0.2), 5.0))
+        for i in 0..<(levels - 1) {
+            var fp = FilterParams(radius: size, aspectRatio: anamorphic, levelWeight: 1.0)
+            try dispatchCompute(
+                name: "deep_bloom_downsample_kernel",
+                context: context,
+                textures: [mipTextures[i], mipTextures[i + 1]],
+                bytes: &fp,
+                length: MemoryLayout<FilterParams>.stride
+            )
+        }
+
+        let coreTex = mipTextures[0]
+        for i in stride(from: levels - 2, through: 0, by: -1) {
+            let dest = try context.borrowTexture(width: mipTextures[i].width, height: mipTextures[i].height)
+            var fp = FilterParams(radius: size, aspectRatio: anamorphic, levelWeight: 0.72)
+            try dispatchCompute(
+                name: "deep_bloom_upsample_kernel",
+                context: context,
+                textures: [mipTextures[i + 1], mipTextures[i], dest],
+                bytes: &fp,
+                length: MemoryLayout<FilterParams>.stride
+            )
+            mipTextures[i] = dest
+        }
+
+        let innerColor = params.values["innerTint"]?.colorValue ?? .white
+        let outerColor = params.values["outerTint"]?.colorValue ?? .white
+        let isScreen = params.string("blendMode", default: "add") == "screen"
+        var comp = CompositeParams(
+            innerTint: SIMD4(
+                Self.srgbToLinear(Float(innerColor.r)),
+                Self.srgbToLinear(Float(innerColor.g)),
+                Self.srgbToLinear(Float(innerColor.b)),
+                1.0
+            ),
+            outerTint: SIMD4(
+                Self.srgbToLinear(Float(outerColor.r)),
+                Self.srgbToLinear(Float(outerColor.g)),
+                Self.srgbToLinear(Float(outerColor.b)),
+                1.0
+            ),
+            amount: Float(max(params.double("amount", default: 1.2), 0.0)),
+            originalMix: Float(min(max(params.double("originalMix", default: 100.0) / 100.0, 0.0), 1.0)),
+            ditherSeed: Float(context.evaluationTimeSeconds.truncatingRemainder(dividingBy: 97.0) + 1.0),
+            blendMode: isScreen ? 1 : 0
+        )
+        try dispatchCompute(
+            name: "optical_glow_composite_kernel",
+            context: context,
+            textures: [input, coreTex, mipTextures[0], output],
             bytes: &comp,
             length: MemoryLayout<CompositeParams>.stride
         )

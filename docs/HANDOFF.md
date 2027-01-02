@@ -66,6 +66,61 @@
 
 ### 交接紀錄（最新在前）
 
+#### 2027-01-02 11:08 (UTC+8) — Antigravity（本機 Xcode 27.3）
+- **Commit / 狀態**：基準 `d50e870`（承接本機未提交的第一批 VFX Suite 6 款與第二批 Magic Bullet 6 款）。三批共 **18 款 Red Giant 原生 Metal 特效均留存於本地工作區，未提交、未推送、未發布**；線上仍為 `v2.11.0` build 83。發布須另有明確指示。
+- **完成內容**：完成 Red Giant 紅巨人全套**第三批 — Red Giant Universe 熱門風格組（6 款原生 Metal 特效）**，目錄由 **90 → 96**（GPU 特效 **88 → 94**、Metal kernels **66 → 72**），並將 `.universe`（「Universe」）插件對照家族擴至 **8 款**。
+  1. `fx.uni_ecto`（靈氣霓虹發光 / `Universe Ecto`）：支援 `edges`/`alpha`/`luma` 三種發光來源、`fbm3D` 氣流擾動與雙層霓虹／靈氣染色光環。
+  2. `fx.uni_holomatrix`（科幻全息投影 / `Universe Holomatrix II`）：水平掃描條干擾、訊號重影、單色化全息染色、捲動細掃描線＋寬光帶與閃爍。
+  3. `fx.uni_retrograde`（復古 8mm 底片 / `Universe Retrograde`）：支援 `super8`/`8mm`/`16mm` 三種規格圓角片框、片門微抖動、邊緣柔焦、泛黃褪色、漏光與顆粒。
+  4. `fx.uni_prism_displacement`（稜鏡折射位移 / `Universe Prism Displacement`）：`linear`/`radial`/`diamond` 三種玻璃切面折射位移與 R/G/B 稜鏡色散。
+  5. `fx.uni_chromatic_aberration`（鏡頭色差畸變 / `Universe Chromatic Aberration`）：中心保護之徑向＋切向旋轉 R/B 色差畸變與邊緣柔化。
+  6. `fx.uni_finisher`（質感微雕潤飾 / `Universe Finisher`）：9-tap 雙邊降噪、高頻細節微雕銳化、通透微對比、暗部提亮與自然鮮豔度。
+- **主要異動檔案**：`Packages/EffectRegistry/Sources/EffectRegistry/EffectRegistry.swift`、`Packages/EffectRegistry/Sources/EffectRegistry/BuiltinEffectCatalog.swift`、`App/MotionFX/RenderEngineMetal/Shaders/RedGiantUniverse.metal`（新增）、`App/MotionFX/RenderEngineMetal/Core/EffectKernelProtocol.swift`、`.github/workflows/ios-build.yml`、`Packages/EffectRegistry/Tests/EffectRegistryTests/EffectRegistryTests.swift`、`Tests/MaskRasterTests/VideoExportTests.swift`、`docs/HANDOFF.md`（連同前兩批 `RedGiantVFX.metal`、`RedGiantMagicBullet.metal`）
+- **驗證結果**：
+  - 靜態檢查通過：`OK: 94/96 effects covered, 72 Metal kernels aligned, 0 HLSL hits.`
+  - 本機 SwiftPM 建置與單元測試通過：**126/126**（`PresetArchiveTests` 6、`MediaImportTests` 5、`MaskRasterTests` 35、`EffectRegistryTests` 17、`EditorCoreTests` 55、`CurveMathTests` 8），含新增 `testRedGiantUniverseSuiteDiscoveryAndDefaults` 與真實 Metal GPU 像素測試 `testRedGiantUniverseSuiteMetalRendering`（無 NaN/Inf）。
+  - 本機 `xcodegen generate` 與 `Xcode 27.3` Release iOS 未簽名編譯通過：`** BUILD SUCCEEDED **`（41 秒，0 Swift／Metal 警告，三份新 `.metal` 皆已編譯連結進 `default.metallib`）。
+- **待辦與注意事項**：
+  - 若後續使用者指示發布，須先更新 `VERSION`、`project.yml`、`CHANGELOG.md`（**白話說明置於技術細節前**）並走本機 IPA 打包＋`.github/local-ipa.json` 流程。
+  - iPad 實機待驗證 18 款 Red Giant 特效的視覺表現與效能，以及既有 `v2.11.0` 待辦項目。
+
+#### 2027-01-02 11:01 (UTC+8) — Antigravity（本機 Xcode 27.3）
+- **Commit / 狀態**：基準 `d50e870`（承接本機未提交的第一批 Red Giant VFX Suite 6 款）。兩批共 **12 款 Red Giant 原生 Metal 特效均留存於本地工作區，未提交、未推送、未發布**；線上仍為 `v2.11.0` build 83。發布須另有明確指示。
+- **完成內容**：完成 Red Giant 紅巨人全套**第二批 — Red Giant Magic Bullet 電影調色組（6 款原生 Metal 特效）**，目錄由 **84 → 90**（GPU 特效 **82 → 88**、Metal kernels **60 → 66**），並將 `.magic`（「Magic Bullet」）插件對照家族擴至 **8 款**。
+  1. `fx.cinema_mojo`（電影青橙調色 / `Magic Bullet Mojo II`）：膚色偵測保護、非膚色陰影推向青藍、膚色暖調、電影反差、柔霧與漂白質感。
+  2. `fx.film_emulation`（膠片底片模擬 / `Magic Bullet Film`）：5 款經典底片曲線（`kodak2383`、`fuji3510`、`portra`、`bleach`、`bw_tri_x`）、對比／褪色／色溫、有機顆粒與暗角。
+  3. `fx.skin_retouch`（人像柔膚修飾 / `Magic Bullet Cosmo II`）：HSV 膚色遮罩隔離、13-tap 邊緣保留雙邊濾波、膚色均勻／紅潤微調與 `showMask` 檢視。
+  4. `fx.film_renoiser`（電影噪點重塑 / `Magic Bullet Renoiser`）：暗部／中間調／高光分區有機顆粒、彩色噪點比例與 5-tap 質感微銳化。
+  5. `fx.colorista_grade`（分區電影調色 / `Magic Bullet Colorista`）：暗／中／亮三區獨立染色、色溫色調、`pop` 局部反差、飽和度與軟性高光柔降。
+  6. `fx.vintage_misfire`（老電影膠片做舊 / `Magic Bullet Misfire`）：離散片門抖動、放映機亮度閃爍、垂直刮痕、灰塵斑點、暖黃褪色與片門暗角。
+- **主要異動檔案**：`Packages/EffectRegistry/Sources/EffectRegistry/EffectRegistry.swift`、`Packages/EffectRegistry/Sources/EffectRegistry/BuiltinEffectCatalog.swift`、`App/MotionFX/RenderEngineMetal/Shaders/RedGiantMagicBullet.metal`（新增）、`App/MotionFX/RenderEngineMetal/Core/EffectKernelProtocol.swift`、`.github/workflows/ios-build.yml`、`Packages/EffectRegistry/Tests/EffectRegistryTests/EffectRegistryTests.swift`、`Tests/MaskRasterTests/VideoExportTests.swift`、`docs/HANDOFF.md`（連同第一批 `RedGiantVFX.metal`）
+- **驗證結果**：
+  - 靜態檢查通過：`OK: 88/90 effects covered, 66 Metal kernels aligned, 0 HLSL hits.`
+  - 本機 SwiftPM 建置與單元測試通過：**124/124**（`PresetArchiveTests` 6、`MediaImportTests` 5、`MaskRasterTests` 34、`EffectRegistryTests` 16、`EditorCoreTests` 55、`CurveMathTests` 8），含新增 `testRedGiantMagicBulletSuiteDiscoveryAndDefaults` 與真實 Metal GPU 像素測試 `testRedGiantMagicBulletSuiteMetalRendering`（無 NaN/Inf）。
+  - 本機 `xcodegen generate` 與 `Xcode 27.3` Release iOS 未簽名編譯通過：`** BUILD SUCCEEDED **`（40 秒，0 Swift／Metal 警告，`RedGiantMagicBullet.air` 已連結進 `default.metallib`）。
+- **待辦與注意事項**：
+  - 若後續使用者指示發布，須先更新 `VERSION`、`project.yml`、`CHANGELOG.md`（**白話說明置於技術細節前**）並走本機 IPA 打包＋`.github/local-ipa.json` 流程。
+  - iPad 實機待驗證 12 款 Red Giant 特效的視覺表現與效能，以及既有 `v2.11.0` 待辦項目。
+
+#### 2027-01-02 10:55 (UTC+8) — Antigravity（本機 Xcode 27.3）
+- **Commit / 狀態**：基準 `d50e870`（已同步遠端第 6 條白話 Release 文案規則）。本批修改**留存於本地工作區，未提交、未推送、未發布**；線上仍為 `v2.11.0` build 83。發布須另有明確指示。
+- **完成內容**：完成 Red Giant 紅巨人全套**第一批 — Red Giant VFX Suite（6 款原生 Metal 特效）**，目錄由 **78 → 84**（GPU 特效 **76 → 82**、Metal kernels **53 → 60**），並於 `EffectFamily` 新增 `.vfx`（「Red Giant VFX」）插件對照分組與「紅巨人」跨家族搜尋詞（`.vfx` / `.magic` / `.universe`）。
+  1. `fx.optical_glow`（光學反平方輝光）：`optical_glow_prefilter_kernel` + `deep_bloom` 金字塔 + `optical_glow_composite_kernel`（雙染色、反平方核心＋寬層光暈、`alphaGlow`、`vibrance`、HDR 安全 `screen`/`add`）。
+  2. `fx.chromatic_displacement`（色散位移）：依 `luminance`/`radial`/`edges` 位移並進行多階連續光譜展開取樣。
+  3. `fx.lens_flare`（真實鏡頭眩光）：光源核心、6/8/圓形光圈葉片星芒、變形水平拉絲、6 組色散光斑與彩虹光環。
+  4. `fx.planar_reflection`（鏡面地板倒影）：反射面位置、間距、漸隱、模糊與動態波紋，自動相容透明圖層前景與不透明地板。
+  5. `fx.drop_shadow_3d`（透視長投影）：角度、距離、柔邊、傾斜與縱向拉伸（支援 `shadowOnly`）。
+  6. `fx.heat_distortion`（熱浪空氣扭曲）：`fbm3D` 升騰熱氣流扭曲、熱霧模糊與微閃爍。
+- **主要異動檔案**：`Packages/EffectRegistry/Sources/EffectRegistry/EffectRegistry.swift`、`Packages/EffectRegistry/Sources/EffectRegistry/BuiltinEffectCatalog.swift`、`App/MotionFX/RenderEngineMetal/Shaders/RedGiantVFX.metal`（新增）、`App/MotionFX/RenderEngineMetal/Core/EffectKernelProtocol.swift`、`.github/workflows/ios-build.yml`、`Packages/EffectRegistry/Tests/EffectRegistryTests/EffectRegistryTests.swift`、`Tests/MaskRasterTests/VideoExportTests.swift`、`docs/HANDOFF.md`
+- **驗證結果**：
+  - 靜態檢查通過：`OK: 82/84 effects covered, 60 Metal kernels aligned, 0 HLSL hits.`
+  - 本機 SwiftPM 建置與單元測試通過：**122/122**（`PresetArchiveTests` 6、`MediaImportTests` 5、`MaskRasterTests` 33、`EffectRegistryTests` 15、`EditorCoreTests` 55、`CurveMathTests` 8），含新增 `testRedGiantVFXSuiteDiscoveryAndDefaults` 與真實 Metal GPU 像素測試 `testRedGiantVFXSuiteMetalRendering`（無 NaN/Inf）。
+  - 本機 `xcodegen generate` 與 `Xcode 27.3` Release iOS 未簽名編譯通過：`** BUILD SUCCEEDED **`（47 秒，0 Swift／Metal 警告，`RedGiantVFX.air` 已連結進 `default.metallib`）。
+- **待辦與注意事項**：
+  - **第二批規劃**：Red Giant Magic Bullet 電影調色組（建議 6 款，如 Mojo 青橙調色、Film 膠片模擬、Cosmo 人像柔膚、Renoiser 電影顆粒等）。
+  - 若後續依指示發布，須先同步更新 `VERSION`、`project.yml` 與 `CHANGELOG.md`（**白話說明置於技術細節前**）。
+  - iPad 實機待驗證 6 款 VFX Suite 效果的視覺手感、4K 效能及既有 `v2.11.0` 待辦項目。
+
 #### 2027-01-01 15:52 (UTC+8) — Antigravity（遠端文件維護）
 - **Commit / 狀態**：`15caa2f` → 本次純文件提交（`[skip ci]`）
 - **完成內容**：依使用者指示於第 2 節「接力規則」新增第 6 條，規定未來每次發布更新的 Release 文案除專業術語外須附上白話說明，且白話說明置於技術／更新細節前面。未重建既有接力文件，也未改動任何程式碼。

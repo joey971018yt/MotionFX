@@ -561,7 +561,7 @@ public enum BuiltinEffectCatalog {
                 )
             ]
         )
-    ] + creativeEffects + transitions
+    ] + creativeEffects + redGiantVFXEffects + redGiantMagicBulletEffects + redGiantUniverseEffects + transitions
 
     private static let transitions: [EffectDescriptor] = {
         let common = [
@@ -852,6 +852,322 @@ public enum BuiltinEffectCatalog {
             searchAliases: ["Diffusion", "Black Pro-Mist", "黑柔", "柔光", "BCC"], milestone: "M5",
             parameters: [scalar("strength", "強度", 45, 0...100, "%"), scalar("radius", "柔焦半徑", 8, 0...60, "px"),
                          scalar("shadowLift", "暗部提升", 0.025, 0...0.3), scalar("warmth", "暖色", 0.15, -1...1)]
+        )
+    ]
+
+    // MARK: - Red Giant VFX Suite 原生等效組
+
+    private static let redGiantVFXEffects: [EffectDescriptor] = [
+        EffectDescriptor(
+            id: "fx.optical_glow", category: .stylize, displayName: "光學反平方輝光",
+            searchAliases: ["Optical Glow", "VFX Optical Glow", "Red Giant", "紅巨人", "光學輝光"],
+            milestone: "M5",
+            parameters: [
+                scalar("amount", "輝光強度", 1.2, 0...5),
+                scalar("size", "擴散大小", 1.0, 0.05...4.0),
+                scalar("threshold", "高光閾值", 0.55, 0...3.0),
+                scalar("softness", "閾值柔化", 0.25, 0.01...1.0),
+                scalar("anamorphic", "寬高拉絲比", 1.0, 0.2...5.0),
+                scalar("vibrance", "輝光鮮豔度", 50, 0...100, "%"),
+                color("innerTint", "核心染色", .white),
+                color("outerTint", "外緣染色", .white),
+                ParameterDescriptor(key: "alphaGlow", displayName: "從透明度發光", type: .bool,
+                                    defaultValue: .bool(false), isAnimatable: false),
+                ParameterDescriptor(key: "blendMode", displayName: "混合模式", type: .enumChoice,
+                                    defaultValue: .enumIndex("add"), enumOptions: ["add", "screen"],
+                                    isAnimatable: false),
+                scalar("originalMix", "原圖混合", 100, 0...100, "%")
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.chromatic_displacement", category: .distort, displayName: "色散位移",
+            searchAliases: ["Chromatic Displacement", "VFX Chromatic Displacement", "Red Giant", "紅巨人", "光譜位移"],
+            milestone: "M5",
+            parameters: [
+                scalar("displacement", "位移量", 28, -200...200, "px"),
+                scalar("spread", "光譜展開", 65, 0...100, "%"),
+                ParameterDescriptor(key: "mapSource", displayName: "位移依據", type: .enumChoice,
+                                    defaultValue: .enumIndex("luminance"),
+                                    enumOptions: ["luminance", "radial", "edges"], isAnimatable: false),
+                scalar("softness", "位移柔化", 3, 0...24, "px"),
+                scalar("angle", "偏移角度", 0, -360...360, "°"),
+                center,
+                ParameterDescriptor(key: "samples", displayName: "光譜階數", type: .float,
+                                    defaultValue: .double(10), minValue: 4, maxValue: 20, isAnimatable: false),
+                edgeMode, blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.lens_flare", category: .stylize, displayName: "真實鏡頭眩光",
+            searchAliases: ["Real Lens Flares", "Knoll Light Factory", "Lens Flare", "Red Giant", "紅巨人", "鏡頭光暈", "光斑"],
+            milestone: "M5",
+            parameters: [
+                ParameterDescriptor(key: "source", displayName: "光源位置", type: .vec2,
+                                    defaultValue: .vec2(Vec2(x: 0.32, y: 0.28))),
+                scalar("brightness", "亮度", 1.2, 0...5),
+                scalar("scale", "眩光比例", 100, 10...300, "%"),
+                scalar("streak", "水平拉絲", 65, 0...200, "%"),
+                scalar("ghosts", "光圈光斑", 75, 0...200, "%"),
+                scalar("halo", "彩虹光環", 45, 0...200, "%"),
+                ParameterDescriptor(key: "blades", displayName: "光圈葉片", type: .enumChoice,
+                                    defaultValue: .enumIndex("6"), enumOptions: ["6", "8", "circle"],
+                                    isAnimatable: false),
+                scalar("angle", "旋轉角度", 15, -360...360, "°"),
+                color("tint", "主光色", RGBA(r: 1.0, g: 0.92, b: 0.80, a: 1.0)),
+                color("streakTint", "拉絲色", RGBA(r: 0.35, g: 0.68, b: 1.0, a: 1.0)),
+                blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.planar_reflection", category: .stylize, displayName: "鏡面地板倒影",
+            searchAliases: ["VFX Reflection", "Reflection", "Red Giant", "紅巨人", "倒影", "水面反射"],
+            milestone: "M5",
+            parameters: [
+                scalar("floorY", "反射面位置", 72, 0...100, "%"),
+                scalar("gap", "垂直間距", 0, -100...100, "px"),
+                scalar("opacity", "倒影不透明度", 60, 0...100, "%"),
+                scalar("falloff", "漸隱長度", 45, 5...100, "%"),
+                scalar("blur", "模糊度", 8, 0...40, "px"),
+                scalar("ripple", "波紋強度", 0, 0...30, "px"),
+                scalar("rippleFreq", "波紋密度", 12, 1...40),
+                color("tint", "倒影染色", .white),
+                blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.drop_shadow_3d", category: .stylize, displayName: "透視長投影",
+            searchAliases: ["VFX Shadow", "Drop Shadow", "Red Giant", "紅巨人", "投影", "立體陰影"],
+            milestone: "M5",
+            parameters: [
+                scalar("angle", "投影角度", 135, -360...360, "°"),
+                scalar("distance", "投影距離", 24, 0...200, "px"),
+                scalar("softness", "柔和度", 12, 0...60, "px"),
+                scalar("skew", "傾斜角度", 0, -70...70, "°"),
+                scalar("scaleY", "縱向拉伸", 100, 10...200, "%"),
+                scalar("opacity", "不透明度", 65, 0...100, "%"),
+                color("color", "陰影顏色", RGBA(r: 0, g: 0, b: 0, a: 1)),
+                ParameterDescriptor(key: "shadowOnly", displayName: "僅顯示陰影", type: .bool,
+                                    defaultValue: .bool(false), isAnimatable: false)
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.heat_distortion", category: .distort, displayName: "熱浪空氣扭曲",
+            searchAliases: ["Heat Wave", "VFX Heat Wave", "Heatwave", "Red Giant", "紅巨人", "熱浪", "空氣扭曲"],
+            milestone: "M5",
+            parameters: [
+                scalar("intensity", "扭曲強度", 16, 0...100, "px"),
+                scalar("scale", "波紋尺度", 80, 10...300, "px"),
+                scalar("speed", "上升速度", 2.0, -10...10),
+                scalar("angle", "流動方向", 0, -360...360, "°"),
+                scalar("heatBlur", "熱霧模糊", 2, 0...20, "px"),
+                scalar("shimmer", "亮暗閃爍", 20, 0...100, "%"),
+                seed, edgeMode, blend
+            ]
+        )
+    ]
+
+    // MARK: - Red Giant Magic Bullet 電影調色原生等效組
+
+    private static let redGiantMagicBulletEffects: [EffectDescriptor] = [
+        EffectDescriptor(
+            id: "fx.cinema_mojo", category: .color, displayName: "電影青橙調色",
+            searchAliases: ["Magic Bullet Mojo", "Mojo II", "Red Giant", "紅巨人", "青橙色調", "好萊塢調色"],
+            milestone: "M5",
+            parameters: [
+                scalar("mojo", "青橙強度", 65, 0...100, "%"),
+                scalar("skinProtect", "膚色保護", 75, 0...100, "%"),
+                scalar("warmth", "膚色暖度", 15, -100...100, "%"),
+                scalar("tint", "陰影青調", 25, -100...100, "%"),
+                scalar("punch", "電影反差", 20, 0...100, "%"),
+                scalar("fade", "暗部柔霧", 10, 0...100, "%"),
+                scalar("bleach", "漂白質感", 0, 0...100, "%"),
+                blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.film_emulation", category: .color, displayName: "膠片底片模擬",
+            searchAliases: ["Magic Bullet Film", "Film Stock", "Kodak 2383", "Red Giant", "紅巨人", "底片模擬", "電影膠片"],
+            milestone: "M5",
+            parameters: [
+                ParameterDescriptor(key: "stock", displayName: "底片類型", type: .enumChoice,
+                                    defaultValue: .enumIndex("kodak2383"),
+                                    enumOptions: ["kodak2383", "fuji3510", "portra", "bleach", "bw_tri_x"],
+                                    isAnimatable: false),
+                scalar("strength", "模擬強度", 80, 0...100, "%"),
+                scalar("contrast", "對比度", 110, 0...200, "%"),
+                scalar("fade", "褪色度", 12, 0...100, "%"),
+                scalar("warmth", "色溫偏移", 0, -100...100, "%"),
+                scalar("grain", "底片顆粒", 18, 0...100, "%"),
+                scalar("grainSize", "顆粒大小", 1.2, 0.5...4.0),
+                scalar("vignette", "暗角", 20, 0...100, "%"),
+                seed, blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.skin_retouch", category: .blur, displayName: "人像柔膚修飾",
+            searchAliases: ["Magic Bullet Cosmo", "Cosmo II", "Skin Retouch", "Red Giant", "紅巨人", "磨皮", "人像柔膚"],
+            milestone: "M5",
+            parameters: [
+                scalar("smooth", "柔膚強度", 55, 0...100, "%"),
+                scalar("radius", "平滑半徑", 6, 1...24, "px"),
+                scalar("detailPreserve", "細節保留", 60, 0...100, "%"),
+                scalar("skinHue", "膚色色相偏移", 0, -60...60, "°"),
+                scalar("skinRange", "膚色範圍", 50, 10...100, "%"),
+                scalar("evenness", "膚色均勻", 30, 0...100, "%"),
+                scalar("warmth", "紅潤微調", 10, -100...100, "%"),
+                ParameterDescriptor(key: "showMask", displayName: "檢視膚色遮罩", type: .bool,
+                                    defaultValue: .bool(false), isAnimatable: false),
+                blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.film_renoiser", category: .stylize, displayName: "電影噪點重塑",
+            searchAliases: ["Magic Bullet Renoiser", "Renoiser", "Film Texture", "Red Giant", "紅巨人", "電影顆粒", "質感噪點"],
+            milestone: "M5",
+            parameters: [
+                scalar("amount", "顆粒強度", 28, 0...100, "%"),
+                scalar("size", "顆粒尺度", 1.3, 0.5...5.0),
+                scalar("shadowGrain", "暗部顆粒", 120, 0...200, "%"),
+                scalar("midtoneGrain", "中間調顆粒", 100, 0...200, "%"),
+                scalar("highlightGrain", "高光顆粒", 45, 0...200, "%"),
+                scalar("colorAmount", "彩色噪點", 35, 0...100, "%"),
+                scalar("sharpen", "質感銳化", 25, 0...100, "%"),
+                seed, blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.colorista_grade", category: .color, displayName: "分區電影調色",
+            searchAliases: ["Magic Bullet Colorista", "Colorista", "Red Giant", "紅巨人", "分區調色", "電影色彩"],
+            milestone: "M5",
+            parameters: [
+                color("shadowColor", "暗部色偏", .white),
+                color("midtoneColor", "中間調色偏", .white),
+                color("highlightColor", "高光色偏", .white),
+                scalar("zoneStrength", "分區強度", 50, 0...100, "%"),
+                scalar("temperature", "色溫", 0, -100...100, "%"),
+                scalar("tint", "色調", 0, -100...100, "%"),
+                scalar("pop", "局部反差", 15, -100...100, "%"),
+                scalar("saturation", "飽和度", 100, 0...200, "%"),
+                scalar("highlightRoll", "高光柔降", 20, 0...100, "%"),
+                blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.vintage_misfire", category: .stylize, displayName: "老電影膠片做舊",
+            searchAliases: ["Magic Bullet Misfire", "Misfire", "Old Film", "Red Giant", "紅巨人", "老電影", "膠片刮痕"],
+            milestone: "M5",
+            parameters: [
+                scalar("scratches", "垂直刮痕", 45, 0...100, "%"),
+                scalar("dust", "灰塵斑點", 35, 0...100, "%"),
+                scalar("flicker", "亮度閃爍", 30, 0...100, "%"),
+                scalar("gateWeave", "片門抖動", 2, 0...20, "px"),
+                scalar("fading", "老片褪色", 40, 0...100, "%"),
+                scalar("vignette", "片門暗角", 45, 0...100, "%"),
+                ParameterDescriptor(key: "frameRate", displayName: "播放更新率", type: .float,
+                                    defaultValue: .double(18), minValue: 4, maxValue: 30,
+                                    unitLabel: "fps", isAnimatable: false),
+                seed, blend
+            ]
+        )
+    ]
+
+    // MARK: - Red Giant Universe 熱門風格原生等效組
+
+    private static let redGiantUniverseEffects: [EffectDescriptor] = [
+        EffectDescriptor(
+            id: "fx.uni_ecto", category: .stylize, displayName: "靈氣霓虹發光",
+            searchAliases: ["Universe Ecto", "uni.Ecto", "Ecto", "Red Giant", "紅巨人", "靈氣光環", "鬼火發光"],
+            milestone: "M5",
+            parameters: [
+                scalar("glow", "發光強度", 1.6, 0...5),
+                scalar("radius", "靈氣半徑", 12, 1...40, "px"),
+                scalar("turbulence", "氣流擾動", 55, 0...100, "%"),
+                scalar("speed", "流動速度", 2.0, -10...10),
+                color("innerColor", "內層霓虹色", RGBA(r: 0.35, g: 0.95, b: 1.0, a: 1.0)),
+                color("outerColor", "外層靈氣色", RGBA(r: 0.42, g: 0.22, b: 1.0, a: 1.0)),
+                ParameterDescriptor(key: "sourceMode", displayName: "發光來源", type: .enumChoice,
+                                    defaultValue: .enumIndex("edges"),
+                                    enumOptions: ["edges", "alpha", "luma"], isAnimatable: false),
+                scalar("originalMix", "原圖混合", 100, 0...100, "%"),
+                seed, blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.uni_holomatrix", category: .stylize, displayName: "科幻全息投影",
+            searchAliases: ["Universe Holomatrix", "Holomatrix II", "uni.Holomatrix", "Hologram", "Red Giant", "紅巨人", "全息投影"],
+            milestone: "M5",
+            parameters: [
+                color("tint", "全息色調", RGBA(r: 0.18, g: 0.85, b: 1.0, a: 1.0)),
+                scalar("colorize", "單色化程度", 85, 0...100, "%"),
+                scalar("scanlines", "掃描線強度", 55, 0...100, "%"),
+                scalar("lineDensity", "掃描線密度", 140, 20...400),
+                scalar("glitch", "訊號干擾", 30, 0...100, "%"),
+                scalar("flicker", "亮度閃爍", 25, 0...100, "%"),
+                scalar("ghosting", "訊號重影", 4, 0...30, "px"),
+                scalar("speed", "滾動速度", 2.5, -10...10),
+                seed, blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.uni_retrograde", category: .stylize, displayName: "復古 8mm 底片",
+            searchAliases: ["Universe Retrograde", "uni.Retrograde", "Retrograde", "Super 8", "8mm", "Red Giant", "紅巨人", "復古膠片"],
+            milestone: "M5",
+            parameters: [
+                ParameterDescriptor(key: "format", displayName: "底片規格", type: .enumChoice,
+                                    defaultValue: .enumIndex("super8"),
+                                    enumOptions: ["super8", "8mm", "16mm"], isAnimatable: false),
+                scalar("colorAge", "年代泛黃", 55, 0...100, "%"),
+                scalar("grain", "膠片顆粒", 35, 0...100, "%"),
+                scalar("edgeBlur", "邊緣柔焦", 30, 0...100, "%"),
+                scalar("frameBorder", "圓角片框", 40, 0...100, "%"),
+                scalar("jitter", "片門抖動", 2, 0...15, "px"),
+                scalar("lightLeak", "邊緣漏光", 25, 0...100, "%"),
+                seed, blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.uni_prism_displacement", category: .distort, displayName: "稜鏡折射位移",
+            searchAliases: ["Universe Prism Displacement", "uni.Prism Displacement", "Prism Displacement", "Red Giant", "紅巨人", "稜鏡位移", "玻璃折射"],
+            milestone: "M5",
+            parameters: [
+                ParameterDescriptor(key: "style", displayName: "切面樣式", type: .enumChoice,
+                                    defaultValue: .enumIndex("linear"),
+                                    enumOptions: ["linear", "radial", "diamond"], isAnimatable: false),
+                scalar("facets", "稜鏡數量", 8, 2...32),
+                scalar("refraction", "折射位移", 26, -150...150, "px"),
+                scalar("dispersion", "稜鏡色散", 55, 0...100, "%"),
+                scalar("angle", "切面角度", 25, -360...360, "°"),
+                scalar("softness", "切邊柔化", 15, 0...100, "%"),
+                center, edgeMode, blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.uni_chromatic_aberration", category: .distort, displayName: "鏡頭色差畸變",
+            searchAliases: ["Universe Chromatic Aberration", "uni.Chromatic Aberration", "Lens Aberration", "Red Giant", "紅巨人", "邊緣色差"],
+            milestone: "M5",
+            parameters: [
+                scalar("amount", "色差強度", 35, -100...100, "%"),
+                scalar("falloff", "中心保護範圍", 35, 0...100, "%"),
+                scalar("twist", "切向旋轉色差", 0, -100...100, "%"),
+                scalar("edgeBlur", "邊緣柔化", 2, 0...20, "px"),
+                scalar("redShift", "R 偏移倍數", 1.0, -2...2),
+                scalar("blueShift", "B 偏移倍數", -1.0, -2...2),
+                center, edgeMode, blend
+            ]
+        ),
+        EffectDescriptor(
+            id: "fx.uni_finisher", category: .blur, displayName: "質感微雕潤飾",
+            searchAliases: ["Universe Finisher", "uni.Finisher", "Finisher", "Red Giant", "紅巨人", "畫面降噪銳化", "畫質潤飾"],
+            milestone: "M5",
+            parameters: [
+                scalar("denoise", "智慧降噪", 35, 0...100, "%"),
+                scalar("detail", "微雕銳化", 40, 0...100, "%"),
+                scalar("radius", "處理半徑", 3, 1...16, "px"),
+                scalar("clarity", "通透微對比", 20, -100...100, "%"),
+                scalar("vibrance", "自然鮮豔度", 15, -100...100, "%"),
+                scalar("shadowRecover", "暗部提亮", 15, 0...100, "%"),
+                blend
+            ]
         )
     ]
 }

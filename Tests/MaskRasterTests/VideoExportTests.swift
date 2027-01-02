@@ -15,7 +15,7 @@ final class VideoExportTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let shaders = root.appendingPathComponent("App/MotionFX/RenderEngineMetal/Shaders")
-        let source = try ["CommonTypes", "Compositor", "ExtendedEffects", "ColorAndBlur", "TurbulentDisplace", "CreativeEffects"].map {
+        let source = try ["CommonTypes", "Compositor", "ExtendedEffects", "ColorAndBlur", "TurbulentDisplace", "DeepBloom", "RedGiantVFX", "RedGiantMagicBullet", "RedGiantUniverse", "CreativeEffects"].map {
             try String(contentsOf: shaders.appendingPathComponent($0 + ".metal"), encoding: .utf8)
                 .replacingOccurrences(of: "#include \"CommonTypes.metal\"", with: "")
         }.joined(separator: "\n")
@@ -760,6 +760,503 @@ final class VideoExportTests: XCTestCase {
             .assumingMemoryBound(to: UInt8.self)
         XCTAssertGreaterThan(center[2], 180)
         XCTAssertLessThan(center[1], 60)
+    }
+
+    func testRedGiantVFXSuiteMetalRendering() async throws {
+        let actor = try renderer()
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let width = 128
+        let height = 128
+
+        func makePixels(transparentBg: Bool, brightSpot: Bool) -> [Float] {
+            var buf = [Float](repeating: 0, count: width * height * 4)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = (y * width + x) * 4
+                    let inBox = x >= 44 && x < 84 && y >= 28 && y < 72
+                    let dx = x - 64
+                    let dy = y - 50
+                    let inSpot = brightSpot && (dx * dx + dy * dy <= 64)
+                    if inSpot {
+                        buf[i] = 1.0; buf[i + 1] = 0.95; buf[i + 2] = 0.85; buf[i + 3] = 1.0
+                    } else if inBox {
+                        buf[i] = 0.8; buf[i + 1] = 0.25; buf[i + 2] = 0.2; buf[i + 3] = 1.0
+                    } else if !transparentBg {
+                        buf[i] = 0.08; buf[i + 1] = 0.1; buf[i + 2] = 0.14; buf[i + 3] = 1.0
+                    }
+                }
+            }
+            return buf
+        }
+
+        func makeTexture(from pixels: [Float]) throws -> any MTLTexture {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false
+            )
+            desc.storageMode = .shared
+            desc.usage = [.shaderRead, .shaderWrite]
+            let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            let half = pixels.map { Float16($0) }
+            half.withUnsafeBytes { raw in
+                tex.replace(
+                    region: MTLRegionMake2D(0, 0, width, height),
+                    mipmapLevel: 0,
+                    withBytes: raw.baseAddress!,
+                    bytesPerRow: width * 4 * MemoryLayout<Float16>.stride
+                )
+            }
+            return tex
+        }
+
+        func runEffect(_ effectID: String, source: [Float], params: [String: PropertyValue] = [:]) async throws -> [Float] {
+            var effect = EffectInstance(effectID: effectID, isEnabled: true)
+            for (k, v) in params {
+                effect.parameters[k] = AnimatableProperty(staticValue: v)
+            }
+            let assetID = UUID()
+            let layer = Layer(
+                name: effectID,
+                type: .video,
+                outPoint: .fromSeconds(2),
+                effects: [effect],
+                payload: .video(assetID: assetID, sourceDuration: .fromSeconds(2))
+            )
+            let comp = Composition(
+                width: width,
+                height: height,
+                fps: 30,
+                duration: .fromSeconds(2),
+                backgroundColor: .clear,
+                isMotionBlurEnabled: false,
+                layers: [layer]
+            )
+            let srcTex = try makeTexture(from: source)
+            let destDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false
+            )
+            destDesc.storageMode = .shared
+            destDesc.usage = [.shaderRead, .shaderWrite]
+            let destTex = try XCTUnwrap(device.makeTexture(descriptor: destDesc))
+            let snap = CompositionSnapshot(
+                composition: comp,
+                assetsByID: [:],
+                evaluationTime: .fromSeconds(0.5),
+                isExporting: true
+            )
+            try await actor.render(
+                snapshot: snap,
+                sourceTextures: [layer.id: SendableTextureBox(srcTex)],
+                destination: SendableTextureBox(destTex)
+            )
+            var outHalf = [Float16](repeating: 0, count: width * height * 4)
+            outHalf.withUnsafeMutableBytes { raw in
+                destTex.getBytes(
+                    raw.baseAddress!,
+                    bytesPerRow: width * 4 * MemoryLayout<Float16>.stride,
+                    from: MTLRegionMake2D(0, 0, width, height),
+                    mipmapLevel: 0
+                )
+            }
+            let rendered = outHalf.map { Float($0) }
+            for value in rendered {
+                XCTAssertTrue(value.isFinite, "\(effectID) produced non-finite value")
+            }
+            return rendered
+        }
+
+        func pixel(_ buf: [Float], _ x: Int, _ y: Int) -> (Float, Float, Float, Float) {
+            let i = (y * width + x) * 4
+            return (buf[i], buf[i + 1], buf[i + 2], buf[i + 3])
+        }
+
+        let solidWithSpot = makePixels(transparentBg: false, brightSpot: true)
+        let transparentBox = makePixels(transparentBg: true, brightSpot: false)
+
+        // 1. Optical Glow: bright spot spreads light into surrounding dark area
+        let glow = try await runEffect("fx.optical_glow", source: solidWithSpot)
+        let glowBefore = pixel(solidWithSpot, 64, 88)
+        let glowAfter = pixel(glow, 64, 88)
+        XCTAssertGreaterThan(glowAfter.0 + glowAfter.1 + glowAfter.2, glowBefore.0 + glowBefore.1 + glowBefore.2 + 0.03)
+
+        // 2. Chromatic Displacement: RGB channels separate near high-contrast edges
+        let chroma = try await runEffect("fx.chromatic_displacement", source: solidWithSpot, params: [
+            "displacement": .double(32), "spread": .double(90)
+        ])
+        var chromaDiff: Float = 0
+        for i in stride(from: 0, to: chroma.count, by: 4) {
+            let origSpread = abs(solidWithSpot[i] - solidWithSpot[i + 2])
+            let newSpread = abs(chroma[i] - chroma[i + 2])
+            chromaDiff = max(chromaDiff, abs(newSpread - origSpread))
+        }
+        XCTAssertGreaterThan(chromaDiff, 0.1)
+
+        // 3. Real Lens Flares: adds flare energy near light source
+        let flare = try await runEffect("fx.lens_flare", source: solidWithSpot, params: [
+            "source": .vec2(Vec2(x: 0.25, y: 0.25)), "brightness": .double(1.5)
+        ])
+        let flareBefore = pixel(solidWithSpot, 32, 32)
+        let flareAfter = pixel(flare, 32, 32)
+        XCTAssertGreaterThan(flareAfter.0, flareBefore.0 + 0.5)
+
+        // 4. Planar Reflection: creates reflected pixels below floorY on transparent layer
+        let refl = try await runEffect("fx.planar_reflection", source: transparentBox, params: [
+            "floorY": .double(0.5625 * 100.0), "opacity": .double(80), "falloff": .double(50), "blur": .double(2)
+        ])
+        let reflBefore = pixel(transparentBox, 64, 80)
+        let reflAfter = pixel(refl, 64, 80)
+        XCTAssertEqual(reflBefore.3, 0, accuracy: 1e-4)
+        XCTAssertGreaterThan(reflAfter.3, 0.2)
+
+        // 5. Perspective Shadow: casts shadow alpha offset from transparent box
+        let shadow = try await runEffect("fx.drop_shadow_3d", source: transparentBox, params: [
+            "angle": .double(45), "distance": .double(20), "softness": .double(4), "opacity": .double(80)
+        ])
+        let shadowBefore = pixel(transparentBox, 88, 76)
+        let shadowAfter = pixel(shadow, 88, 76)
+        XCTAssertEqual(shadowBefore.3, 0, accuracy: 1e-4)
+        XCTAssertGreaterThan(shadowAfter.3, 0.2)
+
+        // 6. Heat Distortion: displaces pixels from original positions
+        let heat = try await runEffect("fx.heat_distortion", source: solidWithSpot, params: [
+            "intensity": .double(24), "scale": .double(24), "speed": .double(2.5)
+        ])
+        var maxHeatDiff: Float = 0
+        for i in 0..<heat.count {
+            maxHeatDiff = max(maxHeatDiff, abs(heat[i] - solidWithSpot[i]))
+        }
+        XCTAssertGreaterThan(maxHeatDiff, 0.1)
+    }
+
+    func testRedGiantMagicBulletSuiteMetalRendering() async throws {
+        let actor = try renderer()
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let width = 128
+        let height = 128
+
+        // Left half: warm skin tone with subtle speckle noise. Right half: cool blue-gray background.
+        var pixels = [Float](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                if x < 64 {
+                    let speckle: Float = ((x + y) % 2 == 0) ? 0.04 : -0.04
+                    pixels[i] = min(max(0.62 + speckle, 0), 1)
+                    pixels[i + 1] = min(max(0.36 + speckle * 0.6, 0), 1)
+                    pixels[i + 2] = min(max(0.24 + speckle * 0.4, 0), 1)
+                    pixels[i + 3] = 1.0
+                } else {
+                    pixels[i] = 0.25
+                    pixels[i + 1] = 0.28
+                    pixels[i + 2] = 0.34
+                    pixels[i + 3] = 1.0
+                }
+            }
+        }
+
+        func makeTexture() throws -> any MTLTexture {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false
+            )
+            desc.storageMode = .shared
+            desc.usage = [.shaderRead, .shaderWrite]
+            let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            let half = pixels.map { Float16($0) }
+            half.withUnsafeBytes { raw in
+                tex.replace(
+                    region: MTLRegionMake2D(0, 0, width, height),
+                    mipmapLevel: 0,
+                    withBytes: raw.baseAddress!,
+                    bytesPerRow: width * 4 * MemoryLayout<Float16>.stride
+                )
+            }
+            return tex
+        }
+
+        func runEffect(_ effectID: String, params: [String: PropertyValue] = [:]) async throws -> [Float] {
+            var effect = EffectInstance(effectID: effectID, isEnabled: true)
+            for (k, v) in params {
+                effect.parameters[k] = AnimatableProperty(staticValue: v)
+            }
+            let layer = Layer(
+                name: effectID,
+                type: .video,
+                outPoint: .fromSeconds(2),
+                effects: [effect],
+                payload: .video(assetID: UUID(), sourceDuration: .fromSeconds(2))
+            )
+            let comp = Composition(
+                width: width,
+                height: height,
+                fps: 30,
+                duration: .fromSeconds(2),
+                backgroundColor: .clear,
+                isMotionBlurEnabled: false,
+                layers: [layer]
+            )
+            let srcTex = try makeTexture()
+            let destDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false
+            )
+            destDesc.storageMode = .shared
+            destDesc.usage = [.shaderRead, .shaderWrite]
+            let destTex = try XCTUnwrap(device.makeTexture(descriptor: destDesc))
+            let snap = CompositionSnapshot(
+                composition: comp,
+                assetsByID: [:],
+                evaluationTime: .fromSeconds(0.5),
+                isExporting: true
+            )
+            try await actor.render(
+                snapshot: snap,
+                sourceTextures: [layer.id: SendableTextureBox(srcTex)],
+                destination: SendableTextureBox(destTex)
+            )
+            var outHalf = [Float16](repeating: 0, count: width * height * 4)
+            outHalf.withUnsafeMutableBytes { raw in
+                destTex.getBytes(
+                    raw.baseAddress!,
+                    bytesPerRow: width * 4 * MemoryLayout<Float16>.stride,
+                    from: MTLRegionMake2D(0, 0, width, height),
+                    mipmapLevel: 0
+                )
+            }
+            let rendered = outHalf.map { Float($0) }
+            for value in rendered {
+                XCTAssertTrue(value.isFinite, "\(effectID) produced non-finite value")
+            }
+            return rendered
+        }
+
+        func pixel(_ buf: [Float], _ x: Int, _ y: Int) -> (Float, Float, Float, Float) {
+            let i = (y * width + x) * 4
+            return (buf[i], buf[i + 1], buf[i + 2], buf[i + 3])
+        }
+
+        // 1. Cinema Mojo: pushes non-skin shadows toward cool teal while keeping skin warmer
+        let mojo = try await runEffect("fx.cinema_mojo", params: ["mojo": .double(80), "skinProtect": .double(85)])
+        let bgOrig = pixel(pixels, 96, 64)
+        let bgMojo = pixel(mojo, 96, 64)
+        let skinMojo = pixel(mojo, 32, 64)
+        XCTAssertGreaterThan(bgMojo.2 - bgMojo.0, bgOrig.2 - bgOrig.0 + 0.03)
+        XCTAssertGreaterThan(skinMojo.0, skinMojo.2)
+
+        // 2. Film Emulation: bw_tri_x produces monochrome grayscale output
+        let bw = try await runEffect("fx.film_emulation", params: [
+            "stock": .enumIndex("bw_tri_x"), "strength": .double(100), "grain": .double(0), "vignette": .double(0)
+        ])
+        let bwSample = pixel(bw, 32, 64)
+        XCTAssertEqual(bwSample.0, bwSample.1, accuracy: 0.01)
+        XCTAssertEqual(bwSample.1, bwSample.2, accuracy: 0.01)
+
+        // 3. Skin Retouch (Cosmo): showMask distinguishes skin vs non-skin, smoothing reduces speckle variance
+        let maskView = try await runEffect("fx.skin_retouch", params: ["showMask": .bool(true)])
+        let skinMaskPx = pixel(maskView, 32, 64)
+        let bgMaskPx = pixel(maskView, 96, 64)
+        XCTAssertGreaterThan(skinMaskPx.1, bgMaskPx.1 + 0.25)
+
+        let retouched = try await runEffect("fx.skin_retouch", params: [
+            "smooth": .double(90), "radius": .double(6), "detailPreserve": .double(20)
+        ])
+        let origSpeckle = abs(pixel(pixels, 32, 64).0 - pixel(pixels, 33, 64).0)
+        let newSpeckle = abs(pixel(retouched, 32, 64).0 - pixel(retouched, 33, 64).0)
+        XCTAssertLessThan(newSpeckle, origSpeckle * 0.6)
+
+        // 4. Film Renoiser: introduces non-zero grain variation on flat background
+        let renoised = try await runEffect("fx.film_renoiser", params: ["amount": .double(60), "sharpen": .double(0)])
+        let baseBg = pixel(pixels, 96, 64).0
+        var maxGrainDelta: Float = 0
+        for y in 40..<88 {
+            for x in 80..<112 {
+                maxGrainDelta = max(maxGrainDelta, abs(pixel(renoised, x, y).0 - baseBg))
+            }
+        }
+        XCTAssertGreaterThan(maxGrainDelta, 0.02)
+
+        // 5. Colorista Grade: zone tint shifts shadow colors cleanly
+        let colorista = try await runEffect("fx.colorista_grade", params: [
+            "shadowColor": .color(RGBA(r: 0.4, g: 0.7, b: 1.0, a: 1.0)),
+            "zoneStrength": .double(100)
+        ])
+        let colBefore = pixel(pixels, 96, 64)
+        let colAfter = pixel(colorista, 96, 64)
+        XCTAssertLessThan(colAfter.0, colBefore.0 - 0.02)
+
+        // 6. Vintage Misfire: applies fading / scratches / vignette / gate weave
+        let misfire = try await runEffect("fx.vintage_misfire", params: [
+            "scratches": .double(80), "dust": .double(50), "fading": .double(65), "vignette": .double(60)
+        ])
+        var maxMisfireDiff: Float = 0
+        for i in stride(from: 0, to: misfire.count, by: 4) {
+            maxMisfireDiff = max(maxMisfireDiff, abs(misfire[i] - pixels[i]))
+        }
+        XCTAssertGreaterThan(maxMisfireDiff, 0.1)
+    }
+
+    func testRedGiantUniverseSuiteMetalRendering() async throws {
+        let actor = try renderer()
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let width = 128
+        let height = 128
+
+        func makePixels(transparentBg: Bool) -> [Float] {
+            var buf = [Float](repeating: 0, count: width * height * 4)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = (y * width + x) * 4
+                    let inBox = x >= 40 && x < 88 && y >= 40 && y < 88
+                    let stripe = ((x / 8) % 2 == 0)
+                    if inBox {
+                        let noise: Float = ((x + y) % 2 == 0) ? 0.05 : -0.05
+                        buf[i] = min(max((stripe ? 0.85 : 0.25) + noise, 0), 1)
+                        buf[i + 1] = min(max((stripe ? 0.80 : 0.30) + noise, 0), 1)
+                        buf[i + 2] = min(max((stripe ? 0.78 : 0.35) + noise, 0), 1)
+                        buf[i + 3] = 1.0
+                    } else if !transparentBg {
+                        buf[i] = stripe ? 0.65 : 0.18
+                        buf[i + 1] = stripe ? 0.65 : 0.18
+                        buf[i + 2] = stripe ? 0.65 : 0.18
+                        buf[i + 3] = 1.0
+                    }
+                }
+            }
+            return buf
+        }
+
+        func makeTexture(from pixels: [Float]) throws -> any MTLTexture {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false
+            )
+            desc.storageMode = .shared
+            desc.usage = [.shaderRead, .shaderWrite]
+            let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            let half = pixels.map { Float16($0) }
+            half.withUnsafeBytes { raw in
+                tex.replace(
+                    region: MTLRegionMake2D(0, 0, width, height),
+                    mipmapLevel: 0,
+                    withBytes: raw.baseAddress!,
+                    bytesPerRow: width * 4 * MemoryLayout<Float16>.stride
+                )
+            }
+            return tex
+        }
+
+        func runEffect(_ effectID: String, source: [Float], params: [String: PropertyValue] = [:]) async throws -> [Float] {
+            var effect = EffectInstance(effectID: effectID, isEnabled: true)
+            for (k, v) in params {
+                effect.parameters[k] = AnimatableProperty(staticValue: v)
+            }
+            let layer = Layer(
+                name: effectID,
+                type: .video,
+                outPoint: .fromSeconds(2),
+                effects: [effect],
+                payload: .video(assetID: UUID(), sourceDuration: .fromSeconds(2))
+            )
+            let comp = Composition(
+                width: width,
+                height: height,
+                fps: 30,
+                duration: .fromSeconds(2),
+                backgroundColor: .clear,
+                isMotionBlurEnabled: false,
+                layers: [layer]
+            )
+            let srcTex = try makeTexture(from: source)
+            let destDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false
+            )
+            destDesc.storageMode = .shared
+            destDesc.usage = [.shaderRead, .shaderWrite]
+            let destTex = try XCTUnwrap(device.makeTexture(descriptor: destDesc))
+            let snap = CompositionSnapshot(
+                composition: comp,
+                assetsByID: [:],
+                evaluationTime: .fromSeconds(0.5),
+                isExporting: true
+            )
+            try await actor.render(
+                snapshot: snap,
+                sourceTextures: [layer.id: SendableTextureBox(srcTex)],
+                destination: SendableTextureBox(destTex)
+            )
+            var outHalf = [Float16](repeating: 0, count: width * height * 4)
+            outHalf.withUnsafeMutableBytes { raw in
+                destTex.getBytes(
+                    raw.baseAddress!,
+                    bytesPerRow: width * 4 * MemoryLayout<Float16>.stride,
+                    from: MTLRegionMake2D(0, 0, width, height),
+                    mipmapLevel: 0
+                )
+            }
+            let rendered = outHalf.map { Float($0) }
+            for value in rendered {
+                XCTAssertTrue(value.isFinite, "\(effectID) produced non-finite value")
+            }
+            return rendered
+        }
+
+        func pixel(_ buf: [Float], _ x: Int, _ y: Int) -> (Float, Float, Float, Float) {
+            let i = (y * width + x) * 4
+            return (buf[i], buf[i + 1], buf[i + 2], buf[i + 3])
+        }
+
+        let striped = makePixels(transparentBg: false)
+        let transparentBox = makePixels(transparentBg: true)
+
+        // 1. Ecto: adds outer neon aura outside transparent box edges
+        let ecto = try await runEffect("fx.uni_ecto", source: transparentBox, params: [
+            "glow": .double(2.2), "radius": .double(10), "sourceMode": .enumIndex("edges")
+        ])
+        XCTAssertEqual(pixel(transparentBox, 34, 64).3, 0, accuracy: 1e-4)
+        XCTAssertGreaterThan(pixel(ecto, 34, 64).3, 0.05)
+
+        // 2. Holomatrix: shifts pixels toward cyan hologram tint
+        let holo = try await runEffect("fx.uni_holomatrix", source: striped, params: [
+            "colorize": .double(95), "scanlines": .double(60)
+        ])
+        let holoPx = pixel(holo, 64, 64)
+        XCTAssertGreaterThan(holoPx.2, holoPx.0 + 0.08)
+
+        // 3. Retrograde: creates dark rounded film gate corner border
+        let retro = try await runEffect("fx.uni_retrograde", source: striped, params: [
+            "frameBorder": .double(100), "format": .enumIndex("8mm")
+        ])
+        let corner = pixel(retro, 2, 2)
+        XCTAssertLessThan(corner.0 + corner.1 + corner.2, 0.05)
+
+        // 4. Prism Displacement: refracts and separates RGB channels across facets
+        let prism = try await runEffect("fx.uni_prism_displacement", source: striped, params: [
+            "refraction": .double(30), "dispersion": .double(85)
+        ])
+        var maxPrismDiff: Float = 0
+        for i in stride(from: 0, to: prism.count, by: 4) {
+            maxPrismDiff = max(maxPrismDiff, abs(prism[i] - prism[i + 2]))
+        }
+        XCTAssertGreaterThan(maxPrismDiff, 0.1)
+
+        // 5. Chromatic Aberration: keeps center clean while separating edges
+        let ab = try await runEffect("fx.uni_chromatic_aberration", source: striped, params: [
+            "amount": .double(80), "falloff": .double(50), "edgeBlur": .double(0)
+        ])
+        let centerSep = abs(pixel(ab, 64, 64).0 - pixel(ab, 64, 64).2)
+        var maxEdgeSep: Float = 0
+        for y in 0..<16 {
+            for x in 0..<width {
+                let p = pixel(ab, x, y)
+                maxEdgeSep = max(maxEdgeSep, abs(p.0 - p.2))
+            }
+        }
+        XCTAssertLessThan(centerSep, 0.12)
+        XCTAssertGreaterThan(maxEdgeSep, 0.15)
+
+        // 6. Finisher: reduces fine checkerboard speckle noise inside uniform stripe
+        let fin = try await runEffect("fx.uni_finisher", source: striped, params: [
+            "denoise": .double(90), "detail": .double(0), "clarity": .double(0), "radius": .double(2)
+        ])
+        let rawNoise = abs(pixel(striped, 43, 64).0 - pixel(striped, 44, 64).0)
+        let finNoise = abs(pixel(fin, 43, 64).0 - pixel(fin, 44, 64).0)
+        XCTAssertLessThan(finNoise, rawNoise * 0.7)
     }
 }
 #endif

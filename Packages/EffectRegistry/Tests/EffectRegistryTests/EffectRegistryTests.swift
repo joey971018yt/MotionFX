@@ -200,7 +200,7 @@ final class EffectRegistryTests: XCTestCase {
 
     func testExpandedEffectParametersDefaultsAndLegacyEvaluation() {
         let registry = EffectRegistry.shared
-        XCTAssertEqual(BuiltinEffectCatalog.all.count, 78)
+        XCTAssertEqual(BuiltinEffectCatalog.all.count, 96)
 
         let expectedParams: [String: [String]] = [
             "distort.turbulent_displace": ["aspectRatio", "randomSeed"],
@@ -328,6 +328,106 @@ extension EffectRegistryTests {
             let value = registry.evaluate(instance: fx, at: .zero)
             XCTAssertTrue(value.bool("invert"))
             XCTAssertEqual(value.string("outputMode"), mode)
+        }
+    }
+
+    func testRedGiantVFXSuiteDiscoveryAndDefaults() throws {
+        let registry = EffectRegistry.shared
+        let expected: [(String, String)] = [
+            ("VFX Optical Glow", "fx.optical_glow"),
+            ("Optical Glow", "fx.optical_glow"),
+            ("VFX Chromatic Displacement", "fx.chromatic_displacement"),
+            ("Real Lens Flares", "fx.lens_flare"),
+            ("Knoll Light Factory", "fx.lens_flare"),
+            ("VFX Reflection", "fx.planar_reflection"),
+            ("VFX Shadow", "fx.drop_shadow_3d"),
+            ("VFX Heat Wave", "fx.heat_distortion")
+        ]
+        for (query, id) in expected {
+            XCTAssertEqual(registry.search(query: query).first?.id, id, query)
+            let desc = try XCTUnwrap(registry.descriptor(for: id))
+            XCTAssertTrue(registry.references(for: id).contains { $0.family == .vfx }, id)
+            let instance = try XCTUnwrap(registry.makeDefaultInstance(effectID: id))
+            XCTAssertTrue(registry.validate(instance: instance).isEmpty, id)
+            for param in desc.parameters {
+                if let val = param.defaultValue.doubleValue, let lo = param.minValue, let hi = param.maxValue {
+                    XCTAssertTrue((lo...hi).contains(val), "\(id).\(param.key)")
+                }
+            }
+        }
+        let vfxItems = registry.allDescriptors.filter { desc in
+            registry.references(for: desc.id).contains { $0.family == .vfx }
+        }
+        XCTAssertEqual(vfxItems.count, 6)
+        let redGiantResults = Set(registry.search(query: "紅巨人").map(\.id))
+        for (_, id) in expected {
+            XCTAssertTrue(redGiantResults.contains(id), id)
+        }
+    }
+
+    func testRedGiantMagicBulletSuiteDiscoveryAndDefaults() throws {
+        let registry = EffectRegistry.shared
+        let expected: [(String, String)] = [
+            ("Magic Bullet Mojo", "fx.cinema_mojo"),
+            ("Mojo II", "fx.cinema_mojo"),
+            ("Magic Bullet Film", "fx.film_emulation"),
+            ("Cosmo II", "fx.skin_retouch"),
+            ("Renoiser", "fx.film_renoiser"),
+            ("Colorista", "fx.colorista_grade"),
+            ("Misfire", "fx.vintage_misfire")
+        ]
+        for (query, id) in expected {
+            XCTAssertEqual(registry.search(query: query).first?.id, id, query)
+            let desc = try XCTUnwrap(registry.descriptor(for: id))
+            XCTAssertTrue(registry.references(for: id).contains { $0.family == .magic }, id)
+            let instance = try XCTUnwrap(registry.makeDefaultInstance(effectID: id))
+            XCTAssertTrue(registry.validate(instance: instance).isEmpty, id)
+            for param in desc.parameters {
+                if let val = param.defaultValue.doubleValue, let lo = param.minValue, let hi = param.maxValue {
+                    XCTAssertTrue((lo...hi).contains(val), "\(id).\(param.key)")
+                }
+            }
+        }
+        let magicItems = registry.allDescriptors.filter { desc in
+            registry.references(for: desc.id).contains { $0.family == .magic }
+        }
+        XCTAssertEqual(magicItems.count, 8)
+        let redGiantResults = Set(registry.search(query: "紅巨人").map(\.id))
+        for (_, id) in expected {
+            XCTAssertTrue(redGiantResults.contains(id), id)
+        }
+    }
+
+    func testRedGiantUniverseSuiteDiscoveryAndDefaults() throws {
+        let registry = EffectRegistry.shared
+        let expected: [(String, String)] = [
+            ("Universe Ecto", "fx.uni_ecto"),
+            ("uni.Ecto", "fx.uni_ecto"),
+            ("Holomatrix II", "fx.uni_holomatrix"),
+            ("Retrograde", "fx.uni_retrograde"),
+            ("Prism Displacement", "fx.uni_prism_displacement"),
+            ("Universe Chromatic Aberration", "fx.uni_chromatic_aberration"),
+            ("Universe Finisher", "fx.uni_finisher")
+        ]
+        for (query, id) in expected {
+            XCTAssertEqual(registry.search(query: query).first?.id, id, query)
+            let desc = try XCTUnwrap(registry.descriptor(for: id))
+            XCTAssertTrue(registry.references(for: id).contains { $0.family == .universe }, id)
+            let instance = try XCTUnwrap(registry.makeDefaultInstance(effectID: id))
+            XCTAssertTrue(registry.validate(instance: instance).isEmpty, id)
+            for param in desc.parameters {
+                if let val = param.defaultValue.doubleValue, let lo = param.minValue, let hi = param.maxValue {
+                    XCTAssertTrue((lo...hi).contains(val), "\(id).\(param.key)")
+                }
+            }
+        }
+        let universeItems = registry.allDescriptors.filter { desc in
+            registry.references(for: desc.id).contains { $0.family == .universe }
+        }
+        XCTAssertEqual(universeItems.count, 8)
+        let redGiantResults = Set(registry.search(query: "紅巨人").map(\.id))
+        for (_, id) in expected {
+            XCTAssertTrue(redGiantResults.contains(id), id)
         }
     }
 }

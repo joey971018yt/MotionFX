@@ -15,6 +15,7 @@ public enum EffectFamily: String, CaseIterable, Sendable {
     case revision = "RE:Vision Effects"
     case magic = "Magic Bullet"
     case universe = "Universe"
+    case vfx = "Red Giant VFX"
     case glow = "Deep Glow"
     case impact = "Film Impact"
 
@@ -24,8 +25,9 @@ public enum EffectFamily: String, CaseIterable, Sendable {
         case .sapphire: ["sapphire", "藍寶石", "蓝宝石", "borisfx", "borisfxsapphire"]
         case .ae: ["ae", "aftereffects", "ae內建"]
         case .revision: ["revision", "revisioneffects"]
-        case .magic: ["magicbullet", "redgiant"]
-        case .universe: ["universe", "redgiant", "uni"]
+        case .magic: ["magicbullet", "redgiant", "紅巨人", "红巨人"]
+        case .universe: ["universe", "redgiant", "uni", "紅巨人", "红巨人"]
+        case .vfx: ["vfx", "vfxsuite", "redgiant", "redgiantvfx", "紅巨人", "红巨人", "knoll"]
         case .glow: ["deepglow"]
         case .impact: ["filmimpact", "fi"]
         }
@@ -49,6 +51,8 @@ public struct EffectReference: Sendable {
         if family == .sapphire && name.hasPrefix("S_") { short.removeFirst() }
         if family == .continuum && title.hasPrefix("bcc") { short.removeFirst(3) }
         if family == .universe && title.hasPrefix("universe") { short.removeFirst(8) }
+        if family == .vfx && title.hasPrefix("vfx") { short.removeFirst(3) }
+        if family == .magic && title.hasPrefix("magicbullet") { short.removeFirst(11) }
         // Match a family followed by the native title or a localized nickname,
         // without assigning another family's English plugin names to this group.
         let localized = desc.searchAliases.filter { alias in
@@ -109,8 +113,34 @@ public struct EffectReference: Sendable {
             "fx.echo": "Echo", "fx.light_sweep": "CC Light Sweep", "fx.text_animator": "Text Animator"
         ],
         .revision: ["fx.pixel_motion_blur": "ReelSmart Motion Blur (RSMB)", "time.optical_flow_retime": "Twixtor"],
-        .magic: ["fx.color_wheels": "Magic Bullet Looks", "fx.film_halation": "Halation"],
-        .universe: ["fx.digital_glitch": "Universe Glitch", "fx.vhs_tape": "Universe VHS"],
+        .magic: [
+            "fx.color_wheels": "Magic Bullet Looks",
+            "fx.film_halation": "Halation",
+            "fx.cinema_mojo": "Magic Bullet Mojo II",
+            "fx.film_emulation": "Magic Bullet Film",
+            "fx.skin_retouch": "Magic Bullet Cosmo II",
+            "fx.film_renoiser": "Magic Bullet Renoiser",
+            "fx.colorista_grade": "Magic Bullet Colorista",
+            "fx.vintage_misfire": "Magic Bullet Misfire"
+        ],
+        .universe: [
+            "fx.digital_glitch": "Universe Glitch",
+            "fx.vhs_tape": "Universe VHS",
+            "fx.uni_ecto": "Universe Ecto",
+            "fx.uni_holomatrix": "Universe Holomatrix II",
+            "fx.uni_retrograde": "Universe Retrograde",
+            "fx.uni_prism_displacement": "Universe Prism Displacement",
+            "fx.uni_chromatic_aberration": "Universe Chromatic Aberration",
+            "fx.uni_finisher": "Universe Finisher"
+        ],
+        .vfx: [
+            "fx.optical_glow": "VFX Optical Glow",
+            "fx.chromatic_displacement": "VFX Chromatic Displacement",
+            "fx.lens_flare": "VFX Real Lens Flares",
+            "fx.planar_reflection": "VFX Reflection",
+            "fx.drop_shadow_3d": "VFX Shadow",
+            "fx.heat_distortion": "VFX Heat Wave"
+        ],
         .glow: ["fx.deep_bloom": "Deep Glow"]
     ]
 

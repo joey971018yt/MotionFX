@@ -14,6 +14,39 @@
 
 ---
 
+## [v2.12.0] - 2027-01-02
+
+### 白話說明（給一般用戶）
+
+- 一次新增 18 款「紅巨人」風格特效，涵蓋光學輝光、鏡頭眩光、地板倒影、電影青橙調色、底片模擬、人像柔膚、老電影刮痕、霓虹靈氣、全息投影、復古 8mm 底片與稜鏡折射。
+- 直接在特效面板搜尋「紅巨人」就能一次找到所有新特效，每一款都支援即時預覽、關鍵幀動畫與本機 GPU 加速，不需安裝任何外部外掛。
+
+### 技術／更新細節（給進階用戶與開發者）
+
+- **目錄與架構**：內建特效目錄由 **78 → 96**（GPU 特效 **76 → 94**、Metal kernels **53 → 72**）。新增 `EffectFamily.vfx`（「Red Giant VFX」）並擴充 `.magic`（8 款）與 `.universe`（8 款）插件對照與「紅巨人」跨家族搜尋。
+- **第一批 Red Giant VFX Suite（`RedGiantVFX.metal`）**：
+  - `fx.optical_glow`（光學反平方輝光 / `VFX Optical Glow`）
+  - `fx.chromatic_displacement`（色散位移 / `VFX Chromatic Displacement`）
+  - `fx.lens_flare`（真實鏡頭眩光 / `VFX Real Lens Flares`）
+  - `fx.planar_reflection`（鏡面地板倒影 / `VFX Reflection`）
+  - `fx.drop_shadow_3d`（透視長投影 / `VFX Shadow`）
+  - `fx.heat_distortion`（熱浪空氣扭曲 / `VFX Heat Wave`）
+- **第二批 Red Giant Magic Bullet（`RedGiantMagicBullet.metal`）**：
+  - `fx.cinema_mojo`（電影青橙調色 / `Magic Bullet Mojo II`）
+  - `fx.film_emulation`（膠片底片模擬 / `Magic Bullet Film`，含 `kodak2383`、`fuji3510`、`portra`、`bleach`、`bw_tri_x`）
+  - `fx.skin_retouch`（人像柔膚修飾 / `Magic Bullet Cosmo II`，HSV 膚色隔離＋13-tap 雙邊濾波＋`showMask`）
+  - `fx.film_renoiser`（電影噪點重塑 / `Magic Bullet Renoiser`）
+  - `fx.colorista_grade`（分區電影調色 / `Magic Bullet Colorista`）
+  - `fx.vintage_misfire`（老電影膠片做舊 / `Magic Bullet Misfire`）
+- **第三批 Red Giant Universe（`RedGiantUniverse.metal`）**：
+  - `fx.uni_ecto`（靈氣霓虹發光 / `Universe Ecto`）
+  - `fx.uni_holomatrix`（科幻全息投影 / `Universe Holomatrix II`）
+  - `fx.uni_retrograde`（復古 8mm 底片 / `Universe Retrograde`，含 `super8`/`8mm`/`16mm` 片框）
+  - `fx.uni_prism_displacement`（稜鏡折射位移 / `Universe Prism Displacement`）
+  - `fx.uni_chromatic_aberration`（鏡頭色差畸變 / `Universe Chromatic Aberration`）
+  - `fx.uni_finisher`（質感微雕潤飾 / `Universe Finisher`）
+- **驗證**：靜態檢查 `94/96`、72 kernels、0 HLSL；本機 SwiftPM 單元測試 **126/126** 通過（含三組搜尋／預設值與真實 Metal GPU 像素測試）；本機 Xcode 27.3 Release iOS（build `84`）建置成功。
+
 ## [v2.11.0] - 2027-01-01
 
 - 在特效的「⋯」選單拷貝參數，再到同專案的其他片段貼為新特效，或覆寫指定的同款特效。關鍵幀依片段入點對齊，覆寫時保留目標的遮罩與開關。
