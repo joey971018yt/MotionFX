@@ -21,6 +21,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.12.0",
+          "buildVersion": "84",
+          "date": "2027-01-02T03:12:22Z",
+          "localizedDescription": "一次新增 18 款「紅巨人」風格特效，涵蓋光學輝光、鏡頭眩光、地板倒影、電影青橙調色、底片模擬、人像柔膚、老電影刮痕、霓虹靈氣、全息投影、復古 8mm 底片與稜鏡折射。 直接在特效面板搜尋「紅巨人」就能一次找到所有新特效，每一款都支援即時預覽、關鍵幀動畫與本機 GPU 加速，不需安裝任何外部外掛。（Xcode 27.3 Apple Silicon，build 84，commit 08d223d，發布 Run 53240377700）",
+          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v2.12.0/MotionFX-unsigned.ipa",
+          "size": 23449788,
+          "sha256": "b7a44f47c81ebd5a64491a198d646afa1efa35e5614f194160222f028f579f52",
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.11.0",
           "buildVersion": "83",
           "date": "2027-01-01T06:06:50Z",
@@ -309,16 +319,6 @@
           "size": 4043346,
           "sha256": "4f9e686cb4a7aeb544806dfe96c0ad631aa65d61fd60a26de371acb447989071",
           "minOSVersion": "26.0"
-        },
-        {
-          "version": "1.0.13",
-          "buildVersion": "13",
-          "date": "2026-12-30T03:42:04Z",
-          "localizedDescription": "支援自訂畫布像素長寬與長寬比（不再限制固定 16:9 / 9:16），補齊 `2560×1080` (`21:9`) 比例標籤並修復調整畫布大小時的快取清除。 修復特效目錄於直版與橫版頁面的文字與圖示溢出重疊問題。（Xcode 26 Apple Silicon，build 13，commit 786e017，CI Run 52422004603）",
-          "downloadURL": "https://github.com/joey971018yt/MotionFX/releases/download/v1.0.13/MotionFX-unsigned.ipa",
-          "size": 1955202,
-          "sha256": "236969a9e4956ea513a16ffb1726e23eb4247611ae945877c41b062933e493e9",
-          "minOSVersion": "26.0"
         }
       ],
       "appPermissions": {
@@ -331,13 +331,13 @@
   ],
   "news": [
     {
-      "title": "MotionFX v2.11.0 已發布",
-      "identifier": "motionfx-2.11.0-d98ac04",
-      "caption": "在特效的「⋯」選單拷貝參數，再到同專案的其他片段貼為新特效，或覆寫指定的同款特效。關鍵幀依片段入點對齊，覆寫時保留目標的遮罩與開關。 主時間軸的關鍵幀磁吸範圍從 14 pt 縮小至 6 pt。縮放上限提高至每秒 1,200 pt，60 fps 時每幀可相隔 20 pt。（commit d98ac04）",
-      "date": "2027-01-01T06:06:50Z",
+      "title": "MotionFX v2.12.0 已發布",
+      "identifier": "motionfx-2.12.0-08d223d",
+      "caption": "一次新增 18 款「紅巨人」風格特效，涵蓋光學輝光、鏡頭眩光、地板倒影、電影青橙調色、底片模擬、人像柔膚、老電影刮痕、霓虹靈氣、全息投影、復古 8mm 底片與稜鏡折射。 直接在特效面板搜尋「紅巨人」就能一次找到所有新特效，每一款都支援即時預覽、關鍵幀動畫與本機 GPU 加速，不需安裝任何外部外掛。（commit 08d223d）",
+      "date": "2027-01-02T03:12:22Z",
       "tintColor": "#00D4FF",
       "imageURL": "https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/icon.png",
-      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.11.0",
+      "url": "https://github.com/joey971018yt/MotionFX/releases/tag/v2.12.0",
       "appID": "com.motionfx.editor",
       "notify": true
     }
