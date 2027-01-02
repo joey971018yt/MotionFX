@@ -1,13 +1,14 @@
 # MotionFX Agent 接力交接文件 (`HANDOFF.md`)
 
-> 最後更新於 2027-01-01 14:07 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.11.0**。所有 Xcode 工作一律在本機執行。
+> 最後更新於 2027-01-02 11:13 (UTC+8)。GitHub Release 與 BariStore 已發布 **v2.12.0**。所有 Xcode 工作一律在本機執行。
 
 ## 1. 當前最新狀態
 
-- [MotionFX v2.11.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.11.0)（build 83，iOS / iPadOS 26.0 起），程式碼 `d98ac04`，發布標籤 `8567a41`。新增跨片段貼上特效參數，調整特效面板順序、關鍵幀磁吸與時間軸縮放。
-- 本機 Xcode 27.3、SwiftPM 120/120 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/53098272027)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/53098393152)成功。
-- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.11.0/MotionFX-unsigned.ipa) 共 23,349,212 bytes，SHA-256 為 `e5a60c1ad28d26e9b42a1f5f754937daa76459b7fdad543d0c4a359a994fb9ab`。
-- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`144bfe7`，保留 30 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [MotionFX v2.12.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.12.0)（build 84，iOS / iPadOS 26.0 起），程式碼 `08d223d`，發布標籤 `af4efe4`。一次新增 18 款 Red Giant 紅巨人原生 Metal 特效（VFX Suite 6 ＋ Magic Bullet 6 ＋ Universe 6），特效目錄擴至 **96**（94 GPU / 72 Metal kernels）。
+- 本機 Xcode 27.3、SwiftPM 126/126 通過。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/53240351762)與[發布](https://github.com/joey971018yt/MotionFX/actions/runs/53240377700)成功。
+- [MotionFX-unsigned.ipa](https://github.com/joey971018yt/MotionFX/releases/download/v2.12.0/MotionFX-unsigned.ipa) 共 23,449,788 bytes，SHA-256 為 `b7a44f47c81ebd5a64491a198d646afa1efa35e5614f194160222f028f579f52`。
+- [BariStore / AltStore / SideStore](https://raw.githubusercontent.com/joey971018yt/MotionFX/altsource/apps.json) 已更新（`2333fa01`，保留 30 個版本）。[完整更新紀錄](../CHANGELOG.md)。
+- [前版 v2.11.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.11.0)（build 83，`d98ac04` / `8567a41`）新增跨片段貼上特效參數，調整特效面板順序、關鍵幀磁吸與時間軸縮放。
 - [前版 v2.10.1](https://github.com/joey971018yt/MotionFX/releases/tag/v2.10.1)（build 82）簡化時間軸工具列與影音顯示名稱。
 - [前版 v2.10.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.10.0)（build 81）新增六款特效、編解碼偏好、預讀與效能監視器。
 - [前版 v2.9.0](https://github.com/joey971018yt/MotionFX/releases/tag/v2.9.0)（build 80）新增 19 款轉場與 3 款圖層特效。
@@ -65,6 +66,11 @@
 ```
 
 ### 交接紀錄（最新在前）
+
+#### 2027-01-02 11:13 (UTC+8) — Antigravity（本機 Xcode 27.3 發布 v2.12.0）
+- **Commit / 狀態**：僅本次依使用者明確指示發布 **v2.12.0**（build `84`），未恢復自動發布。`d50e870` → `08d223d`（三批 18 款 Red Giant 特效、測試、`VERSION`、`project.yml`、白話在前之 `CHANGELOG.md`）→ `af4efe4`（`.github/local-ipa.json`，已建立 `v2.12.0` 標籤）。
+- **驗證結果**：本機靜態檢查（`94/96`、72 Metal kernels、0 HLSL）、SwiftPM **126/126**、本機 Xcode 27.3 Release iOS 未簽名編譯與 IPA 打包驗證通過（`23,449,788` bytes，SHA-256 `b7a44f47c81ebd5a64491a198d646afa1efa35e5614f194160222f028f579f52`，blob `859cb4b61f55834b007bad4490f4d0de7f6d8119`）。[Linux 靜態檢查](https://github.com/joey971018yt/MotionFX/actions/runs/53240351762)與[發布流程](https://github.com/joey971018yt/MotionFX/actions/runs/53240377700)皆成功；GitHub Release 回下載 IPA 與本機 `build/local84/MotionFX-unsigned.ipa` 逐位元組完全一致；BariStore `altsource`（`2333fa0`）已驗證版本、build、大小、SHA-256 與白話更新說明。
+- **待辦與注意事項**：保留本機 `build/local84/MotionFX-unsigned.ipa`；待 iPad 實機驗證 18 款 Red Giant 特效效果與效能，以及既有 `v2.11.0` 待辦項目。
 
 #### 2027-01-02 11:08 (UTC+8) — Antigravity（本機 Xcode 27.3）
 - **Commit / 狀態**：基準 `d50e870`（承接本機未提交的第一批 VFX Suite 6 款與第二批 Magic Bullet 6 款）。三批共 **18 款 Red Giant 原生 Metal 特效均留存於本地工作區，未提交、未推送、未發布**；線上仍為 `v2.11.0` build 83。發布須另有明確指示。
@@ -587,8 +593,11 @@ xcodebuild build \
 
 ## 7. 任務狀態
 
-**v2.5.0**（build `74`）已發布。
+**v2.12.0**（build `84`）已發布。
 
+- **最新狀態（`v2.12.0`）**：
+  - 一次新增 **18 款 Red Giant 原生 Metal 特效**（VFX Suite 6 ＋ Magic Bullet 6 ＋ Universe 6），目錄達 **96 款**（94 GPU / 72 Metal kernels），並新增 `Red Giant VFX` 對照家族與「紅巨人」跨家族搜尋。
+  - 本機 Xcode 27.3 建置、SwiftPM **126/126** 測試、Linux 靜態檢查與發布流程全數通過，公開 IPA 與本機逐位元組一致，BariStore `altsource`（`2333fa0`）已同步。
 - **前版功能（`v2.2.0`）**：
   - 新增 RIFE v4.25 Lite 與 v4.26 Core ML 模型，保留 RIFE v4 Classic 與 LiquidInbetween，可分別指定預覽與匯出模型或自動選擇，新模型預設開啟快速補幀。
   - 支援 HDR（PQ / HLG）延伸動態範圍預覽與 HEVC Main 10（BT.2020 HLG）匯出，支援匯出後自動儲存至相簿。
@@ -597,6 +606,10 @@ xcodebuild build \
   - BariStore / AltStore / SideStore 來源已同步至 `v2.2.0`（`altsource` 提交 `d497362`）。
 - **當前待辦**：
   - **M4 iPad Pro 實機驗收**：
+    - `v2.12.0`：從 BariStore 更新並實機測試 18 款 Red Giant 特效（VFX Suite 光學輝光／眩光／倒影／投影／熱浪／色散位移、Magic Bullet 青橙／底片／柔膚／顆粒／分區調色／老電影、Universe 靈氣／全息／復古 8mm／稜鏡／色差／質感微雕）之畫面品質與播放效能。
+    - `v2.11.0`：跨片段貼上特效參數、特效面板順序、縮放定位與 `6pt` 磁吸手感。
+    - `v2.10.x`：工具列簡化、影音顯示名稱與效能監視器。
+    - `v2.9.0`：暫停與鎖屏恢復狀況（確認 `IOFence` 阻塞是否改善）。
     - `v2.5.0`：直接新增文字、面板即時編輯與左右對齊。
     - `v2.4.0`：字幕輸入、字體匯入、分割與特效匯出。
     - `v2.3.0`：BariStore 安裝與更新、合成長度及特效非線性滑桿。
